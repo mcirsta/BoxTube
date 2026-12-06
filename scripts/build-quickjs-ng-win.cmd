@@ -2,7 +2,7 @@
 rem Reproducible QuickJS-NG build for Windows (static lib qjs.lib + qjs.exe shell + embed test).
 rem Usage: build-quickjs-ng-win.cmd [x86|x64] [clang|msvc] [clean]
 rem   defaults: x86 clang
-rem Output:  C:\proj\BoxTube\build\quickjs-ng\<arch>-<compiler>\  (qjs.lib, qjs.exe, qjsc.exe, embed_test.exe)
+rem Output:  C:\proj\BoxTube\build\quickjs-ng\<arch>-<compiler>\  (qjs.lib, qjs.exe, qjsc.exe, embed_test.exe, bigscript.exe)
 rem Source:  C:\proj\BoxTube\engines\quickjs-ng  (cloned at tag QJS_TAG if missing)
 setlocal EnableDelayedExpansion
 
@@ -10,7 +10,7 @@ set ROOT=C:\proj\BoxTube
 set QJS_TAG=v0.18.0
 set QJS_COMMIT=d7215b0ad3fc2c562e8317fd9bca058fd4863804
 set SRC=%ROOT%\engines\quickjs-ng
-set EMBED_SRC=%ROOT%\harness\smoke\quickjs-ng\embed_test.c
+set HARNESS=%ROOT%\harness\smoke\quickjs-ng
 
 set ARCH=%1
 if "%ARCH%"=="" set ARCH=x86
@@ -55,11 +55,13 @@ if errorlevel 1 (echo CMAKE CONFIGURE FAILED & exit /b 1)
 cmake --build "%OUT%" --target qjs qjs_exe qjsc
 if errorlevel 1 (echo BUILD FAILED & exit /b 1)
 
-rem Embedding test: links only against qjs.lib (no quickjs-libc).
-if exist "%EMBED_SRC%" (
-    %CC% %MFLAG% /nologo /O2 /MD /DNDEBUG /I"%SRC%" "%EMBED_SRC%" /Fo"%OUT%\embed_test.obj" /Fe"%OUT%\embed_test.exe" ^
-        /link "%OUT%\qjs.lib" psapi.lib /STACK:8388608
-    if errorlevel 1 (echo EMBED TEST BUILD FAILED & exit /b 1)
+rem Embedding tests: link only against qjs.lib (no quickjs-libc). embed_test = API proof, bigscript = large-script probe.
+for %%T in (embed_test bigscript) do (
+    if exist "%HARNESS%\%%T.c" (
+        %CC% %MFLAG% /nologo /O2 /MD /DNDEBUG /D_CRT_SECURE_NO_WARNINGS /I"%SRC%" "%HARNESS%\%%T.c" /Fo"%OUT%\%%T.obj" /Fe"%OUT%\%%T.exe" ^
+            /link "%OUT%\qjs.lib" psapi.lib /STACK:8388608
+        if errorlevel 1 (echo %%T BUILD FAILED & exit /b 1)
+    )
 )
 
 echo BUILD OK: %OUT%

@@ -4,6 +4,7 @@ rem Usage: build-escargot-win.cmd [x86|x64] [variant] [extra cmake -D args...]
 rem   variant: noicu (default)  - no ICU/Intl/Temporal, threading ON, code cache OFF
 rem            noicu-nothread   - as noicu but ESCARGOT_THREADING=OFF (no SharedArrayBuffer/Atomics)
 rem            codecache        - as noicu but ESCARGOT_CODE_CACHE=ON (upstream is POSIX-only: fails with #error unless patches\escargot\*.diff applied)
+rem            munmap           - as noicu but bdwgc built with USE_MUNMAP (returns freed heap to the OS; upstream enables this only on non-Windows)
 rem            icu-dlopen       - ICU via runtime binder (LoadLibrary of Windows 10 icu.dll / icuuc.dll+icuin.dll)
 rem Output: C:\proj\BoxTube\build\escargot\<arch>[-variant]\{escargot.lib,escargot.exe,third_party\GCutil\gc-lib.lib,...}
 rem Self-contained: loads the MSVC environment itself (same as scripts\vsenv.cmd).
@@ -31,6 +32,9 @@ if "%VARIANT%"=="noicu" (
   set OUT=%ROOT%\build\escargot\%ARCH%-codecache
   set CODECACHE=ON
   set OPTS=-DESCARGOT_LIBICU_SUPPORT=OFF -DESCARGOT_TEMPORAL=OFF -DESCARGOT_THREADING=ON
+) else if "%VARIANT%"=="munmap" (
+  set OUT=%ROOT%\build\escargot\%ARCH%-munmap
+  set OPTS=-DESCARGOT_LIBICU_SUPPORT=OFF -DESCARGOT_TEMPORAL=OFF -DESCARGOT_THREADING=ON -DGCUTIL_CFLAGS_FROM_EXTERNAL=-DUSE_MUNMAP=1;-DMUNMAP_THRESHOLD=1
 ) else if "%VARIANT%"=="icu-dlopen" (
   set OUT=%ROOT%\build\escargot\%ARCH%-icu
   set OPTS=-DESCARGOT_LIBICU_SUPPORT=ON -DESCARGOT_LIBICU_SUPPORT_VENDORED=OFF -DESCARGOT_LIBICU_SUPPORT_WITH_DLOPEN=ON -DESCARGOT_THREADING=ON

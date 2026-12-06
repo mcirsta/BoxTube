@@ -1,0 +1,46 @@
+diff --git a/src/interpreter/ByteCodeInterpreter.cpp b/src/interpreter/ByteCodeInterpreter.cpp
+index 05ba3761..7cf97289 100644
+--- a/src/interpreter/ByteCodeInterpreter.cpp
++++ b/src/interpreter/ByteCodeInterpreter.cpp
+@@ -5134,7 +5134,7 @@ NEVER_INLINE InterpreterSlowPath::Continuation InterpreterSlowPath::tryOperation
+             }
+             return false;
+         };
+-#ifdef ASAN_ENABLED
++#if defined(ASAN_ENABLED) || defined(_MSC_VER) /* BoxTube: MS C++ ABI runs catch handlers on top of the un-popped throwing stack, so run the JS catch body after leaving the C++ handler */
+         bool shouldInterpretCatch = false;
+ #endif
+         try {
+@@ -5195,7 +5195,7 @@ NEVER_INLINE InterpreterSlowPath::Continuation InterpreterSlowPath::tryOperation
+                 stackTraceDataVector.clear();
+                 stackTraceData = NullOption;
+                 registerFile[code->m_catchedValueRegisterIndex] = val;
+-#ifdef ASAN_ENABLED
++#if defined(ASAN_ENABLED) || defined(_MSC_VER)
+                 shouldInterpretCatch = true;
+ #else
+                     if (interpretCatch()) {
+@@ -5204,7 +5204,7 @@ NEVER_INLINE InterpreterSlowPath::Continuation InterpreterSlowPath::tryOperation
+ #endif
+             }
+         }
+-#ifdef ASAN_ENABLED
++#if defined(ASAN_ENABLED) || defined(_MSC_VER)
+         // The caught value is rooted in registerFile. Leave the C++ handler
+         // and release its GC pause before executing arbitrary JS catch code.
+         if (shouldInterpretCatch && interpretCatch()) {
+diff --git a/src/runtime/VMInstance.cpp b/src/runtime/VMInstance.cpp
+index 2be2261d..04d883dd 100644
+--- a/src/runtime/VMInstance.cpp
++++ b/src/runtime/VMInstance.cpp
+@@ -818,8 +818,8 @@ void VMInstance::ensureTzname()
+ #else
+     tzset();
+ #if defined(OS_WINDOWS)
+-    m_tzname[0] = ::_tzname[0];
+-    m_tzname[1] = ::_tzname[1];
++    m_tzname[0] = _tzname[0];
++    m_tzname[1] = _tzname[1];
+ #else
+     m_tzname[0] = ::tzname[0];
+     m_tzname[1] = ::tzname[1];

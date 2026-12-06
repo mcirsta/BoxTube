@@ -1,0 +1,15 @@
+diff --git a/src/runtime/VMInstance.cpp b/src/runtime/VMInstance.cpp
+index 2be2261d..04d883dd 100644
+--- a/src/runtime/VMInstance.cpp
++++ b/src/runtime/VMInstance.cpp
+@@ -818,8 +818,8 @@ void VMInstance::ensureTzname()
+ #else
+     tzset();
+ #if defined(OS_WINDOWS)
+-    m_tzname[0] = ::_tzname[0];
+-    m_tzname[1] = ::_tzname[1];
++    m_tzname[0] = _tzname[0];
++    m_tzname[1] = _tzname[1];
+ #else
+     m_tzname[0] = ::tzname[0];
+     m_tzname[1] = ::tzname[1];

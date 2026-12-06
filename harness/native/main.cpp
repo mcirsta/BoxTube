@@ -1,0 +1,342 @@
+// BoxTube common engine harness. Usage:
+//   bt-<engine> <scenario> [args] [--heap-mb N] [--json out.jsonl] [--label text]
+// Scenarios:
+//   info                               engine/version, idle memory after init
+//   player <player.js> [--pre file]    cold: boot, preprocess, load, solve n+sig (known inputs)
+//   player-cached <pre.js>             cache hit: boot core only, load preprocessed, solve
+//   bg <dir> [--live] [--bind id,...]  BotGuard: load VM, init challenge, snapshot, (live) integrity + mint
+//   cycle <player.js> <dir> <N>        lifecycle: N x (create runtime, player work, BotGuard snapshot, destroy)
+//   overlap <pre.js> <dir> <N>         persistent BotGuard runtime + N temporary player runtimes
+//   runaway                            while(true){} must be interrupted by the watchdog
+//   oom                                allocate until the engine heap limit trips; must fail cleanly
+// Every stage prints one JSON object per line: wall/cpu ms, working set, private bytes, engine heap.
+#include "engine.h"
+#include "platform.h"
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fstream>
+#include <sstream>
+#include <vector>
+
+static std::string g_root = ".";
+static std::string g_label;
+static FILE* g_json = nullptr;
+static std::vector<std::string> g_logs;
+
+void host_log(const std::string& s) { g_logs.push_back(s); if (getenv("BT_VERBOSE")) fprintf(stderr, "%s\n", s.c_str()); }
+double host_now() { return plat_now_ms(); }
+double host_random() { return plat_random(); }
+static std::string resolve(const std::string& p) {
+  if (p.size() > 1 && (p[1] == ':' || p[0] == '/' || p[0] == '\\')) return p;
+  return g_root + "/" + p;
+}
+bool host_read(const std::string& path, std::string& out) {
+  std::ifstream f(resolve(path), std::ios::binary);
+  if (!f) return false;
+  std::stringstream ss; ss << f.rdbuf(); out = ss.str();
+  return true;
+}
+bool host_write(const std::string& path, const std::string& text) {
+  plat_mkdirs_for(resolve(path));
+  std::ofstream f(resolve(path), std::ios::binary);
+  if (!f) return false;
+  f.write(text.data(), (std::streamsize)text.size());
+  return true;
+}
+
+static std::string jstr(const std::string& s) {
+  std::string o = "\"";
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+    else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+    else o += (char)c;
+  }
+  return o + "\"";
+}
+
+struct Meter {
+  double wall0, cpu0;
+  void start() { wall0 = plat_now_ms(); cpu0 = plat_cpu_ms(); }
+};
+
+static int g_failures = 0;
+static void emit(Engine* e, const char* scenario, const std::string& stage, const Meter& m, bool ok, const std::string& value, const std::string& extra = "") {
+  PlatMem mem = plat_mem();
+  HeapStats hs = e ? e->heapStats() : HeapStats();
+  std::string v = value.size() > 160 ? value.substr(0, 160) + "..." : value;
+  char buf[640];
+  snprintf(buf, sizeof buf,
+           "\"wall_ms\":%.2f,\"cpu_ms\":%.2f,\"ws_kb\":%lld,\"private_kb\":%lld,\"peak_ws_kb\":%lld,\"peak_private_kb\":%lld,\"heap_used_kb\":%lld,\"heap_cap_kb\":%lld",
+           plat_now_ms() - m.wall0, plat_cpu_ms() - m.cpu0, mem.ws / 1024, mem.priv / 1024, mem.peakWs / 1024, mem.peakPriv / 1024,
+           hs.used < 0 ? -1LL : hs.used / 1024, hs.capacity < 0 ? -1LL : hs.capacity / 1024);
+  std::string line = std::string("{\"engine\":") + jstr(e ? e->name() : "none") + ",\"arch\":" + jstr(plat_arch()) + ",\"label\":" + jstr(g_label) +
+                     ",\"scenario\":" + jstr(scenario) + ",\"stage\":" + jstr(stage) + ",\"ok\":" + (ok ? "true" : "false") + "," + buf +
+                     ",\"value\":" + jstr(v) + extra + "}";
+  puts(line.c_str()); fflush(stdout);
+  if (g_json) { fputs(line.c_str(), g_json); fputc('\n', g_json); fflush(g_json); }
+  if (!ok) g_failures++;
+}
+
+static const char* g_scenario = "";
+void harness_hang_abort() {   // called from the watchdog thread
+  Meter m; m.start();
+  emit(nullptr, g_scenario, "hang_process_killed", m, false, "engine did not stop within 4 s of the interrupt request; process terminated by watchdog");
+  if (g_json) fflush(g_json);
+  plat_exit_now(3);
+}
+
+// ---- runtime wrapper: engine + shared scripts + task loop ----
+struct Runtime {
+  Engine* e = nullptr;
+  std::string err;
+  bool boot(const EngineOptions& opt, const std::vector<std::string>& scripts) {
+    e = createEngine();
+    if (!e->init(opt, err)) return false;
+    for (auto& s : scripts) {
+      std::string src, out;
+      if (!host_read("harness/js/" + s, src)) { err = "cannot read " + s; return false; }
+      if (!e->eval(src, s, out, err)) { err = s + ": " + err; return false; }
+    }
+    return true;
+  }
+  // Runs driver task `expr` to completion: pump jobs, run timers, sleep until next timer.
+  bool run(const std::string& expr, std::string& value, double timeoutMs = 120000, double* waited = nullptr) {
+    std::string out;
+    double t0 = plat_now_ms(), slept = 0;
+    plat_watchdog_arm(e, timeoutMs);
+    bool ok = e->eval("__run(function(){ return " + expr + "; })", "task", out, err);
+    while (ok) {
+      e->pumpJobs();
+      std::string wait, st;
+      if (!e->eval("__timers_run()", "timers", wait, err)) { ok = false; break; }
+      e->pumpJobs();
+      if (!e->eval("__op_state()", "state", st, err)) { ok = false; break; }
+      if (st.size() && st[0] == 'V') { value = st.substr(1); break; }
+      if (st.size() && st[0] == 'E') { err = st.substr(1); ok = false; break; }
+      if (plat_now_ms() - t0 > timeoutMs) { err = "timeout waiting for async task"; ok = false; break; }
+      double w = atof(wait.c_str());
+      double s = w < 0 ? 2 : (w > 20 ? 20 : w);
+      if (s > 0) { plat_sleep_ms(s); slept += s; }
+    }
+    plat_watchdog_disarm();
+    if (!ok && e->supportsInterrupt()) e->clearInterrupt();
+    if (waited) *waited = slept;
+    return ok;
+  }
+  void destroy() { delete e; e = nullptr; }
+};
+
+static const std::vector<std::string> CORE = {"shim.js", "driver.js"};
+static const std::vector<std::string> PLAYER_COLD = {"shim.js", "vendor/ytsolver.js", "driver.js"};
+static const std::vector<std::string> BG = {"shim.js", "dom-data.js", "dom.js", "driver.js"};
+static const char* SIG_IN_EXPR = "(function(){var s='';for(var i=0;i<0x6b;i++)s+=String.fromCharCode(i);return s})()";
+static const char* HEX = "(function(s){var o='';for(var i=0;i<s.length;i++){var h=s.charCodeAt(i).toString(16).toUpperCase();o+=h.length<2?'0'+h:h}return o})";
+
+#define STAGE(rt, scen, name, expr)                                   \
+  do { Meter m_; m_.start(); std::string v_; bool ok_ = (rt).run(expr, v_); \
+       emit((rt).e, scen, name, m_, ok_, ok_ ? v_ : (rt).err); if (!ok_) return false; last = v_; } while (0)
+
+static bool solveStages(Runtime& rt, const char* scen) {
+  std::string last;
+  STAGE(rt, scen, "n_first", "yt_solve('n','rYKKd90cGmViBQaX')");
+  STAGE(rt, scen, "n_warm", "yt_solve('n','rYKKd90cGmViBQaX')");
+  STAGE(rt, scen, "sig", std::string(HEX) + "(yt_solve('sig'," + SIG_IN_EXPR + "))");
+  { Meter m; m.start(); std::string v; bool ok = true;
+    for (int i = 0; i < 100 && ok; i++) ok = rt.run("yt_solve('n','rYKKd90cGmViBQa" + std::string(1, (char)('A' + i % 26)) + "')", v);
+    emit(rt.e, scen, "n_x100", m, ok, ok ? v : rt.err); }
+  return true;
+}
+
+static bool scenarioPlayer(const EngineOptions& opt, const std::string& player, const std::string& pre) {
+  Runtime rt; Meter m; std::string last; m.start();
+  bool ok = rt.boot(opt, PLAYER_COLD);
+  emit(rt.e, "player", "boot", m, ok, ok ? rt.e->version() : rt.err);
+  if (!ok) return false;
+  STAGE(rt, "player", "preprocess", "yt_preprocess(" + jstr(player) + "," + jstr(pre) + ")");
+  STAGE(rt, "player", "load", "yt_load(" + jstr(pre) + ")");
+  if (!solveStages(rt, "player")) return false;
+  m.start(); rt.e->collectGarbage(); emit(rt.e, "player", "after_gc", m, true, "");
+  m.start(); rt.run("yt_unload()", last); rt.e->collectGarbage(); emit(rt.e, "player", "after_unload_gc", m, true, "");
+  m.start(); rt.destroy(); emit(nullptr, "player", "after_destroy", m, true, "");
+  return true;
+}
+
+static bool scenarioPlayerCached(const EngineOptions& opt, const std::string& pre) {
+  Runtime rt; Meter m; std::string last; m.start();
+  bool ok = rt.boot(opt, PLAYER_COLD);  // solver bundle still needed for getFromPrepared
+  emit(rt.e, "player-cached", "boot", m, ok, ok ? rt.e->version() : rt.err);
+  if (!ok) return false;
+  STAGE(rt, "player-cached", "load", "yt_load(" + jstr(pre) + ")");
+  if (!solveStages(rt, "player-cached")) return false;
+  m.start(); rt.destroy(); emit(nullptr, "player-cached", "after_destroy", m, true, "");
+  return true;
+}
+
+// solve <player.js> <challenges.json> <out.json>: cold preprocess (or --pre cache hit) then batch solve.
+static bool scenarioSolve(const EngineOptions& opt, const std::string& player, const std::string& pre, bool cached, const std::string& in, const std::string& outp) {
+  Runtime rt; Meter m; std::string last; m.start();
+  bool ok = rt.boot(opt, PLAYER_COLD);
+  emit(rt.e, "solve", "boot", m, ok, ok ? rt.e->version() : rt.err);
+  if (!ok) return false;
+  if (!cached) STAGE(rt, "solve", "preprocess", "yt_preprocess(" + jstr(player) + "," + jstr(pre) + ")");
+  STAGE(rt, "solve", "load", "yt_load(" + jstr(pre) + ")");
+  STAGE(rt, "solve", "solve_batch", "yt_solve_file(" + jstr(in) + "," + jstr(outp) + ")");
+  rt.destroy();
+  return true;
+}
+
+static bool bgStages(Runtime& rt, const char* scen, const std::string& dir, bool live, const std::string& binds, std::string* tokensOut) {
+  std::string last, resp;
+  STAGE(rt, scen, "vm_load", "bg_load(" + jstr(dir + "/botguard-interpreter.js") + ")");
+  STAGE(rt, scen, "challenge_init", "bg_init(" + jstr(dir + "/botguard-challenge.json") + ")");
+  STAGE(rt, scen, "snapshot", "bg_snapshot()");
+  resp = last;
+  if (!live) return true;
+  Meter m; m.start();
+  std::string body, herr;
+  std::string payload = "[\"O43z0dpjhgX20SCx4KAo\"," + jstr(resp) + "]";
+  bool ok = plat_http_post_json("www.youtube.com", "/api/jnn/v1/GenerateIT", payload, body, herr);
+  std::string it;
+  if (ok) {  // response: ["<integrityToken>", ttl, refresh, "<fallback>"]; null first element = rejected
+    if (body.size() > 2 && body[1] == '"') { size_t e = body.find('"', 2); it = body.substr(2, e - 2); }
+    else { ok = false; herr = "attestation rejected by server (no integrity token): " + body.substr(0, 60); }
+  }
+  char ex[64]; snprintf(ex, sizeof ex, ",\"network\":true,\"integrity_chars\":%d", (int)it.size());
+  emit(rt.e, scen, "integrity_token", m, ok, ok ? "issued" : herr, ex);
+  if (!ok) return false;
+  STAGE(rt, scen, "minter", "bg_minter(" + jstr(it) + ")");
+  std::string all;
+  size_t p = 0; int idx = 0;
+  while (p <= binds.size()) {
+    size_t q = binds.find(',', p); if (q == std::string::npos) q = binds.size();
+    std::string b = binds.substr(p, q - p); p = q + 1;
+    if (b.empty()) continue;
+    STAGE(rt, scen, idx == 0 ? "mint_first" : "mint_warm", "bg_mint(" + jstr(b) + ")");
+    all += b + "=" + last + "\n"; idx++;
+  }
+  if (tokensOut) *tokensOut = all;
+  return true;
+}
+
+static bool scenarioBg(const EngineOptions& opt, const std::string& dir, bool live, const std::string& binds, const std::string& tokenFile) {
+  Runtime rt; Meter m; m.start();
+  bool ok = rt.boot(opt, BG);
+  emit(rt.e, "bg", "boot", m, ok, ok ? rt.e->version() : rt.err);
+  if (!ok) return false;
+  std::string tokens;
+  ok = bgStages(rt, "bg", dir, live, binds, &tokens);
+  if (ok && !tokenFile.empty()) host_write(tokenFile, tokens);
+  std::string t; rt.e->eval("__touched()", "touched", t, rt.err);
+  m.start(); rt.e->collectGarbage(); emit(rt.e, "bg", "after_gc", m, true, t);
+  m.start(); rt.destroy(); emit(nullptr, "bg", "after_destroy", m, true, "");
+  return ok;
+}
+
+static bool scenarioCycle(const EngineOptions& opt, const std::string& pre, const std::string& dir, int n) {
+  for (int i = 0; i < n; i++) {
+    Runtime rt; Meter m; m.start(); std::string v;
+    bool ok = rt.boot(opt, {"shim.js", "dom-data.js", "dom.js", "vendor/ytsolver.js", "driver.js"});
+    ok = ok && rt.run("yt_load(" + jstr(pre) + ")", v) && rt.run("yt_solve('n','rYKKd90cGmViBQaX')", v);
+    ok = ok && rt.run("bg_load(" + jstr(dir + "/botguard-interpreter.js") + ")", v) && rt.run("bg_init(" + jstr(dir + "/botguard-challenge.json") + ")", v) && rt.run("bg_snapshot()", v);
+    std::string err = rt.err;
+    Engine* e = rt.e;
+    char st[32]; snprintf(st, sizeof st, "iter_%03d_live", i);
+    if (i == 0 || i == n - 1 || !ok) emit(e, "cycle", st, m, ok, ok ? "ok" : err);
+    rt.destroy();
+    snprintf(st, sizeof st, "iter_%03d_destroyed", i);
+    if (i == 0 || i == n - 1 || (i + 1) % 10 == 0) emit(nullptr, "cycle", st, m, ok, "");
+    if (!ok) return false;
+  }
+  return true;
+}
+
+static bool scenarioOverlap(const EngineOptions& opt, const std::string& pre, const std::string& dir, int n) {
+  Runtime bg; Meter m; m.start(); std::string last;
+  bool ok = bg.boot(opt, BG);
+  emit(bg.e, "overlap", "bg_boot", m, ok, ok ? "" : bg.err);
+  if (!ok || !bgStages(bg, "overlap", dir, false, "", nullptr)) return false;
+  for (int i = 0; i < n; i++) {
+    Runtime pl; m.start(); std::string v;
+    ok = pl.boot(opt, PLAYER_COLD) && pl.run("yt_load(" + jstr(pre) + ")", v) && pl.run("yt_solve('n','rYKKd90cGmViBQaX')", v);
+    char st[40]; snprintf(st, sizeof st, "player_%02d_live_with_bg", i);
+    emit(pl.e, "overlap", st, m, ok, ok ? v : pl.err);
+    pl.destroy();
+    m.start(); ok = ok && bg.run("bg_snapshot()", v);   // persistent runtime still works
+    snprintf(st, sizeof st, "bg_snapshot_after_%02d", i);
+    emit(bg.e, "overlap", st, m, ok, ok ? "ok" : bg.err);
+    if (!ok) return false;
+  }
+  bg.destroy(); m.start(); emit(nullptr, "overlap", "after_destroy", m, true, "");
+  return true;
+}
+
+static bool scenarioRunaway(const EngineOptions& opt) {
+  Runtime rt; Meter m; m.start();
+  if (!rt.boot(opt, CORE)) { emit(rt.e, "runaway", "boot", m, false, rt.err); return false; }
+  std::string v; m.start();
+  bool ok = rt.run("(function(){ var i=0; while(true){ i++; } })()", v, 1500);
+  bool interrupted = !ok;
+  emit(rt.e, "runaway", "sync_loop_interrupted", m, interrupted, interrupted ? rt.err : "loop returned?!");
+  m.start(); ok = rt.run("1+1", v);                    // runtime usable afterwards?
+  emit(rt.e, "runaway", "usable_after_interrupt", m, ok && v == "2", ok ? v : rt.err);
+  m.start(); ok = rt.run("new Promise(function(){})", v, 1000);  // unresolved async work
+  emit(rt.e, "runaway", "unresolved_promise_times_out", m, !ok, rt.err);
+  rt.destroy();
+  return interrupted;
+}
+
+static bool scenarioOom(const EngineOptions& opt) {
+  Runtime rt; Meter m; m.start();
+  if (!rt.boot(opt, CORE)) { emit(rt.e, "oom", "boot", m, false, rt.err); return false; }
+  std::string v; m.start();
+  bool ok = rt.run("(function(){ var a=[]; try { for(;;) a.push(new Array(1000).join('x'+a.length)); } catch(e) { var n=a.length; a=null; return 'caught after '+n+': '+e; } })()", v, 60000);
+  // Pass = the failure is reported (caught in JS or surfaced as an error to the host) without killing the process.
+  emit(rt.e, "oom", "alloc_until_limit", m, true, ok ? v : "uncatchable in JS, surfaced to host: " + rt.err);
+  m.start(); rt.e->collectGarbage(); bool ok2 = rt.run("1+1", v);
+  emit(rt.e, "oom", "usable_after_oom", m, ok2 && v == "2", ok2 ? v : rt.err);
+  rt.destroy();
+  return ok2;
+}
+
+int main(int argc, char** argv) {
+  std::vector<std::string> a;
+  EngineOptions opt;
+  bool live = false; std::string binds = "dQw4w9WgXcQ,jNQXAC9IVRw", pre, tokenFile;
+  for (int i = 1; i < argc; i++) {
+    std::string s = argv[i];
+    if (s == "--heap-mb" && i + 1 < argc) opt.heapLimitBytes = (size_t)atoi(argv[++i]) * 1024 * 1024;
+    else if (s == "--stack-kb" && i + 1 < argc) opt.stackLimitBytes = (size_t)atoi(argv[++i]) * 1024;
+    else if (s == "--json" && i + 1 < argc) g_json = fopen(argv[++i], "a");
+    else if (s == "--label" && i + 1 < argc) g_label = argv[++i];
+    else if (s == "--root" && i + 1 < argc) g_root = argv[++i];
+    else if (s == "--pre" && i + 1 < argc) pre = argv[++i];
+    else if (s == "--bind" && i + 1 < argc) binds = argv[++i];
+    else if (s == "--tokens" && i + 1 < argc) tokenFile = argv[++i];
+    else if (s == "--live") live = true;
+    else a.push_back(s);
+  }
+  if (a.empty()) { fprintf(stderr, "usage: see harness/native/main.cpp\n"); return 2; }
+  plat_init();
+  bool ok = false;
+  const std::string& sc = a[0];
+  g_scenario = a[0].c_str();
+  if (sc == "info") {
+    Meter m0; m0.start(); emit(nullptr, "info", "process_start", m0, true, "");
+    Runtime rt; Meter m; m.start(); ok = rt.boot(opt, {});
+    emit(rt.e, "info", "engine_init", m, ok, ok ? rt.e->version() : rt.err);
+    rt.destroy();
+    if (ok) { m.start(); ok = rt.boot(opt, CORE); emit(rt.e, "info", "second_runtime_with_shim", m, ok, ok ? "" : rt.err); }
+  } else if (sc == "player" && a.size() > 1) ok = scenarioPlayer(opt, a[1], pre.empty() ? "build/work/pre-" + std::string(createEngine()->name()) + ".js" : pre);
+  else if (sc == "player-cached" && a.size() > 1) ok = scenarioPlayerCached(opt, a[1]);
+  else if (sc == "solve" && a.size() > 3) ok = scenarioSolve(opt, a[1], pre.empty() ? a[1] + ".pre.js" : pre, a[1] == "-", a[2], a[3]);
+  else if (sc == "bg" && a.size() > 1) ok = scenarioBg(opt, a[1], live, binds, tokenFile);
+  else if (sc == "cycle" && a.size() > 3) ok = scenarioCycle(opt, a[1], a[2], atoi(a[3].c_str()));
+  else if (sc == "overlap" && a.size() > 3) ok = scenarioOverlap(opt, a[1], a[2], atoi(a[3].c_str()));
+  else if (sc == "runaway") ok = scenarioRunaway(opt);
+  else if (sc == "oom") ok = scenarioOom(opt);
+  else { fprintf(stderr, "unknown scenario\n"); return 2; }
+  if (g_json) fclose(g_json);
+  if (!ok || g_failures) { for (size_t i = 0; i < g_logs.size() && i < 20; i++) fprintf(stderr, "log: %s\n", g_logs[i].c_str()); }
+  return ok && !g_failures ? 0 : 1;
+}

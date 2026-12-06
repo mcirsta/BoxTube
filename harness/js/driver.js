@@ -25,6 +25,13 @@
     return { n: typeof solvers.n, sig: typeof solvers.sig };
   };
   g.yt_solve = function (type, challenge) { return solvers[type](challenge); };
+  g.yt_solve_file = function (inPath, outPath) {                // batch: {"n":[..],"sig":[..]} -> {"n":{in:out},"sig":{in:out}}
+    var req = JSON.parse(__host_read(inPath)), res = { n: {}, sig: {} };
+    (req.n || []).forEach(function (c) { res.n[c] = solvers.n(c); });
+    (req.sig || []).forEach(function (c) { res.sig[c] = solvers.sig(c); });
+    __host_write(outPath, JSON.stringify(res));
+    return Object.keys(res.n).length + Object.keys(res.sig).length;
+  };
   g.yt_unload = function () { solvers = null; };
 
   // ---------------- BotGuard / WebPO ----------------
