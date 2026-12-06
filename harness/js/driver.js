@@ -1,0 +1,87 @@
+// Engine-independent task driver. The native harness only ever does:
+//   eval("__run(function(){ return <task>(...) })"), then loops { pump jobs; __timers_run(); } until __op.done.
+// Tasks exchange bulk data through __host_read(path)/__host_write(path, text) so adapters need no
+// value marshalling beyond strings.
+(function (g) {
+  g.__op = { done: true, value: null, error: null };
+  g.__run = function (fn) {
+    var op = (g.__op = { done: false, value: null, error: null });
+    function fail(e) { op.error = String((e && e.stack) || e); if (e && e.message && op.error.indexOf(e.message) < 0) op.error = e.message + "\n" + op.error; op.done = true; }
+    try {
+      Promise.resolve(fn()).then(function (v) { op.value = v === undefined ? "" : typeof v === "string" ? v : JSON.stringify(v); op.done = true; }, fail);
+    } catch (e) { fail(e); }
+  };
+  g.__op_state = function () { return g.__op.done ? (g.__op.error !== null ? "E" + g.__op.error : "V" + g.__op.value) : "P"; };
+
+  // ---------------- player (signature / n) ----------------
+  var solvers = null;
+  g.yt_preprocess = function (playerPath, outPath) {            // cold: parse + rewrite player
+    var out = ytsolver.preprocessPlayer(__host_read(playerPath));
+    __host_write(outPath, out);
+    return out.length;
+  };
+  g.yt_load = function (preprocessedPath) {                      // cache hit: execute preprocessed player
+    solvers = ytsolver.getFromPrepared(__host_read(preprocessedPath));
+    return { n: typeof solvers.n, sig: typeof solvers.sig };
+  };
+  g.yt_solve = function (type, challenge) { return solvers[type](challenge); };
+  g.yt_unload = function () { solvers = null; };
+
+  // ---------------- BotGuard / WebPO ----------------
+  var bg = null;
+  g.bg_load = function (interpreterPath) {                       // stage 2: interpreter parsed + initialised
+    new Function(__host_read(interpreterPath))();
+    return "ok";
+  };
+  g.bg_init = function (challengePath) {                         // stage 3: challenge program loaded
+    var ch = JSON.parse(__host_read(challengePath));
+    var vm = g[ch.globalName];
+    if (!vm) throw new Error("EGOU: BotGuard VM global '" + ch.globalName + "' missing");
+    if (!vm.a) throw new Error("ELIU: BotGuard init function missing");
+    bg = { fns: null, webPo: [], minter: null, events: [] };
+    var ready = new Promise(function (resolve) {
+      bg.setup = function (asyncSnapshot, shutdown, passEvent, checkCamera) {
+        bg.fns = { asyncSnapshot: asyncSnapshot, shutdown: shutdown, passEvent: passEvent, checkCamera: checkCamera };
+        resolve();
+      };
+    });
+    var log = function (k) { return function () { bg.events.push(k + ":" + Array.prototype.join.call(arguments, ",")); }; };
+    var r = vm.a(ch.program, bg.setup, true, undefined, log("telemetry"), [[], []], undefined, false,
+      [log("el"), log("cec"), log("p"), log("n"), log("ec")]);
+    return Promise.resolve(r).then(function (res) { bg.sync = res && res[0]; return ready; }).then(function () { return "ok"; });
+  };
+  g.bg_snapshot = function () {                                  // stage 4: attestation response
+    return new Promise(function (resolve, reject) {
+      if (!bg || !bg.fns || !bg.fns.asyncSnapshot) return reject(new Error("asyncSnapshot unavailable"));
+      bg.webPo = [];
+      bg.fns.asyncSnapshot(function (response) { resolve(response); }, [undefined, undefined, bg.webPo, undefined]);
+    });
+  };
+  function b64ToU8(s) {
+    var bin = atob(s.replace(/-/g, "+").replace(/_/g, "/").replace(/\./g, "="));
+    var u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return u;
+  }
+  function u8ToB64Url(u) {
+    var s = ""; for (var i = 0; i < u.length; i++) s += String.fromCharCode(u[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_");
+  }
+  g.bg_minter = function (integrityToken) {                      // after stage 5 (native GenerateIT call)
+    var getMinter = bg.webPo[0];
+    if (!getMinter) throw new Error("PMD:Undefined");
+    return Promise.resolve(getMinter(b64ToU8(integrityToken))).then(function (cb) {
+      if (typeof cb !== "function") throw new Error("APF:Failed");
+      bg.minter = cb; return "ok";
+    });
+  };
+  g.bg_mint = function (binding) {                               // stage 6: token minted for a binding
+    return Promise.resolve(bg.minter(new TextEncoder().encode(binding))).then(function (res) {
+      if (!res) throw new Error("YNJ:Undefined");
+      if (!(res instanceof Uint8Array)) throw new Error("ODM:Invalid");
+      return u8ToB64Url(res);
+    });
+  };
+  g.bg_events = function () { return bg ? bg.events.join("|") : ""; };
+  g.bg_shutdown = function () { try { bg && bg.fns && bg.fns.shutdown && bg.fns.shutdown(); } catch (e) {} bg = null; return "ok"; };
+})(typeof globalThis !== "undefined" ? globalThis : this);

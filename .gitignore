@@ -1,0 +1,6 @@
+tools/
+engines/
+build/
+*.zip
+node_modules/
+harness/ref/node_modules/
