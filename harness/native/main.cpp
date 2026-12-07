@@ -5,6 +5,7 @@
 //   player <player.js> [--pre file]    cold: boot, preprocess, load, solve n+sig (known inputs)
 //   player-cached <pre.js>             cache hit: boot core only, load preprocessed, solve
 //   bg <dir> [--live] [--bind id,...]  BotGuard: load VM, init challenge, snapshot, (live) integrity + mint
+//   att <dir> [--bind id,...]          WEB integrity flow: page challenge, snapshot, att/log, mint
 //   cycle <player.js> <dir> <N>        lifecycle: N x (create runtime, player work, BotGuard snapshot, destroy)
 //   overlap <pre.js> <dir> <N>         persistent BotGuard runtime + N temporary player runtimes
 //   runaway                            while(true){} must be interrupted by the watchdog
@@ -93,6 +94,11 @@ struct Runtime {
   bool boot(const EngineOptions& opt, const std::vector<std::string>& scripts) {
     e = createEngine();
     if (!e->init(opt, err)) return false;
+    if (!scripts.empty()) {   // host facts the shim cannot get from a small engine: the zone's English long names
+      static const std::string tz = plat_tznames();
+      std::string out;
+      if (!tz.empty() && !getenv("BT_NO_TZNAME")) e->eval("globalThis.__BT_TZNAME=" + jstr(tz) + ";", "host-prelude", out, err);
+    }
     for (auto& s : scripts) {
       std::string src, out;
       if (!host_read("harness/js/" + s, src)) { err = "cannot read " + s; return false; }
@@ -264,6 +270,49 @@ static bool scenarioBg(const EngineOptions& opt, const std::string& dir, bool li
   return ok;
 }
 
+// att <dir>: the current WEB flow. <dir> holds the interpreter, the watch-page challenge, att-page.json (binding,
+// EVENT_ID, page URL) and the att/log request pieces written by harness/ref/accept.mjs (headers, body before/after
+// the snapshot string). The att/log call is made here, natively; the reply's integrity token feeds the minter.
+static bool scenarioAtt(const EngineOptions& opt, const std::string& dir, const std::string& binds, const std::string& tokenFile) {
+  Runtime rt; Meter m; std::string last; m.start();
+  bool ok = rt.boot(opt, BG);
+  emit(rt.e, "att", "boot", m, ok, ok ? rt.e->version() : rt.err);
+  if (!ok) return false;
+  STAGE(rt, "att", "page", "att_page(" + jstr(dir + "/att-page.json") + ")");
+  STAGE(rt, "att", "vm_load", "bg_load(" + jstr(dir + "/botguard-interpreter.js") + ")");
+  STAGE(rt, "att", "challenge_init", "att_init(" + jstr(dir + "/botguard-challenge.json") + ",0)");
+  STAGE(rt, "att", "snapshot", "att_snapshot()");
+  std::string snap = last, hdrs, pre, post, body, herr, it;
+  if (!host_read(dir + "/att-headers.txt", hdrs) || !host_read(dir + "/att-body-pre.txt", pre) || !host_read(dir + "/att-body-post.txt", post)) { fprintf(stderr, "att request files missing in %s\n", dir.c_str()); return false; }
+  m.start();
+  ok = plat_http_post_json("www.youtube.com", "/youtubei/v1/att/log?prettyPrint=false", pre + jstr(snap) + post, body, herr, hdrs);
+  if (ok) {
+    const std::string key = "\"integrityToken\":\"";
+    size_t p = body.rfind(key);
+    if (p == std::string::npos) { ok = false; herr = "no integrity token in att/log reply: " + body.substr(0, 80); }
+    else { p += key.size(); it = body.substr(p, body.find('"', p) - p); }
+  }
+  int pad = 0; for (char c : it) if (c == '=' || c == '.') pad++;
+  char ex[128]; snprintf(ex, sizeof ex, ",\"network\":true,\"snapshot_chars\":%d,\"integrity_chars\":%d,\"integrity_bytes\":%d", (int)snap.size(), (int)it.size(), (int)((it.size() - pad) * 3 / 4));
+  emit(rt.e, "att", "integrity_token", m, ok, ok ? "issued" : herr, ex);
+  if (!ok) return false;
+  STAGE(rt, "att", "minter", "att_minter(" + jstr(it) + ")");
+  std::string all; size_t p = 0; int idx = 0;
+  while (p <= binds.size()) {
+    size_t q = binds.find(',', p); if (q == std::string::npos) q = binds.size();
+    std::string b = binds.substr(p, q - p); p = q + 1;
+    if (b.empty()) continue;
+    STAGE(rt, "att", idx == 0 ? "mint_first" : "mint_warm", "att_mint(" + jstr(b) + ")");
+    all += b + "=" + last + "\n"; idx++;
+  }
+  if (!tokenFile.empty()) host_write(tokenFile, all);
+  std::string t; rt.e->eval("__touched()", "touched", t, rt.err);
+  host_write(dir + "/touched.json", t);
+  m.start(); rt.e->collectGarbage(); emit(rt.e, "att", "after_gc", m, true, t);
+  m.start(); rt.destroy(); emit(nullptr, "att", "after_destroy", m, true, "");
+  return true;
+}
+
 static bool scenarioCycle(const EngineOptions& opt, const std::string& pre, const std::string& dir, int n) {
   for (int i = 0; i < n; i++) {
     Runtime rt; Meter m; m.start(); std::string v;
@@ -363,6 +412,7 @@ int main(int argc, char** argv) {
   else if (sc == "solve" && a.size() > 3) ok = scenarioSolve(opt, a[1], pre.empty() ? a[1] + ".pre.js" : pre, a[1] == "-", a[2], a[3]);
   else if (sc == "player-bc" && a.size() > 2) ok = scenarioPlayerBc(opt, a[1], a[2]);
   else if (sc == "bg" && a.size() > 1) ok = scenarioBg(opt, a[1], live, binds, tokenFile);
+  else if (sc == "att" && a.size() > 1) ok = scenarioAtt(opt, a[1], binds, tokenFile);
   else if (sc == "cycle" && a.size() > 3) ok = scenarioCycle(opt, a[1], a[2], atoi(a[3].c_str()));
   else if (sc == "overlap" && a.size() > 3) ok = scenarioOverlap(opt, a[1], a[2], atoi(a[3].c_str()));
   else if (sc == "js" && a.size() > 1) {   // debug: boot everything, run a JS file as one task, print result

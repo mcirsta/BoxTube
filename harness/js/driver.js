@@ -93,6 +93,43 @@
       return u8ToB64Url(res);
     });
   };
+  // ---------------- WEB integrity flow (watch-page challenge + Innertube att/log) ----------------
+  // att_page: page state the program looks at (document URL, yt.config_.EVENT_ID).
+  // att_init: starts the program; when a binding is given the snapshot is requested from inside the
+  // setup callback, the way the WEB app does it.
+  var X = null;
+  g.att_page = function (pagePath) {
+    var p = JSON.parse(__host_read(pagePath));
+    if (p.eventId) { g.yt = g.yt || {}; g.yt.config_ = g.yt.config_ || {}; g.yt.config_.EVENT_ID = p.eventId; }
+    if (p.url && g.__bt_set_url) g.__bt_set_url(p.url);
+    X = { webPo: [], binding: p.binding || null };
+    return "ok";
+  };
+  g.att_init = function (path, waitMs) {
+    var ch = JSON.parse(__host_read(path)), vm = g[ch.globalName];
+    if (!vm || !vm.a) throw new Error("BotGuard VM global missing");
+    X = X || { webPo: [] };
+    var early = X.binding || (g.__ATT_EARLY ? JSON.parse(g.__ATT_EARLY) : null);
+    var ready = new Promise(function (res) {
+      X.setup = function (a, b, c, d) {
+        X.snap = a;
+        if (early) { X.webPo = []; X.early = new Promise(function (r2) { g.__touch("### SNAPSHOT REQUESTED"); a(function (r) { g.__touch("### SNAPSHOT RESOLVED"); r2(r); }, [early, undefined, X.webPo, undefined]); }); }
+        res();
+      };
+    });
+    vm.a(ch.program, X.setup, true, undefined, function (a, b, c, d) {}, [[], []], "", false, [function (a, b) {}, function (a) {}, function (a) {}, function (a, b) {}], undefined);
+    return ready.then(function () { return new Promise(function (res) { if (waitMs) setTimeout(res, waitMs); else res(); }); }).then(function () { return "ok"; });
+  };
+  g.att_snapshot = function (bindingJson) {
+    if (X.early) return X.early;
+    return new Promise(function (res) { X.webPo = []; X.snap(function (r) { res(r); }, [bindingJson ? JSON.parse(bindingJson) : X.binding, undefined, X.webPo, undefined]); });
+  };
+  g.att_minter = function (it) {
+    return Promise.resolve(X.webPo[0](b64ToU8(it))).then(function (cb) { if (typeof cb !== "function") throw new Error("APF:Failed"); X.minter = cb; return "ok"; });
+  };
+  g.att_mint = function (binding) {
+    return Promise.resolve(X.minter(new TextEncoder().encode(binding))).then(function (res) { return u8ToB64Url(res); });
+  };
   g.bg_events = function () { return bg ? bg.events.join("|") : ""; };
   g.bg_shutdown = function () { try { bg && bg.fns && bg.fns.shutdown && bg.fns.shutdown(); } catch (e) {} bg = null; return "ok"; };
 })(typeof globalThis !== "undefined" ? globalThis : this);

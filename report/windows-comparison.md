@@ -99,12 +99,12 @@ Details and commands: `report/notes-acceptance.md`, records in `results/2026-12-
 | TV client (TVHTML5 7.x) logged out | works once the 8-digit signature timestamp of the `tcl` player build and the page's full context are sent; no DRM seen in ~10 sessions |
 | BotGuard challenge → interpreter → snapshot → integrity token → mint | verified on QuickJS-NG, Escargot, JSC; Hermes fails at the integrity token |
 | PO token accepted and rejected by a Google endpoint | **subtitles only**: video-bound token → captions returned; none/corrupt/random/wrong-binding → empty |
-| PO token accepted by the media servers (SABR, enforced video) | **NOT achieved**. Our tokens get StreamProtectionStatus 2 (pending) then 3, identical to sending none. A token captured from a real logged-out browser gets 1 (OK) through the same probe, so the probe is sound and our tokens are insufficient |
+| PO token accepted by the media servers (SABR, enforced video) | **verified 2026-12-08** on QuickJS-NG (i686, x64, unpatched), Escargot (i686, x64), JavaScriptCore (i686 C-loop, x64 JIT) and the Node reference: `StreamProtectionStatus` OK with our token; pending → required with none, a random or a corrupted one. Hermes: no integrity token. See `notes-acceptance.md` §9 |
 | `pot` on plain HTTPS format URLs | not enforced on any URL we could obtain (any token or none → 206) |
 
-So "integrity token issued" is not proof of an accepted PO token. The current web app no longer uses the `jnn Create/GenerateIT` recipe; it uses a page-embedded challenge and Innertube `att/log`. Reproducing that recipe in the Node reference still did not satisfy the media servers; whether the remaining gap is DOM-stub fidelity is not established.
+"Integrity token issued" is not proof of an accepted PO token: the first recipe (`jnn Create/GenerateIT`) produced tokens the media servers ignored. The current web app uses a page-embedded challenge and Innertube `att/log`, and the server grades the snapshot; the grade is readable as the integrity token's length (60 bytes clean Chrome, 64 the most the media servers honoured, our engines get 64). Getting there needed DOM-stub fidelity work and, for non-V8 engines, the time-zone name in `Date.prototype.toString()`. The margin is thin: two unidentified checks still fail and a third means refusal. About one page challenge in five grades worse on every engine and needs a fresh challenge (`notes-acceptance.md` §9.3).
 
-Practical consequence today: playback is achievable without a PO token through clients that hand out ordinary signed URLs (`tv_downgraded`, `tv_samsung`, `tv_simply`: all 27 formats; `tv`/`mweb`: itag 18), which need only sig + `n`.
+Independently, playback is achievable without a PO token through clients that hand out ordinary signed URLs (`tv_downgraded`, `tv_samsung`, `tv_simply`: all 27 formats; `tv`/`mweb`: itag 18), which need only sig + `n`.
 
 ## 5. Recommendation (Windows evidence only)
 
@@ -120,12 +120,13 @@ Practical consequence today: playback is achievable without a PO token through c
 - **Strongest historical fork candidate?** Identified but not built: the parent of WebKit `857bd433` is the last revision with the ARMv7 JIT [S]. For the other engines the current revisions work and no fork is needed.
 - **Does the ARMv7 JIT justify its work?** Not measured. On x64 the JIT cuts cold preprocessing from 4.6 s to 0.9 s but doubles memory; since the cold step can be cached away and warm solves take milliseconds on interpreters, the Windows evidence points to "no" [E].
 - **Memory peaks inside the constrained guest?** Not measured (no guest yet). Windows i686 process peaks: cold 109–125 MB (QuickJS-NG), cached 59–68 MB, BotGuard 5 MB.
-- **Which parts of the real flow were verified?** Player fetch, sig and `n` accepted by media servers (and rejected when wrong), TV and mobile-web clients logged out, BotGuard through integrity token and minting, PO token accepted/rejected on subtitles. **Not** verified: PO token accepted by media servers.
+- **Which parts of the real flow were verified?** Player fetch, sig and `n` accepted by media servers (and rejected when wrong), TV and mobile-web clients logged out, BotGuard through integrity token and minting, PO token accepted/rejected on subtitles, and (2026-12-08) PO token accepted by the media servers on an enforced video for QuickJS-NG, Escargot and JavaScriptCore, WEB client only.
 - **What still needs testing on the Apple TV?** Everything hardware-specific: ARM32 builds, real timings (expect the 6–8 s cold step to be far slower [E]), memory under the OS's actual limits, TLS/network stack, and decode of the formats the usable clients return.
-- **Next experiment with the largest payoff?** Close the PO-token gap: run our exact minting code inside a real browser with the `att/log` recipe to separate "recipe" from "environment fidelity", then fix whichever it is. In parallel, the ARM32 QEMU user-mode run of QuickJS-NG and Escargot to replace the memory/time estimates with measurements.
+- **Next experiment with the largest payoff?** The PO-token gap is closed on Windows (§4). Next: the ARM32 QEMU user-mode run of QuickJS-NG and Escargot to replace the memory/time estimates with measurements.
 
 ## 7. Open items
 
+- PO token: two failed checks remain unidentified (zero margin before refusal); TVHTML5 not run through the `att/log` flow; summer-time zone names untested on QuickJS-NG (its Windows build reports the same UTC offset in January and July).
 - JSC: bytecode cache is not reachable from the C API (needs a C++ host using internals) [S]; x64 C-loop not run through the harness; ICU data trimming not attempted.
 - Escargot heap-used statistic wraps in the munmap build (reports ~4000 MB); harness reporting issue, not engine memory.
 - Hermes transient crashes seen once under heavy machine load; not reproduced.

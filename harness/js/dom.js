@@ -33,14 +33,45 @@
   // registry and itself prints as native. applyNativeToString() does the same in a second realm (iframe window).
   var nativeNames = typeof WeakMap === "function" ? new WeakMap() : null;
   function nat(fn, name) { try { Object.defineProperty(fn, "name", { value: name, configurable: true }); } catch (e) {} if (nativeNames && !g.__BT_NO_NATIVE) nativeNames.set(fn, name); return fn; }
+  g.__bt_native = nat;   // lets host glue and experiments register stand-ins
   function applyNativeToString(F) {
     if (!nativeNames || g.__BT_NO_NATIVE || !F || !F.prototype) return;
     var orig = F.prototype.toString;
-    var patched = { toString: function () { return (typeof this === "function" || (typeof this === "object" && this !== null)) && nativeNames.has(this) ? "function " + nativeNames.get(this) + "() { [native code] }" : orig.call(this); } }.toString;
+    // QuickJS prints built-ins on three lines and bound functions as "function bound ()"; Chrome prints one line.
+    function oneLine(t) { var m = /^function ([^(]*?) ?\(\) *\{\s*\[native code\]\s*\}$/.exec(t); return m ? "function " + (m[1] === "bound" ? "" : m[1]) + "() { [native code] }" : t; }
+    var patched = { toString: function () { return (typeof this === "function" || (typeof this === "object" && this !== null)) && nativeNames.has(this) ? "function " + nativeNames.get(this) + "() { [native code] }" : oneLine(orig.call(this)); } }.toString;
     nativeNames.set(patched, "toString");
     Object.defineProperty(F.prototype, "toString", { value: patched, writable: true, configurable: true, enumerable: false });
   }
   applyNativeToString(Function);
+  // Date.prototype.toString must end in the zone's English long name, as Chrome prints it: "... GMT+0200 (Eastern
+  // European Standard Time)". The program reports that name with the UTC offset; a missing, generic ("GMT+02:00") or
+  // inconsistent name costs a flag (measured 2026-12-08). Small engines print no name or the OS's own. The name comes
+  // from the host (__host_tzname(isDst) or __BT_TZNAME = "std name|dst name"), else from a table of common zones.
+  var TZ = { "0,0": ["Coordinated Universal Time"], "0,60": ["Greenwich Mean Time", "British Summer Time"], "60,120": ["Central European Standard Time", "Central European Summer Time"],
+    "120,180": ["Eastern European Standard Time", "Eastern European Summer Time"], "180,180": ["Moscow Standard Time"], "330,330": ["India Standard Time"], "480,480": ["China Standard Time"],
+    "540,540": ["Japan Standard Time"], "-300,-240": ["Eastern Standard Time", "Eastern Daylight Time"], "-360,-300": ["Central Standard Time", "Central Daylight Time"],
+    "-420,-360": ["Mountain Standard Time", "Mountain Daylight Time"], "-480,-420": ["Pacific Standard Time", "Pacific Daylight Time"] };
+  var tzInfo = (function () {
+    var y = new Date().getFullYear(), a = -new Date(y, 0, 1).getTimezoneOffset(), b = -new Date(y, 6, 1).getTimezoneOffset(), std = Math.min(a, b);
+    var names = typeof g.__BT_TZNAME === "string" ? g.__BT_TZNAME.split("|") : typeof g.__host_tzname === "function" ? [g.__host_tzname(false), g.__host_tzname(true)] : TZ[std + "," + Math.max(a, b)];
+    return { std: std, names: names || null };
+  })();
+  function tzName(d) {
+    var off = -d.getTimezoneOffset();
+    if (tzInfo.names) return off === tzInfo.std || !tzInfo.names[1] ? tzInfo.names[0] : tzInfo.names[1];
+    var m = Math.abs(off); return "GMT" + (off < 0 ? "-" : "+") + ("0" + Math.floor(m / 60)).slice(-2) + ":" + ("0" + (m % 60)).slice(-2);
+  }
+  function patchDate(D) {
+    if (!D || !D.prototype || g.__BT_NO_TZNAME) return;
+    var ts = D.prototype.toString, tt = D.prototype.toTimeString, now = new D(), cur = /\(([^)]*)\)$/.exec(ts.call(now));
+    if (cur && (!tzInfo.names || cur[1] === tzName(now))) return;       // the engine already prints a name we have nothing better for
+    function fix(s) { return /^Invalid/.test(s) ? s : s.replace(/ \([^)]*\)$/, "") + " (" + tzName(this) + ")"; }
+    var o = { toString() { return fix.call(this, ts.call(this)); }, toTimeString() { return fix.call(this, tt.call(this)); } };
+    Object.defineProperty(D.prototype, "toString", { value: nat(o.toString, "toString"), writable: true, configurable: true, enumerable: false });
+    Object.defineProperty(D.prototype, "toTimeString", { value: nat(o.toTimeString, "toTimeString"), writable: true, configurable: true, enumerable: false });
+  }
+  patchDate(Date);
   function tag(o, name) { if (typeof Symbol === "function" && Symbol.toStringTag) Object.defineProperty(o, Symbol.toStringTag, { value: name, configurable: true }); return o; }
   function defAttr(p, cls, k, dflt) {
     Object.defineProperty(p, k, { enumerable: true, configurable: true,
@@ -119,7 +150,7 @@
         if (typeof g.__host_new_realm === "function") Object.getOwnPropertyNames(g).forEach(function (k) {
           if (/^[A-Z]/.test(k) && !(k in cw) && typeof g[k] === "function") { try { Object.defineProperty(cw, k, { value: g[k], writable: true, configurable: true, enumerable: false }); } catch (e) {} }
         });
-        try { cw.window = cw; cw.self = cw; cw.parent = g; cw.top = g; cw.document = doc; cw.navigator = g.navigator; tag(cw, "Window"); if (cw.Function !== Function) applyNativeToString(cw.Function); } catch (e) {}
+        try { cw.window = cw; cw.self = cw; cw.parent = g; cw.top = g; cw.document = doc; cw.navigator = g.navigator; tag(cw, "Window"); if (cw.Function !== Function) applyNativeToString(cw.Function); if (cw.Date !== Date) patchDate(cw.Date); } catch (e) {}
         setv(n, "HTMLIFrameElement", "contentWindow", P("iframe.contentWindow", cw)); setv(n, "HTMLIFrameElement", "contentDocument", doc);
       } else if (!on) { setv(n, "HTMLIFrameElement", "contentWindow", null); setv(n, "HTMLIFrameElement", "contentDocument", null); }
     }

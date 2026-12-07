@@ -20,7 +20,7 @@ import { createHash } from "node:crypto";
 import { ROOT, fetchChallenge, generateIT } from "./net.mjs";
 import { makeRuntime } from "./node-ref.mjs";
 import { sabrProbe, SPS } from "./sabr.mjs";
-import { attMint } from "./att.mjs";
+import { attMint, attPrepare } from "./att.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
 const exe = arg("exe", "node"), clientKey = arg("client", "mweb"), videoId = arg("video", "dQw4w9WgXcQ"), wantMb = +arg("mb", "6");
@@ -158,9 +158,27 @@ const ATT_GLUE = `(function (g) {
     });
   };
 })(globalThis);`;
-async function mintViaAttLog(sess, binding) {
-  // Shared with the standalone tool (att.mjs): page challenge -> BotGuard snapshot in the shim -> att/log -> minter.
-  const { info, token } = await attMint({ video: binding, pg: { att: sess.att, cfg: sess.cfg, cookie: sess.cookieHeader() }, dir: `${work}/bg-att`, eventId: !process.env.BT_NO_EVENT_ID });
+// A fresh page challenge for the same guest session (same cookies, so the same visitor): the watch page again.
+async function freshChallenge(sess, vid) {
+  const res = await fetch(`https://www.youtube.com/watch?v=${vid}&bpctr=9999999999&has_verified=1`, { headers: { "user-agent": UA_WEB, "accept-language": "en-US,en;q=0.9", cookie: sess.cookieHeader() } });
+  const page = await res.text(), cfg = ytcfgOf(page), att = attChallengeOf(page);
+  return att ? { att, cfg, sameVisitor: (cfg.VISITOR_DATA || "") === (sess.cfg.VISITOR_DATA || "") } : null;
+}
+async function mintViaAttLog(sess, binding, fresh) {
+  // Page challenge -> BotGuard snapshot in the shim -> att/log -> minter. Node: shared with the standalone tool
+  // (att.mjs). Engine harness: its "att" scenario runs the same glue and makes the att/log call natively.
+  const pg = { att: fresh ? fresh.att : sess.att, cfg: fresh ? fresh.cfg : sess.cfg, cookie: sess.cookieHeader() }, dir = `${work}/bg-att`, eventId = !process.env.BT_NO_EVENT_ID;
+  if (exe === "node") { const { info, token } = await attMint({ video: binding, pg, dir, eventId }); return { info, token }; }
+  await attPrepare({ video: binding, pg, dir, eventId });
+  const tokRel = `${dir}/tokens.txt`; writeFileSync(join(ROOT, tokRel), "");
+  let out = "";
+  try { out = execFileSync(exe, ["att", dir, "--bind", binding, "--tokens", tokRel, "--root", ROOT], { encoding: "utf8", maxBuffer: 1 << 26 }); } catch (e) { out = String(e.stdout || ""); }
+  const stages = out.trim().split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
+  const itS = stages.find((s) => s.stage === "integrity_token"), bad = stages.find((s) => !s.ok);
+  const token = (readFileSync(join(ROOT, tokRel), "utf8").split("\n").find((l) => l.startsWith(binding + "=")) || "").slice(binding.length + 1).trim() || null;
+  const info = { itBytes: itS?.integrity_bytes || 0, eventId, snapshotChars: itS?.snapshot_chars || 0, integrityChars: itS?.integrity_chars || 0, potChars: token ? token.length : 0,
+    failedStage: bad ? bad.stage + ": " + String(bad.value ?? bad.detail ?? "").slice(0, 160) : undefined,
+    stages: stages.map((s) => ({ stage: s.stage, ok: s.ok, wall_ms: s.wall_ms, peak_private_kb: s.peak_private_kb })) };
   return { info, token };
 }
 
@@ -200,8 +218,22 @@ try {
       if (P2.summary.playability === "OK") S = { key: sabrClientArg, cl, sess: s2, P: P2, playerRel: pj.rel, vid: potVideo };
       // Token minted the way the current WEB app does it (page challenge + Innertube att/log). Node reference only;
       // done right away while the page challenge is fresh.
-      if (S && exe === "node" && s2.att && sabrClientArg === "web") {
-        try { let m = await mintViaAttLog(s2, potVideo); if (!m.token) m = { ...(await mintViaAttLog(s2, potVideo)), retried: true }; S.potAtt = m.token; step("attlog_mint", { ...m.info, retried: m.retried }); } catch (e) { step("attlog_mint", { error: String(e.message || e).slice(0, 300) }); }
+      if (S && s2.att && sabrClientArg === "web") {
+        // The integrity token's decoded length is the server's grade of the attestation and is visible to the client:
+        // media servers honoured tokens minted from <= 64 bytes (two flags) and not from 66+. About one page challenge
+        // in five grades worse (the grade is fixed per challenge), so attest again on a fresh challenge; every attempt is recorded.
+        try {
+          let m = null; const attempts = [];
+          for (let i = 0; i < 4; i++) {   // the grade is fixed per challenge, so a retry needs a new one
+            const fresh = i ? await freshChallenge(s2, potVideo) : null;
+            if (i && !fresh) { attempts.push("no challenge"); continue; }
+            const r = await mintViaAttLog(s2, potVideo, fresh); attempts.push(r.info.itBytes + (fresh && !fresh.sameVisitor ? " (visitor changed)" : ""));
+            if (r.token && (!m || r.info.itBytes < m.info.itBytes)) m = r;
+            if (m && m.info.itBytes <= 64) break;
+          }
+          if (!m) m = { info: { itBytes: 0 }, token: null };
+          S.potAtt = m.token; step("attlog_mint", { ...m.info, attemptBytes: attempts });
+        } catch (e) { step("attlog_mint", { error: String(e.message || e).slice(0, 300) }); }
       }
     } catch (e) { step("pot_player_response", { client: sabrClientArg, videoId: potVideo, error: String(e.message || e).slice(0, 200) }); }
   }

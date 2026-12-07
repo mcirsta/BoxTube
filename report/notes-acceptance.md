@@ -227,3 +227,78 @@ for %e in (quickjs-ng-x86 escargot-x86 escargot-munmap-x86 hermes-x86 jsc-jit-x6
   untransformed controls, subtitles accepted/rejected, SABR not accepted). The other binaries were not run by me.
   Each run needs the exe to support `solve <player> <challenges> <out>` and
   `bg <dir> --live --bind a,b,c --tokens <file>`; visitor-data bindings contain `%` characters on the command line.
+
+## 9. PO token accepted by the media servers — gap closed (2026-12-08) [live]
+
+Records: `results/2026-12-08/acceptance-engines.jsonl` (every run of the day, failures included), table in
+`results/2026-12-08/acceptance-engines-summary.md`. Sections 3.2, 4 and 6 above describe the state before this.
+
+### 9.1 Result
+
+Same SABR probe as section 3.2, WEB guest session, video `aqz-KE-bpKQ` (enforced), token minted by the engine
+harness itself (`bt-<engine>.exe att`, which also makes the `att/log` call natively):
+
+| engine (Windows build) | integrity token | `StreamProtectionStatus` with our token | without / random / corrupted token |
+| --- | --- | --- | --- |
+| QuickJS-NG v0.18.0 i686, unpatched | 64 bytes | **OK, OK** | pending → required |
+| QuickJS-NG x64 | 64 | **OK, OK** | pending → required |
+| Escargot i686 (+ local-time patch, 9.4) | 64 | **OK, OK** | pending → required |
+| Escargot x64 | 64 | **OK, OK** | pending → required |
+| JavaScriptCore i686 C-loop | 64 | **OK, OK** | pending → required |
+| JavaScriptCore x64 JIT (slim) | 64 | **OK, OK** | pending → required |
+| Node reference (V8) | 64 | **OK, OK** | pending → required |
+| Hermes x64 | none | not run: no integrity token (direct-eval limitation, unchanged) | |
+
+Cost on QuickJS-NG i686 for the whole attestation: about 350 ms for the program run, 2 ms per mint, 6 MiB peak
+private memory.
+
+### 9.2 What it took
+
+1. The current WEB recipe (page challenge from `ytAtN`, snapshot requested inside the setup callback, Innertube
+   `att/log`, same User-Agent for page and `att/log`, `yt.config_.EVENT_ID` and `document.URL` of the watch page).
+2. A grade oracle. The decoded length of the integrity token is the server's verdict on the snapshot: 60 bytes for
+   a clean Chrome, +2 per failed check (+3 for a few), at most three checks shown. Media servers honoured tokens
+   minted from 60–64 bytes and refused 66 and up, for real Chrome (degraded on purpose) and for our engines alike.
+3. A local Chrome driven over a debugging pipe (`harness/ref/chrome-oracle.mjs`) to find, one property at a time,
+   what real Chrome may lose without losing grade, and an operation trace of the BotGuard VM
+   (`--optrace`, `harness/ref/optrace-node.mjs`) to see what the program actually reads.
+4. Shim fixes that mattered (`harness/js/dom.js`): the page presented as a hidden background tab (a "visible" page
+   gets frame-timing probes a timer-driven host fails); `a.click()` dispatching to `onclick`; `matchMedia` answers;
+   `window.chrome`; branded accessors that throw `Illegal invocation` off-object and print as native code;
+   iframe `contentWindow` as a second realm; `document.URL` agreeing with `location`.
+5. For non-V8 engines one more thing: **`Date.prototype.toString()` must end in the zone's English long name**
+   ("... GMT+0200 (Eastern European Standard Time)"), consistent with the offset. QuickJS-NG prints no name,
+   Escargot printed the Windows name with a zero offset; either costs one check, which is the difference between
+   64 (accepted) and 66 (refused). The host now supplies the names (`__BT_TZNAME`, from the OS's ICU on Windows;
+   a device would use its own time-zone API) and the shim appends them.
+
+Not needed, although the program does look: the wording of engine error messages. It evaluates seven snippets
+(`harness/js/experiments/errs.js`) and records the messages; QuickJS-NG, Escargot and JavaScriptCore each word them
+differently from V8 and pass anyway. A QuickJS-NG build patched to V8's wording graded no better, so the patch was
+dropped. Reversing the property order of built-in prototypes in the iframe realm did not change the grade either.
+
+### 9.3 Things a client has to handle
+
+- **The grade is fixed per page challenge.** Roughly one challenge in five grades 66–68 on every engine including
+  V8 (three attempts on one challenge: 68, 68, 68; next challenges: 64, 64). Attesting again on the same challenge
+  does not help; fetch the watch page again and use its challenge. The client can see the grade itself (integrity
+  token length), so the rule is: more than 64 bytes → new challenge. `accept.mjs` does this (up to four) and
+  records each attempt in `attemptBytes`.
+- A token minted from a refetched page (whose visitor data differed from the session's) was still honoured on the
+  original session's SABR URL [live, three runs]. Not explored further.
+- About one run in six returns no integrity token at all; same remedy.
+- Two failed checks remain in every 64-byte run and are not identified. Three is refused, so the margin is zero
+  checks. Any regression in the shim, or a new check on Google's side, shows up as 66 and pending playback.
+
+### 9.4 Engine patches
+
+- Escargot without ICU treats local time as UTC (zone offset hard-coded to 0 in `DateObject.cpp`).
+  `patches/escargot/apply-noicu-localtime.mjs` gives the non-ICU build offsets from the C runtime. An ICU build
+  would not need it.
+- QuickJS-NG and JavaScriptCore: none.
+
+### 9.5 Not done
+
+- TVHTML5 has not been through this flow (WEB only). Linux/ARM32 not started.
+- The time-zone table in the shim is a fallback for a dozen common zones; hosts should pass the real names.
+- QuickJS-NG's Windows build reports the same UTC offset for January and July; summer-time names are untested.

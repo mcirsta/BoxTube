@@ -70,10 +70,11 @@ void plat_mkdirs_for(const std::string& filePath) {
     if ((filePath[i] == '/' || filePath[i] == '\\') && i > 2) _mkdir(filePath.substr(0, i).c_str());
 }
 static std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
-bool plat_http_post_json(const std::string& host, const std::string& path, const std::string& body, std::string& out, std::string& err) {
+bool plat_http_post_json(const std::string& host, const std::string& path, const std::string& body, std::string& out, std::string& err, const std::string& headers) {
   bool ok = false; HINTERNET s = nullptr, c = nullptr, r = nullptr;
   const wchar_t* UA = L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
   const wchar_t* HDR = L"content-type: application/json+protobuf\r\nx-goog-api-key: AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw\r\nx-user-agent: grpc-web-javascript/0.1\r\n";
+  std::wstring hdr = headers.empty() ? std::wstring(HDR) : widen(headers);
   do {
     s = WinHttpOpen(UA, WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
     if (!s) { err = "WinHttpOpen"; break; }
@@ -81,7 +82,7 @@ bool plat_http_post_json(const std::string& host, const std::string& path, const
     if (!c) { err = "WinHttpConnect"; break; }
     r = WinHttpOpenRequest(c, L"POST", widen(path).c_str(), nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, WINHTTP_FLAG_SECURE);
     if (!r) { err = "WinHttpOpenRequest"; break; }
-    if (!WinHttpSendRequest(r, HDR, (DWORD)-1, (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0) || !WinHttpReceiveResponse(r, nullptr)) { err = "send/receive failed: " + std::to_string(GetLastError()); break; }
+    if (!WinHttpSendRequest(r, hdr.c_str(), (DWORD)-1, (LPVOID)body.data(), (DWORD)body.size(), (DWORD)body.size(), 0) || !WinHttpReceiveResponse(r, nullptr)) { err = "send/receive failed: " + std::to_string(GetLastError()); break; }
     DWORD status = 0, sz = sizeof status;
     WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &sz, nullptr);
     for (;;) { char buf[8192]; DWORD n = 0; if (!WinHttpReadData(r, buf, sizeof buf, &n) || !n) break; out.append(buf, n); }
@@ -90,6 +91,39 @@ bool plat_http_post_json(const std::string& host, const std::string& path, const
   } while (0);
   if (r) WinHttpCloseHandle(r); if (c) WinHttpCloseHandle(c); if (s) WinHttpCloseHandle(s);
   return ok;
+}
+// English long names of the system time zone ("Eastern European Standard Time|Eastern European Summer Time"), the
+// form Chrome prints in Date.prototype.toString. Taken from the ICU that ships with Windows (icu.dll), loaded
+// dynamically so it cannot clash with an engine's own ICU. Empty when unavailable.
+std::string plat_tznames() {
+  HMODULE h = LoadLibraryW(L"icu.dll");
+  if (!h) return "";
+  typedef int32_t(__cdecl* GetDefault)(wchar_t*, int32_t, int*);
+  typedef void*(__cdecl* Open)(const wchar_t*, int32_t, const char*, int, int*);
+  typedef int32_t(__cdecl* GetName)(void*, int, const char*, wchar_t*, int32_t, int*);
+  typedef void(__cdecl* Close)(void*);
+  GetDefault getDefault = (GetDefault)GetProcAddress(h, "ucal_getDefaultTimeZone");
+  Open open = (Open)GetProcAddress(h, "ucal_open");
+  GetName getName = (GetName)GetProcAddress(h, "ucal_getTimeZoneDisplayName");
+  Close close = (Close)GetProcAddress(h, "ucal_close");
+  std::string out;
+  if (getDefault && open && getName && close) {
+    int ec = 0; wchar_t id[128];
+    int32_t n = getDefault(id, 128, &ec);
+    void* cal = ec <= 0 ? open(id, n, "en_US", 1 /*UCAL_GREGORIAN*/, &ec) : nullptr;
+    if (cal && ec <= 0) {
+      for (int type : {0 /*UCAL_STANDARD*/, 2 /*UCAL_DST*/}) {
+        wchar_t name[128]; ec = 0;
+        int32_t m = getName(cal, type, "en_US", name, 128, &ec);
+        if (ec > 0 || m <= 0) { out.clear(); break; }
+        if (!out.empty()) out += "|";
+        for (int32_t i = 0; i < m; i++) out += (char)(name[i] < 128 ? name[i] : '?');
+      }
+    }
+    if (cal) close(cal);
+  }
+  FreeLibrary(h);
+  return out;
 }
 void plat_exit_now(int code) { TerminateProcess(GetCurrentProcess(), (UINT)code); }
 void plat_reset_peaks() {}  // Windows cannot reset process peaks; peaks are therefore per process run
