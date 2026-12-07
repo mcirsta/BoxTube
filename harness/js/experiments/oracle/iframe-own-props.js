@@ -1,0 +1,2 @@
+(function () { var P = HTMLIFrameElement.prototype, d1 = Object.getOwnPropertyDescriptor(P, "srcdoc"); delete P.srcdoc;
+  var ce = Document.prototype.createElement; Document.prototype.createElement = new Proxy(function createElement(t) { var el = ce.apply(this, arguments); if (String(t).toLowerCase() === "iframe") { var v = ""; Object.defineProperty(el, "srcdoc", { get: function () { return v; }, set: function (x) { v = String(x); d1.set.call(el, x); }, configurable: true, enumerable: true }); } return el; }, {}); })();

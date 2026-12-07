@@ -20,6 +20,7 @@ import { createHash } from "node:crypto";
 import { ROOT, fetchChallenge, generateIT } from "./net.mjs";
 import { makeRuntime } from "./node-ref.mjs";
 import { sabrProbe, SPS } from "./sabr.mjs";
+import { attMint } from "./att.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
 const exe = arg("exe", "node"), clientKey = arg("client", "mweb"), videoId = arg("video", "dQw4w9WgXcQ"), wantMb = +arg("mb", "6");
@@ -158,26 +159,9 @@ const ATT_GLUE = `(function (g) {
   };
 })(globalThis);`;
 async function mintViaAttLog(sess, binding) {
-  const att = sess.att, dir = `${work}/bg-att`;
-  mkdirSync(join(ROOT, dir), { recursive: true });
-  const iu = att.bgChallenge.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
-  writeFileSync(join(ROOT, dir, "botguard-interpreter.js"), await (await fetch(iu.startsWith("//") ? "https:" + iu : iu, { headers: { "user-agent": UA_WEB } })).text());
-  writeFileSync(join(ROOT, dir, "botguard-challenge.json"), JSON.stringify({ interpreterHash: att.bgChallenge.interpreterHash, globalName: att.bgChallenge.globalName, program: att.bgChallenge.program }));
-  const rt = makeRuntime(["dom-data.js", "dom.js"]);
-  await rt.run(`bg_load("${dir}/botguard-interpreter.js")`);
-  rt.ev(ATT_GLUE, "att-glue.js");
-  await rt.run(`att_init("${dir}/botguard-challenge.json")`);
-  const snap = (await rt.run(`att_snapshot(${JSON.stringify(JSON.stringify({ e: "ENGAGEMENT_TYPE_INTEGRITY_GENERATION", c: att.challenge }))})`)).value;
-  const r = await fetch("https://www.youtube.com/youtubei/v1/att/log?prettyPrint=false", {
-    method: "POST", body: JSON.stringify({ context: sess.cfg.INNERTUBE_CONTEXT, challenge: att.challenge, engagementType: "ENGAGEMENT_TYPE_INTEGRITY_GENERATION", webResponse: snap, returnIntegrityToken: true }),
-    headers: { "content-type": "application/json", "user-agent": UA_WEB, origin: "https://www.youtube.com", "x-youtube-client-name": "1", "x-youtube-client-version": sess.pageVersion, "x-goog-visitor-id": sess.visitorData, cookie: sess.cookieHeader() },
-  });
-  const it = (await r.json()).integrityToken?.integrityToken;
-  const info = { snapshotChars: snap.length, snapshotIsError: !snap.startsWith("$"), http: r.status, integrityChars: it ? it.length : 0 };
-  if (!it) return { info, token: null };
-  await rt.run(`att_minter(${JSON.stringify(it)})`);
-  const token = (await rt.run(`att_mint(${JSON.stringify(binding)})`)).value;
-  return { info: { ...info, potChars: token.length }, token };
+  // Shared with the standalone tool (att.mjs): page challenge -> BotGuard snapshot in the shim -> att/log -> minter.
+  const { info, token } = await attMint({ video: binding, pg: { att: sess.att, cfg: sess.cfg, cookie: sess.cookieHeader() }, dir: `${work}/bg-att`, eventId: !process.env.BT_NO_EVENT_ID });
+  return { info, token };
 }
 
 try {
@@ -384,6 +368,8 @@ try {
       await probe("sabr_pot_video_bound", potS, { maxRequests: 7, stopAfterOk: 2 });
       const potAtt = S.potAtt || null;
       if (potAtt) await probe("sabr_pot_attlog_flow", potAtt, { maxRequests: 7, stopAfterOk: 2 });
+      // Tokens minted elsewhere (e.g. by our glue inside a real browser): --ext-pot label=token[,label=token...]
+      for (const kv of (arg("ext-pot", "") || "").split(",").filter(Boolean)) { const i = kv.indexOf("="); await probe("sabr_ext_" + kv.slice(0, i), kv.slice(i + 1), { maxRequests: 3, stopAfterOk: 2 }); }
       const accepted = ok(out.sabr_pot_video_bound) ? potS : ok(out.sabr_pot_attlog_flow) ? potAtt : null;
       // Controls: only informative beyond the first request when some token was accepted.
       await probe("sabr_corrupted_pot", flipAt(accepted || potS, 40), { maxRequests: accepted ? 7 : 1 });

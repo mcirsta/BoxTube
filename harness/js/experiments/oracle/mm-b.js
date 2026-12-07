@@ -1,0 +1,1 @@
+(function () { var o = window.matchMedia; window.matchMedia = new Proxy(function matchMedia(q) { var r = o.call(window, q); return { matches: r.matches, media: r.media, onchange: null, addListener: function () {}, removeListener: function () {}, addEventListener: function () {}, removeEventListener: function () {} }; }, {}); })();

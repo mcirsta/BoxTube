@@ -50,7 +50,9 @@
   g.setInterval = function (fn, ms) { return addTimer(fn, ms, true, Array.prototype.slice.call(arguments, 2)); };
   g.clearTimeout = g.clearInterval = delTimer;
   g.setImmediate = function (fn) { return addTimer(fn, 0, false, Array.prototype.slice.call(arguments, 1)); };
-  g.requestAnimationFrame = function (fn) { g.__touch("requestAnimationFrame"); return addTimer(function () { fn(__host_now()); }, 16, false, []); };
+  // A hidden page (document.hidden, the default of dom.js) gets no animation frames, as in a browser's background tab.
+  var rafSeq = 0;
+  g.requestAnimationFrame = function (fn) { g.__touch("requestAnimationFrame"); if (g.document && g.document.hidden) return ++rafSeq + 1000000; return addTimer(function () { fn(g.performance.now()); }, 16, false, []); };
   g.cancelAnimationFrame = delTimer;
   g.requestIdleCallback = function (fn) { g.__touch("requestIdleCallback"); return addTimer(function () { fn({ didTimeout: false, timeRemaining: function () { return 10; } }); }, 1, false, []); };
   g.queueMicrotask = g.queueMicrotask || function (fn) { Promise.resolve().then(fn); };

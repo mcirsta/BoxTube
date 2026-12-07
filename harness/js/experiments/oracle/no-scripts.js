@@ -1,0 +1,1 @@
+(function () { var o = Document.prototype.getElementsByTagName; Document.prototype.getElementsByTagName = new Proxy(function getElementsByTagName(t) { return String(t).toLowerCase() === "script" ? o.call(this, "nosuchtag") : o.call(this, t); }, {}); })();

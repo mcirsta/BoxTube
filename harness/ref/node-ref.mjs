@@ -17,6 +17,9 @@ export function makeRuntime(extraScripts = []) {
   const sandbox = {
     __host_log: (s) => { logs.push(s); if (process.env.REF_VERBOSE) console.log(s); },
     __host_now: () => performance.now(),
+    // a second realm for the shim's <iframe>.contentWindow (cw.Object !== Object, as in a browser); BT_NO_REALM=1 disables
+    ...(process.env.BT_NO_REALM ? {} : { __host_new_realm: () => vm.runInNewContext("globalThis") }),
+    ...(process.env.BT_UA ? { __BT_UA: process.env.BT_UA } : {}),
     __host_random: () => Math.random(),
     __host_read: (p) => readFileSync(resolve(ROOT, p), "utf8"),
     __host_write: (p, s) => { mkdirSync(dirname(resolve(ROOT, p)), { recursive: true }); writeFileSync(resolve(ROOT, p), s); },
@@ -25,7 +28,7 @@ export function makeRuntime(extraScripts = []) {
   const builtins = new Set(Object.getOwnPropertyNames(globalThis));
   const note = (t, k) => { if (typeof k === "string" && !(k in t) && !builtins.has(k)) missing.set(k, (missing.get(k) || 0) + 1); };
   const box = process.env.REF_PROBE
-    ? new Proxy(Object.assign(sandbox, { __PROBE: true }), {
+    ? new Proxy(Object.assign(sandbox, { __PROBE: process.env.REF_PROBE === "all" ? "all" : true }), {
         has(t, k) { note(t, k); return k in t; },
         getOwnPropertyDescriptor(t, k) { note(t, k); return Reflect.getOwnPropertyDescriptor(t, k); },
       })

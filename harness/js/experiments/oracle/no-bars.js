@@ -1,0 +1,1 @@
+["menubar", "toolbar", "locationbar", "statusbar", "personalbar", "scrollbars"].forEach(function (k) { try { delete window[k]; Object.defineProperty(window, k, { value: undefined, configurable: true, writable: true }); } catch (e) {} });

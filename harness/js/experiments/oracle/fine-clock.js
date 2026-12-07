@@ -1,0 +1,1 @@
+(function () { var o = Performance.prototype.now, last = 0; Performance.prototype.now = new Proxy(function now() { var v = o.call(performance) + Math.random() * 0.09; if (v <= last) v = last + 0.000123; last = v; return v; }, {}); })();

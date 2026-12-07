@@ -1,0 +1,1 @@
+HTMLElement.prototype.click = new Proxy(function click() { if (typeof this.onclick === "function") this.onclick({ type: "click", isTrusted: false, target: this, bubbles: true, cancelable: true }); }, {});

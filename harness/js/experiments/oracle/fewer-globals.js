@@ -1,0 +1,4 @@
+(function () { var d = Object.getOwnPropertyDescriptor(HTMLIFrameElement.prototype, "contentWindow"), g = d.get;
+  Object.defineProperty(HTMLIFrameElement.prototype, "contentWindow", { get: new Proxy(function () { var w = g.call(this);
+    try { if (w && !w.__p) { Object.defineProperty(w, "__p", { value: 1 }); var keep = /^(Object|Function|Array|String|Number|Boolean|Symbol|Date|Math|JSON|RegExp|Error|TypeError|RangeError|Map|Set|WeakMap|Promise|Navigator|HTMLElement|HTMLMediaElement|HTMLVideoElement|HTMLAnchorElement|HTMLIFrameElement|Permissions|Element|Node|EventTarget|Document|Event|MouseEvent|UIEvent|PointerEvent|decodeURIComponent|parseInt|parseFloat|btoa|atob)$/; Object.getOwnPropertyNames(w).forEach(function (k) { if (/^[A-Z]/.test(k) && !keep.test(k)) { try { delete w[k]; } catch (e) {} } }); } } catch (e) {}
+    return w; }, {}), configurable: true, enumerable: true }); })();

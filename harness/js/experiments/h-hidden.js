@@ -1,0 +1,1 @@
+(function (g) { Object.getOwnPropertyDescriptor(Document.prototype, "hidden").set.call(document, true); Object.getOwnPropertyDescriptor(Document.prototype, "visibilityState").set.call(document, "hidden"); })(globalThis);
