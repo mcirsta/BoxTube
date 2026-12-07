@@ -18,10 +18,13 @@ for (const tag of process.argv.slice(2)) {
   if (!existsSync(exe)) { console.log(`skip ${tag}: no binary`); continue; }
   const out = join(outDir, `${tag}.jsonl`);
   rmSync(out, { force: true });
+  // JavaScriptCore needs the ICU DLLs of its own architecture on PATH (bt-jsc-<variant>-<arch> -> build/jsc/<arch>-<variant>/bin).
+  const jm = /^jsc-(\w+)-(x86|x64)$/.exec(tag);
+  const env = jm ? { ...process.env, PATH: join(ROOT, "build", "jsc", `${jm[2]}-${jm[1]}`, "bin") + ";" + process.env.PATH } : process.env;
   const lines = [];
   const run = (label, args, timeoutMs = 600000) => {
     const t0 = Date.now();
-    const r = spawnSync(exe, [...args, "--root", ROOT, "--label", label], { encoding: "utf8", maxBuffer: 1 << 27, timeout: timeoutMs });
+    const r = spawnSync(exe, [...args, "--root", ROOT, "--label", label], { encoding: "utf8", maxBuffer: 1 << 27, timeout: timeoutMs, env });
     const recs = (r.stdout || "").split("\n").filter((l) => l.startsWith("{"));
     lines.push(...recs);
     lines.push(JSON.stringify({ engine: tag, label, scenario: args[0], stage: "process_exit", ok: r.status === 0, exit_code: r.status, signal: r.signal, wall_ms: Date.now() - t0, stderr: (r.stderr || "").slice(0, 400) }));

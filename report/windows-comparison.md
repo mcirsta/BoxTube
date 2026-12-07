@@ -11,9 +11,9 @@ Evidence labels: **[M]** measured here with the common harness · **[L]** verifi
 | QuickJS-NG | `d7215b0a` (tag v0.18.0) | x86, x64 (clang-cl and MSVC) | none |
 | Escargot | `796179c0` (v5.1.2-78) | x86, x64, x86-icu, x86-munmap, x86-nothread | `patches/escargot/0001` (`_tzname`), `0002` (MSVC catch); munmap variant is a build flag |
 | Hermes (static_h) | `06df7c8c` | x86 (clang-cl), x64 | `patches/hermes/0001` |
-| JavaScriptCore (JSCOnly) | `5b429432` | x64 JIT, x64 interpreter-only; x64 C-loop and x86 C-loop **incomplete** | `patches/jsc/` |
+| JavaScriptCore (JSCOnly) | `5b429432` | x64 JIT, x64 interpreter-only (asm LLInt), x64 C-loop, **x86 C-loop (i686, mimalloc)** | `patches/jsc/0001`, `0002` (apply once after cloning) |
 
-Per-engine build notes, failure logs and causes: `report/notes-quickjs-ng.md`, `notes-escargot.md`, `notes-hermes.md`, `notes-acceptance.md` (JSC notes pending from the build agent), `logs/`. Build scripts: `scripts/build-<engine>-win.cmd`, harness: `scripts/build-harness-win.cmd`.
+Per-engine build notes, failure logs and causes: `report/notes-quickjs-ng.md`, `notes-escargot.md`, `notes-hermes.md`, `notes-jsc.md`, `notes-acceptance.md`, `logs/`. Build scripts: `scripts/build-<engine>-win.cmd`, harness: `scripts/build-harness-win.cmd`.
 
 ## 2. Workload and harness
 
@@ -59,6 +59,25 @@ Cold preprocessing (parse + AST rewrite of the whole player) exceeds 64 MB on **
 - Hermes is rejected because its direct `eval` cannot see the enclosing function's locals, which the BotGuard interpreter relies on [M: 7 small tests; S: `Interpreter::caseDirectEval` passes no code block/environment]. A fork patch looks feasible (days, bytecode-format change) but is untested.
 - The ~1-in-12 rejection occurs on several engines, so it is attributed to the DOM stub's handling of BotGuard's random property sampling [E]; one retry with a fresh challenge covers it.
 
+### JavaScriptCore on i686 (C-loop interpreter, the only 32-bit mode current WebKit has) [M]
+
+| | JSC x86 C-loop | QuickJS-NG x86 (for comparison) |
+| --- | --- | --- |
+| exe | 15.9 MB + 39 MB ICU DLLs | 1.0 MB |
+| init | 9 ms, 8.0 MB private | 1 ms, 1.1 MB |
+| cold preprocess / peak private | 5.25 s / 335 MB (330 MB still held after destroy) | 7.9 s / 125 MB (4.3 MB) |
+| cached preprocessed load | 199 ms, peak 60 MB, 60 MB loaded | 566 ms, peak 68 MB, 30 MB loaded |
+| 100× `n` | 66 ms | 226 ms |
+| BotGuard live | issued, peak 30.6 MB | issued, peak 5.0 MB |
+| 20 cycles, private after 1 → 20 | 63.6 → 65.9 MB | 3.7 → 5.7 MB |
+| overlap peak | 86.2 MB | 73.9 MB |
+| runaway loop | interrupted, reusable | interrupted, reusable |
+| heap limit / OOM | none; small-object exhaustion aborts the process | limit works, recoverable |
+
+The 275 MB commit seen on x64 is a libpas-on-Windows artefact [E from S]; the i686 build uses mimalloc and idles at 8 MB. Even so, 32-bit JSC is 2–3× faster than QuickJS-NG but holds 2–3× the memory, does not give memory back after the cold step, and has no heap limit.
+
+Current WebKit has **no 32-bit JIT and no 32-bit asm interpreter** [S]: the ARMv7 JIT was removed in `857bd433` (2026-08-01) and 32-bit JSValues in `29ceb3c0` (2026-08-02). Any ARMv7 JIT work means forking the parent of `857bd433`; that revision was not built.
+
 ### Lifecycle and resource control
 
 | | QuickJS-NG | Escargot (munmap) | Hermes | JSC |
@@ -98,7 +117,7 @@ Practical consequence today: playback is achievable without a PO token through c
 ## 6. Direct answers
 
 - **Which implementation is currently demonstrated to work best?** QuickJS-NG v0.18.0 [M, L], with Escargot (munmap build) second.
-- **Strongest historical fork candidate?** Not determined. No historical revision was built in this phase; the JSC ARMv7-JIT history work is pending.
+- **Strongest historical fork candidate?** Identified but not built: the parent of WebKit `857bd433` is the last revision with the ARMv7 JIT [S]. For the other engines the current revisions work and no fork is needed.
 - **Does the ARMv7 JIT justify its work?** Not measured. On x64 the JIT cuts cold preprocessing from 4.6 s to 0.9 s but doubles memory; since the cold step can be cached away and warm solves take milliseconds on interpreters, the Windows evidence points to "no" [E].
 - **Memory peaks inside the constrained guest?** Not measured (no guest yet). Windows i686 process peaks: cold 109–125 MB (QuickJS-NG), cached 59–68 MB, BotGuard 5 MB.
 - **Which parts of the real flow were verified?** Player fetch, sig and `n` accepted by media servers (and rejected when wrong), TV and mobile-web clients logged out, BotGuard through integrity token and minting, PO token accepted/rejected on subtitles. **Not** verified: PO token accepted by media servers.
@@ -107,7 +126,7 @@ Practical consequence today: playback is achievable without a PO token through c
 
 ## 7. Open items
 
-- JSC: x86 and C-loop builds, bytecode cache hookup, notes (`report/notes-jsc.md`) — agent still running.
+- JSC: bytecode cache is not reachable from the C API (needs a C++ host using internals) [S]; x64 C-loop not run through the harness; ICU data trimming not attempted.
 - Escargot heap-used statistic wraps in the munmap build (reports ~4000 MB); harness reporting issue, not engine memory.
 - Hermes transient crashes seen once under heavy machine load; not reproduced.
 - Linux/ARM32 QEMU user mode, 256 MiB system-mode guest, historical JSC ARMv7 JIT.
