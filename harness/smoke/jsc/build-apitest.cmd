@@ -12,11 +12,11 @@ set M=
 set RT=x86_64
 if "%V%"=="x86-cloop" (set VCARCH=x64_x86& set ICULIB=%ROOT%\tools\icu\x86\lib& set M=-m32& set RT=i386)
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" %VCARCH% >nul 2>nul
-clang-cl %M% /nologo /O2 /MD /TC -DSTATICALLY_LINKED_WITH_JavaScriptCore -DWIN32 ^
+clang-cl %M% /nologo /O2 /MD /TC -D_CRT_SECURE_NO_WARNINGS -DSTATICALLY_LINKED_WITH_JavaScriptCore -DWIN32 ^
   -I"%B%\JavaScriptCore\Headers" -I"%B%\JavaScriptCore\PrivateHeaders" ^
   "%ROOT%\harness\smoke\jsc\apitest.c" /Fo"%B%\apitest.obj" /Fe"%B%\bin\apitest.exe" ^
   /link /INCREMENTAL:NO /OPT:REF "%B%\lib\JavaScriptCore.lib" "%B%\lib\WTF.lib" "%B%\lib\bmalloc.lib" ^
   "%ICULIB%\icudt.lib" "%ICULIB%\icuin.lib" "%ICULIB%\icuuc.lib" ^
   "%VCToolsInstallDir%..\..\Llvm\x64\lib\clang\22\lib\windows\clang_rt.builtins-%RT%.lib" ^
-  DbgHelp.lib shlwapi.lib synchronization.lib winmm.lib ws2_32.lib psapi.lib kernel32.lib user32.lib advapi32.lib ole32.lib
+  DbgHelp.lib shlwapi.lib synchronization.lib winmm.lib ws2_32.lib psapi.lib kernel32.lib user32.lib advapi32.lib ole32.lib shell32.lib
 exit /b %errorlevel%

@@ -24,6 +24,10 @@
     solvers = ytsolver.getFromPrepared(__host_read(preprocessedPath));
     return { n: typeof solvers.n, sig: typeof solvers.sig };
   };
+  g.yt_adopt = function () {                                     // bytecode-cache path: __pre was defined by a cached blob
+    var r = { n: null, sig: null }; g.__pre(r); g.__pre = undefined; solvers = r;
+    return { n: typeof solvers.n, sig: typeof solvers.sig };
+  };
   g.yt_solve = function (type, challenge) { return solvers[type](challenge); };
   g.yt_solve_file = function (inPath, outPath) {                // batch: {"n":[..],"sig":[..]} -> {"n":{in:out},"sig":{in:out}}
     var req = JSON.parse(__host_read(inPath)), res = { n: {}, sig: {} };

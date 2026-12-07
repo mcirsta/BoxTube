@@ -92,3 +92,4 @@ bool plat_http_post_json(const std::string& host, const std::string& path, const
   return ok;
 }
 void plat_exit_now(int code) { TerminateProcess(GetCurrentProcess(), (UINT)code); }
+void plat_reset_peaks() {}  // Windows cannot reset process peaks; peaks are therefore per process run

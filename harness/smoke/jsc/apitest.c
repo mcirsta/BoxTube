@@ -3,7 +3,7 @@
  *   file <path.js>    evaluate a file from disk, with native print(); microtasks drain on API exit
  *   basic             native callback, microtask drain, stack limit, heap stats
  *   timeout           JSContextGroupSetExecutionTimeLimit vs while(true){}
- *   oom <kind>        kind = objects | strings | arraybuffer | typedarray  (run in its own process)
+ *   oom <kind> [MB]   optional job-object commit limit in MB; kind = objects | strings | arraybuffer | typedarray  (run in its own process)
  *   churn [n]         create/destroy n VMs+contexts, report process memory
  *   idle              create one context, evaluate "1", report memory
  * JSC options are taken from JSC_<optionName> environment variables (read once at first JSC init).
@@ -16,6 +16,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/* exported by JavaScriptCore (API/JSBase.cpp) but declared in no installed header */
+JS_EXPORT void JSSynchronousGarbageCollectForDebugging(JSContextRef ctx);
 
 static void mem(const char* tag)
 {
@@ -125,7 +128,14 @@ static bool shouldTerminate(JSContextRef ctx, void* context)
 {
     shouldTerminateCalls++;
     printf("  shouldTerminate callback #%d\n", shouldTerminateCalls);
-    return shouldTerminateCalls >= 2; /* first time: grant another period */
+    if (shouldTerminateCalls >= 2)
+        return true;
+    /* First time: grant another period. NOTE: merely returning false does NOT re-arm the watchdog at this
+     * commit (Watchdog::shouldTerminate's callbackAlreadyStartedTimer is always true) and the script then
+     * runs forever; re-arming explicitly from inside the callback works. Set APITEST_NO_REARM=1 to see the hang. */
+    if (!getenv("APITEST_NO_REARM"))
+        JSContextGroupSetExecutionTimeLimit((JSContextGroupRef)context, 0.5, shouldTerminate, context);
+    return false;
 }
 
 static double nowMs(void)
@@ -202,8 +212,7 @@ int main(int argc, char** argv)
         }
         mem("200k objects live");
         eval(ctx, "keep = null; 0", "drop", 1);
-        JSGarbageCollect(ctx);
-        eval(ctx, "0", "noop", 1);
+        JSSynchronousGarbageCollectForDebugging(ctx);
         {
             JSObjectRef stats = JSGetMemoryUsageStatistics(ctx);
             JSStringRef k = JSStringCreateWithUTF8CString("heapSize");
@@ -212,7 +221,7 @@ int main(int argc, char** argv)
             k = JSStringCreateWithUTF8CString("heapCapacity");
             double hc = JSValueToNumber(ctx, JSObjectGetProperty(ctx, stats, k, NULL), NULL);
             JSStringRelease(k);
-            printf("  after JSGarbageCollect: heapSize=%.0f heapCapacity=%.0f\n", hs, hc);
+            printf("  after JSSynchronousGarbageCollectForDebugging: heapSize=%.0f heapCapacity=%.0f\n", hs, hc);
         }
         mem("after drop + JSGarbageCollect");
         JSGlobalContextRelease(ctx);
@@ -220,15 +229,20 @@ int main(int argc, char** argv)
     }
 
     if (!strcmp(mode, "timeout")) {
+        int which = argc > 2 ? atoi(argv[2]) : 0; /* 0 = all, 1..3 = one sub-test */
         JSContextGroupRef group = JSContextGroupCreate();
         JSGlobalContextRef ctx = newCtx(group);
+        int ok; double t0;
+        if (!which || which == 1) {
         printf("== time limit 0.5s with callback (extends once), script: while(true){}\n");
-        JSContextGroupSetExecutionTimeLimit(group, 0.5, shouldTerminate, NULL);
-        double t0 = nowMs();
-        int ok = eval(ctx, "var n = 0; while (true) { n++; }", "loop1", 0);
+        JSContextGroupSetExecutionTimeLimit(group, 0.5, shouldTerminate, (void*)group);
+        t0 = nowMs();
+        ok = eval(ctx, "var n = 0; while (true) { n++; }", "loop1", 0);
         printf("  returned ok=%d after %.0f ms\n", ok, nowMs() - t0);
         eval(ctx, "'context still usable, n=' + n", "after1", 0);
 
+        }
+        if (!which || which == 2) {
         printf("== time limit 0.3s, NULL callback, loop inside try/catch/finally\n");
         JSContextGroupSetExecutionTimeLimit(group, 0.3, NULL, NULL);
         t0 = nowMs();
@@ -237,6 +251,8 @@ int main(int argc, char** argv)
         JSContextGroupClearExecutionTimeLimit(group);
         eval(ctx, "'caught=' + caught + ' (termination is not catchable by script)'", "after2", 0);
 
+        }
+        if (!which || which == 3) {
         printf("== time limit 0.3s vs a hot JIT-able function loop\n");
         JSContextGroupSetExecutionTimeLimit(group, 0.3, NULL, NULL);
         t0 = nowMs();
@@ -244,6 +260,7 @@ int main(int argc, char** argv)
         printf("  returned ok=%d after %.0f ms\n", ok, nowMs() - t0);
         JSContextGroupClearExecutionTimeLimit(group);
         eval(ctx, "'still alive ' + (1 + 1)", "after3", 0);
+        }
         JSGlobalContextRelease(ctx);
         JSContextGroupRelease(group);
         return 0;
@@ -256,9 +273,21 @@ int main(int argc, char** argv)
             !strcmp(kind, "strings") ? "var s = 'x'; try { for (;;) { s = s + s; s.charCodeAt(0); } } catch (e) { var n = s.length; s = null; 'caught ' + e + ' at length ' + n }" :
             !strcmp(kind, "arraybuffer") ? "var a = []; try { for (;;) { a.push(new ArrayBuffer(64 << 20)); new Uint8Array(a[a.length-1]).fill(1); } } catch (e) { var n = a.length; a = null; 'caught ' + e + ' after ' + n + ' x 64MB' }" :
             "var a = []; try { for (;;) { a.push(new Float64Array(1 << 20)); } } catch (e) { var n = a.length; a = null; 'caught ' + e + ' after ' + n + ' x 8MB' }";
+        int limitMB = argc > 3 ? atoi(argv[3]) : 0;
+        if (limitMB) {
+            /* Simulate a small device: cap this process's committed memory with a job object. */
+            HANDLE job = CreateJobObjectW(NULL, NULL);
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION li;
+            memset(&li, 0, sizeof(li));
+            li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_PROCESS_MEMORY;
+            li.ProcessMemoryLimit = (SIZE_T)limitMB << 20;
+            SetInformationJobObject(job, JobObjectExtendedLimitInformation, &li, sizeof(li));
+            if (!AssignProcessToJobObject(job, GetCurrentProcess()))
+                printf("AssignProcessToJobObject failed %lu\n", GetLastError());
+        }
         JSGlobalContextRef ctx = newCtx(NULL);
         mem("before");
-        printf("== oom kind=%s\n", kind);
+        printf("== oom kind=%s processCommitLimit=%d MB\n", kind, limitMB);
         int ok = eval(ctx, src, "oom", 0);
         mem("after script");
         eval(ctx, "'context still usable: ' + (6 * 7)", "after-oom", 0);

@@ -186,6 +186,37 @@ static bool scenarioSolve(const EngineOptions& opt, const std::string& player, c
   return true;
 }
 
+// Bytecode cache: compile the preprocessed player to an engine blob once, then load the blob in a
+// fresh runtime (no solver bundle, no JS parser needed on the hot path).
+static bool scenarioPlayerBc(const EngineOptions& opt, const std::string& pre, const std::string& blobPath) {
+  std::string src, blob, err, out, last;
+  bool loadOnly = pre == "-";   // "-" = blob already exists: measure the load path alone in this process
+  if (!loadOnly && !host_read(pre, src)) { fprintf(stderr, "cannot read %s\n", pre.c_str()); return false; }
+  src = "globalThis.__pre=function(_result){" + src + "\n};";
+  if (!loadOnly) { Runtime rt; Meter m; m.start();
+    bool ok = rt.boot(opt, {});
+    ok = ok && rt.e->compileToCache(src, "pre.js", blob, err);
+    char ex[64]; snprintf(ex, sizeof ex, ",\"blob_kb\":%d,\"source_kb\":%d", (int)(blob.size() / 1024), (int)(src.size() / 1024));
+    emit(rt.e, "player-bc", "compile_to_cache", m, ok, ok ? "ok" : (rt.err + err), ex);
+    rt.destroy();
+    if (!ok) return false;
+    host_write(blobPath, blob); }
+  plat_reset_peaks();
+  Runtime rt; Meter m; m.start();
+  bool ok = rt.boot(opt, CORE);
+  emit(rt.e, "player-bc", "boot", m, ok, ok ? "" : rt.err);
+  if (!ok) return false;
+  m.start(); blob.clear(); host_read(blobPath, blob);
+  ok = rt.e->evalCache(blob, "pre.bc", out, err);
+  emit(rt.e, "player-bc", "load_blob", m, ok, ok ? "ok" : err);
+  if (!ok) return false;
+  { std::string().swap(blob); std::string().swap(src); }
+  STAGE(rt, "player-bc", "adopt", "yt_adopt()");
+  if (!solveStages(rt, "player-bc")) return false;
+  rt.destroy();
+  return true;
+}
+
 static bool bgStages(Runtime& rt, const char* scen, const std::string& dir, bool live, const std::string& binds, std::string* tokensOut) {
   std::string last, resp;
   STAGE(rt, scen, "vm_load", "bg_load(" + jstr(dir + "/botguard-interpreter.js") + ")");
@@ -330,9 +361,16 @@ int main(int argc, char** argv) {
   } else if (sc == "player" && a.size() > 1) ok = scenarioPlayer(opt, a[1], pre.empty() ? "build/work/pre-" + std::string(createEngine()->name()) + ".js" : pre);
   else if (sc == "player-cached" && a.size() > 1) ok = scenarioPlayerCached(opt, a[1]);
   else if (sc == "solve" && a.size() > 3) ok = scenarioSolve(opt, a[1], pre.empty() ? a[1] + ".pre.js" : pre, a[1] == "-", a[2], a[3]);
+  else if (sc == "player-bc" && a.size() > 2) ok = scenarioPlayerBc(opt, a[1], a[2]);
   else if (sc == "bg" && a.size() > 1) ok = scenarioBg(opt, a[1], live, binds, tokenFile);
   else if (sc == "cycle" && a.size() > 3) ok = scenarioCycle(opt, a[1], a[2], atoi(a[3].c_str()));
   else if (sc == "overlap" && a.size() > 3) ok = scenarioOverlap(opt, a[1], a[2], atoi(a[3].c_str()));
+  else if (sc == "js" && a.size() > 1) {   // debug: boot everything, run a JS file as one task, print result
+    Runtime rt; Meter m; m.start(); std::string src, v;
+    ok = rt.boot(opt, getenv("BT_NODOM") ? PLAYER_COLD : std::vector<std::string>{"shim.js", "dom-data.js", "dom.js", "vendor/ytsolver.js", "driver.js"}) && host_read(a[1], src) && rt.run("(function(){" + src + "})()", v, 600000);
+    emit(rt.e, "js", a[1], m, ok, ok ? v : rt.err);
+    puts(ok ? v.c_str() : rt.err.c_str());
+  }
   else if (sc == "runaway") ok = scenarioRunaway(opt);
   else if (sc == "oom") ok = scenarioOom(opt);
   else { fprintf(stderr, "unknown scenario\n"); return 2; }

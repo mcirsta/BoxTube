@@ -1,0 +1,79 @@
+diff --git a/API/jsi/jsi/CMakeLists.txt b/API/jsi/jsi/CMakeLists.txt
+index 6392290..427d93a 100644
+--- a/API/jsi/jsi/CMakeLists.txt
++++ b/API/jsi/jsi/CMakeLists.txt
+@@ -21,6 +21,10 @@ elseif ("${CMAKE_CXX_COMPILER_ID}" MATCHES "MSVC")
+   # when they go out of scope due to exceptions.
+   list(APPEND jsi_compile_flags "/EHsc")
+ endif()
++if (MSVC AND "${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
++  # clang-cl: needs the MSVC-style flag, -fexceptions is ignored.
++  list(APPEND jsi_compile_flags "/EHsc")
++endif()
+ target_compile_options(jsi PRIVATE ${jsi_compile_flags})
+ 
+ install(DIRECTORY "${PROJECT_SOURCE_DIR}/API/jsi/" DESTINATION include
+diff --git a/cmake/modules/Hermes.cmake b/cmake/modules/Hermes.cmake
+index 466b01d..e8acf19 100644
+--- a/cmake/modules/Hermes.cmake
++++ b/cmake/modules/Hermes.cmake
+@@ -69,13 +69,13 @@ function(hermes_update_cxx_flags name)
+   set(flags "")
+ 
+   if (HERMES_ENABLE_EH)
+-    if (GCC_COMPATIBLE)
++    if (GCC_COMPATIBLE AND NOT CLANG_CL)
+       list(APPEND flags -fexceptions)
+     elseif (MSVC)
+       list(APPEND flags /EHsc)
+     endif ()
+   else ()
+-    if (GCC_COMPATIBLE)
++    if (GCC_COMPATIBLE AND NOT CLANG_CL)
+       list(APPEND flags -fno-exceptions)
+     elseif (MSVC)
+       list(APPEND flags /EHs-c-)
+@@ -83,13 +83,13 @@ function(hermes_update_cxx_flags name)
+   endif ()
+ 
+   if (HERMES_ENABLE_RTTI)
+-    if (GCC_COMPATIBLE)
++    if (GCC_COMPATIBLE AND NOT CLANG_CL)
+       list(APPEND flags -frtti)
+     elseif (MSVC)
+       list(APPEND flags /GR)
+     endif ()
+   else ()
+-    if (GCC_COMPATIBLE)
++    if (GCC_COMPATIBLE AND NOT CLANG_CL)
+       list(APPEND flags -fno-rtti)
+     elseif (MSVC)
+       list(APPEND flags /GR-)
+diff --git a/external/node-api-tests/hermes/CMakeLists.txt b/external/node-api-tests/hermes/CMakeLists.txt
+index 78a5187..4570bff 100644
+--- a/external/node-api-tests/hermes/CMakeLists.txt
++++ b/external/node-api-tests/hermes/CMakeLists.txt
+@@ -46,6 +46,7 @@ function(add_node_test_addon TEST_CATEGORY TEST_DIR_NAME ADDON_NAME)
+     SUFFIX ".node"
+     OUTPUT_NAME "${ADDON_NAME}"
+     LIBRARY_OUTPUT_DIRECTORY ${ADDON_OUTPUT_DIR}
++    ARCHIVE_OUTPUT_DIRECTORY ${ADDON_OUTPUT_DIR}
+     RUNTIME_OUTPUT_DIRECTORY ${ADDON_OUTPUT_DIR}
+     RUNTIME_OUTPUT_DIRECTORY_DEBUG ${ADDON_OUTPUT_DIR}
+     RUNTIME_OUTPUT_DIRECTORY_RELEASE ${ADDON_OUTPUT_DIR}
+diff --git a/lib/VM/CMakeLists.txt b/lib/VM/CMakeLists.txt
+index 14084d0..8ab57b2 100644
+--- a/lib/VM/CMakeLists.txt
++++ b/lib/VM/CMakeLists.txt
+@@ -205,7 +205,10 @@ list(APPEND source_files
+ # HostModel.cpp must be compiled -frtti, unlike most of the VM.
+ # DecoratedObject::Decoration requires it as well, as it is the
+ # base class for HostObjectProxy.
+-if("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang" OR
++if(MSVC AND "${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang")
++  # clang-cl ignores -frtti.
++  set_source_files_properties(DecoratedObject.cpp HostModel.cpp PROPERTIES COMPILE_FLAGS /GR)
++elseif("${CMAKE_CXX_COMPILER_ID}" MATCHES "Clang" OR
+     "${CMAKE_CXX_COMPILER_ID}" MATCHES "GNU")
+   set_source_files_properties(DecoratedObject.cpp HostModel.cpp PROPERTIES COMPILE_FLAGS -frtti)
+ elseif("${CMAKE_CXX_COMPILER_ID}" MATCHES "MSVC")

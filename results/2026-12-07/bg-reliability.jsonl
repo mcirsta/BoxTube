@@ -1,0 +1,48 @@
+{"engine":"quickjs-ng-x86","run":0,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":0,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":0,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":0,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":1,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":1,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":1,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":1,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":2,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":2,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":2,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":2,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":3,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":3,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":3,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":3,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":4,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":4,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":4,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":4,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":5,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":5,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":5,"issued":false,"exit_code":1,"value":"attestation rejected by server (no integrity token): [null,4"}
+{"engine":"jsc-nojit-x64","run":5,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":6,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":6,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":6,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":6,"issued":false,"exit_code":1,"value":"attestation rejected by server (no integrity token): [null,4"}
+{"engine":"quickjs-ng-x86","run":7,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":7,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":7,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":7,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":8,"issued":false,"exit_code":1,"value":"attestation rejected by server (no integrity token): [null,4"}
+{"engine":"escargot-x86","run":8,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":8,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":8,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":9,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":9,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":9,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":9,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":10,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":10,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":10,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":10,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"quickjs-ng-x86","run":11,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"escargot-x86","run":11,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-jit-x64","run":11,"issued":true,"exit_code":0,"value":"issued"}
+{"engine":"jsc-nojit-x64","run":11,"issued":false,"exit_code":1,"value":"attestation rejected by server (no integrity token): [null,4"}

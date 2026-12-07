@@ -43,7 +43,7 @@ check("JSON/Date", () => JSON.stringify({a:[1,{b:2}]}) === '{"a":[1,{"b":2}]}' &
 // Promise / microtask ordering and async/await: verified after the synchronous part.
 var order = [];
 Promise.resolve().then(() => order.push("p1")).then(() => order.push("p3"));
-queueMicrotask?.(() => order.push("qm"));
+if (typeof queueMicrotask === "function") queueMicrotask(() => order.push("qm"));
 (async function () {
     order.push("a0");
     await null;

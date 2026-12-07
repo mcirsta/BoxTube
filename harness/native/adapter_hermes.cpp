@@ -38,7 +38,7 @@ class HermesEngine : public Engine {
   bool init(const EngineOptions& opt, std::string& err) override {
     auto gc = ::hermes::vm::GCConfig::Builder().withInitHeapSize(1 << 20);
     if (opt.heapLimitBytes) gc.withMaxHeapSize((uint32_t)opt.heapLimitBytes);
-    auto cfg = ::hermes::vm::RuntimeConfig::Builder().withGCConfig(gc.build()).withMicrotaskQueue(true).withEnableEval(true).withAsyncBreakCheckInEval(true);
+    auto cfg = ::hermes::vm::RuntimeConfig::Builder().withGCConfig(gc.build()).withMicrotaskQueue(true).withES6BlockScoping(true).withEnableAsyncGenerators(true).withEnableEval(true).withAsyncBreakCheckInEval(true);
     rt = fh::makeHermesRuntime(cfg.build());
     addFn("__host_log", 1, [](jsi::Runtime& r, const jsi::Value&, const jsi::Value* a, size_t n) { if (n) host_log(a[0].toString(r).utf8(r)); return jsi::Value::undefined(); });
     addFn("__host_now", 0, [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) { return jsi::Value(host_now()); });

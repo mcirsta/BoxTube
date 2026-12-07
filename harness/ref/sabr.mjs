@@ -59,7 +59,7 @@ export function umpParts(buf) {
   }
   return parts;
 }
-export const PART = { 20: "MEDIA_HEADER", 21: "MEDIA", 22: "MEDIA_END", 35: "NEXT_REQUEST_POLICY", 42: "FORMAT_INITIALIZATION_METADATA", 43: "SABR_REDIRECT", 44: "SABR_ERROR", 45: "SABR_SEEK", 46: "RELOAD_PLAYER_RESPONSE", 47: "PLAYBACK_START_POLICY", 57: "SNACKBAR_MESSAGE", 58: "STREAM_PROTECTION_STATUS", 59: "SABR_CONTEXT_UPDATE", 60: "SABR_CONTEXT_SENDING_POLICY" };
+export const PART = { 20: "MEDIA_HEADER", 21: "MEDIA", 22: "MEDIA_END", 35: "NEXT_REQUEST_POLICY", 42: "FORMAT_INITIALIZATION_METADATA", 43: "SABR_REDIRECT", 44: "SABR_ERROR", 45: "SABR_SEEK", 46: "RELOAD_PLAYER_RESPONSE", 47: "PLAYBACK_START_POLICY", 52: "REQUEST_IDENTIFIER", 53: "REQUEST_CANCELLATION_POLICY", 57: "SABR_CONTEXT_UPDATE", 58: "STREAM_PROTECTION_STATUS", 59: "SABR_CONTEXT_SENDING_POLICY" };
 export const SPS = { 1: "OK", 2: "ATTESTATION_PENDING", 3: "ATTESTATION_REQUIRED" };
 
 // ---------------- request ----------------
@@ -90,10 +90,13 @@ function buildRequest({ playerTimeMs, audio, video, ustreamerConfig, poToken, pl
 
 /**
  * Runs up to maxRequests SABR requests, advancing the playhead over what the server delivered.
+ * Observed 2026-12-07 on an enforced video (WEB): without a valid token the server answers ATTESTATION_PENDING (2)
+ * for about the first 60 s of media, then ATTESTATION_REQUIRED (3) with no media; with a valid token it answers OK (1)
+ * from the first request. stopAfterOk=N ends the probe after N consecutive OK responses.
  * @returns {{requests: Array, sps: number[], lastSps: number|null, mediaBytes: number, mediaMs: number, errors: string[], redirects: number, http: number[]}}
  */
-export async function sabrProbe({ url, ustreamerConfig, audio, video = null, poToken = null, client, ua, maxRequests = 6, maxBytes = 8 << 20 }) {
-  let u = new URL(url), playbackCookie = null, playerTimeMs = 0, rn = 1;
+export async function sabrProbe({ url, ustreamerConfig, audio, video = null, poToken = null, client, ua, maxRequests = 6, maxBytes = 8 << 20, stopAfterOk = 0 }) {
+  let u = new URL(url), playbackCookie = null, playerTimeMs = 0, rn = 1, empty = 0;
   const ranges = new Map();     // itag -> {fmt,startMs,durationMs,startSeq,endSeq}
   const initialized = [];
   const res = { requests: [], sps: [], lastSps: null, mediaBytes: 0, mediaMs: 0, errors: [], redirects: 0, http: [] };
@@ -107,6 +110,7 @@ export async function sabrProbe({ url, ustreamerConfig, audio, video = null, poT
     const req = { http: r.status, bytes: buf.length, playerTimeMs, parts: {}, sps: null, mediaBytes: 0 };
     res.requests.push(req);
     if (r.status !== 200) break;
+    if (!buf.length) { if (++empty >= 2) break; continue; }   // 200 with an empty body: the server ignored the request
     const headers = new Map(); let redirect = null, backoffMs = 0;
     for (const part of umpParts(buf)) {
       const name = PART[part.type] || "T" + part.type;
@@ -130,6 +134,7 @@ export async function sabrProbe({ url, ustreamerConfig, audio, video = null, poT
       }
     }
     res.mediaBytes += req.mediaBytes;
+    if (stopAfterOk && res.sps.length >= stopAfterOk && res.sps.slice(-stopAfterOk).every((x) => x === 1)) { res.mediaMs = Math.min(...[...ranges.values()].map((x) => x.startMs + x.durationMs)); break; }
     req.buffered = [...ranges.values()].map((x) => `${x.fmt.itag}:${x.startMs}+${x.durationMs}ms seq ${x.startSeq}-${x.endSeq}`);
     if (redirect) { u = new URL(redirect); res.redirects++; req.redirect = true; continue; }
     if (req.reload || req.sabrError) break;

@@ -1,145 +1,416 @@
 // Stage 7: live acceptance. Uses an engine harness binary (or the Node reference) to produce the
-// signature/n transforms and a content-bound PO token, then checks whether Google's media servers
-// actually serve the stream. Networking for Innertube/GVS is done here (it is engine independent);
-// the BotGuard integrity request is made natively by the harness itself.
+// signature/n transforms and content-bound PO tokens, then checks whether Google's servers actually
+// serve the stream / honour the token. Networking for Innertube/GVS is done here (it is engine
+// independent); the BotGuard integrity request is made natively by the harness itself.
 //
-// Usage: node accept.mjs --exe <bt-engine.exe|node> [--client mweb|tv|web] [--video ID] [--mb 6] [--out results.jsonl]
+// What is exercised (see report/notes-acceptance.md for what each proves):
+//   gvs_*   plain HTTPS range requests on a format URL of --client (proves sig + n; shows whether `pot` is enforced there)
+//   subs_*  WEB timedtext (subtitle) requests: empty body without a valid video-bound PO token, content with one
+//   sabr_*  a few SABR/UMP requests on a WEB serverAbrStreamingUrl. The StreamProtectionStatus part is the media
+//           server's explicit verdict on the PO token: 1 OK, 2 ATTESTATION_PENDING, 3 ATTESTATION_REQUIRED
+//
+// Usage: node accept.mjs --exe <bt-engine.exe|node> [--client mweb|web|tv|tv_simply|tv_downgraded|tv_samsung|web_embedded|android_vr]
+//                        [--video ID] [--mb 6] [--itag N] [--out results.jsonl]
+//                        [--pot-video ID]              video for the subs/SABR token checks (default aqz-KE-bpKQ; PO enforcement is per video)
+//                        [--sabr-client web|same|none] client whose session is used for the subs/SABR checks (default web)
 import { execFileSync } from "node:child_process";
 import { writeFileSync, readFileSync, mkdirSync, appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { ROOT, fetchChallenge, generateIT } from "./net.mjs";
 import { makeRuntime } from "./node-ref.mjs";
+import { sabrProbe, SPS } from "./sabr.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
 const exe = arg("exe", "node"), clientKey = arg("client", "mweb"), videoId = arg("video", "dQw4w9WgXcQ"), wantMb = +arg("mb", "6");
+const wantItag = +arg("itag", "0"), sabrClientArg = arg("sabr-client", "web"), potVideo = arg("pot-video", "aqz-KE-bpKQ");
 const tag = exe === "node" ? "node-ref" : exe.replace(/^.*[\\/]bt-/, "").replace(/\.exe$/, "");
 const work = `build/work/accept-${tag}-${clientKey}`;
 mkdirSync(join(ROOT, work), { recursive: true });
 
-// Client definitions follow yt-dlp's INNERTUBE_CLIENTS (yt_dlp/extractor/youtube/_base.py, fetched 2026-12-06).
+// Client definitions follow yt-dlp's INNERTUBE_CLIENTS (yt_dlp/extractor/youtube/_base.py, master fetched 2026-12-06).
+//   boot    page used for cookies + ytcfg ("watch" = desktop watch page with the WEB user agent)
+//   variant player JS used for sts + solving. yt-dlp forces the 8-digit-STS "tcl" build for tv / tv_downgraded /
+//           tv_simply (FORCE_STS_V8). Sending the 5-digit sts of tv-player-ias.js with the current TVHTML5 7.x
+//           client is what produced UNPLAYABLE "The page needs to be reloaded."
+//   useCfg  send the page's whole INNERTUBE_CONTEXT (as yt-dlp does when it downloads a client config)
+const UA_WEB = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const UA_COBALT = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
+const UA_SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)";
 const CLIENTS = {
-  mweb: { name: "MWEB", id: 2, version: "2.20260708.05.00", ua: "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)" },
-  web: { name: "WEB", id: 1, version: "2.20260708.00.00", ua: "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" },
-  tv: { name: "TVHTML5", id: 7, version: "7.20260707.07.00", ua: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)" },
-  tv_simply: { name: "TVHTML5_SIMPLY", id: 75, version: "1.0", ua: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)" },
+  mweb: { name: "MWEB", id: 2, version: "2.20260708.05.00", ua: "Mozilla/5.0 (iPad; CPU OS 16_7_10 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/16.6 Mobile/15E148 Safari/604.1,gzip(gfe)", boot: "watch", variant: "main" },
+  web: { name: "WEB", id: 1, version: "2.20260708.00.00", ua: UA_WEB, boot: "watch", variant: "main" },
+  tv: { name: "TVHTML5", id: 7, version: "7.20260707.07.00", ua: UA_COBALT, boot: "tv", variant: "tcl", useCfg: true },
+  tv_downgraded: { name: "TVHTML5", id: 7, version: "5.20260707", ua: "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version", boot: "tv", variant: "tcl" },
+  tv_samsung: { name: "TVHTML5", id: 7, version: "5.20260707", ua: "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1", boot: "tv", variant: "tv", extra: { deviceMake: "Samsung", deviceModel: "UKS9800", osName: "Tizen", osVersion: "2.4.0" } },
+  tv_simply: { name: "TVHTML5_SIMPLY", id: 75, version: "1.0", ua: UA_COBALT, boot: "watch", variant: "tcl" },
+  web_embedded: { name: "WEB_EMBEDDED_PLAYER", id: 56, version: "2.20260708.00.00", ua: UA_SAFARI, boot: "embed", variant: "tcl", useCfg: true, embedded: true },
+  android_vr: { name: "ANDROID_VR", id: 28, version: "1.65.10", ua: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", boot: "watch", variant: null, extra: { deviceMake: "Oculus", deviceModel: "Quest 3", androidSdkVersion: 32, osName: "Android", osVersion: "12L" } },
 };
+const VARIANTS = { main: "player_ias.vflset/en_US/base.js", tcl: "player_ias_tcl.vflset/en_US/base.js", tv: "tv-player-ias.vflset/tv-player-ias.js" };
 const C = CLIENTS[clientKey];
 const result = { when: new Date().toISOString(), engine: tag, client: clientKey, videoId, steps: {} };
 const step = (k, v) => { result.steps[k] = v; console.log(k.padEnd(22), JSON.stringify(v)); };
 
-try {
-  // 1. bootstrap page -> guest session cookies, visitor data, player id.
-  //    TV uses the /tv app page with the TV user agent (yt-dlp does the same); others use the watch page.
+// ---- small helpers -------------------------------------------------------------------------------
+function ytcfgOf(page) {
+  const out = {};
+  for (const m of page.matchAll(/ytcfg\.set\s*\(\s*(\{.+?\})\s*\)\s*;/g)) { try { Object.assign(out, JSON.parse(m[1])); } catch {} }
+  return out;
+}
+/** The attestation challenge the WEB page embeds as window.ytAtN({'R': '<GetAttestationChallenge response>', ...}). */
+function attChallengeOf(page) {
+  const m = page.match(/window\.ytAtN\(\s*\{\s*'R'\s*:\s*'((?:[^'\\]|\\.)*)'/);
+  if (!m) return null;
+  const esc = { n: "\n", r: "\r", t: "\t", b: "\b", f: "\f", v: "\v", 0: "\0" };
+  const raw = m[1].replace(/\\x([0-9a-fA-F]{2})|\\u([0-9a-fA-F]{4})|\\(.)/g, (_, h, u, c) => (h || u ? String.fromCharCode(parseInt(h || u, 16)) : esc[c] ?? c));
+  try { const j = JSON.parse(raw); return j.bgChallenge && j.challenge ? j : null; } catch { return null; }
+}
+/** One guest session: cookie jar + ytcfg from a bootstrap page. */
+async function bootstrap(kind, ua, vid) {
   const jar = new Map([["SOCS", "CAI"]]);
   const cookieHeader = () => [...jar].map(([k, v]) => `${k}=${v}`).join("; ");
-  const isTv = clientKey.startsWith("tv");
-  const bootUrl = isTv ? "https://www.youtube.com/tv" : `https://www.youtube.com/watch?v=${videoId}&bpctr=9999999999&has_verified=1`;
-  const bootRes = await fetch(bootUrl, { headers: { "user-agent": isTv ? C.ua : CLIENTS.web.ua, "accept-language": "en-US,en;q=0.9", cookie: cookieHeader() } });
-  for (const sc of bootRes.headers.getSetCookie()) { const m = sc.match(/^([^=]+)=([^;]*)/); if (m) jar.set(m[1], m[2]); }
-  const page = await bootRes.text();
-  const visitorData = (page.match(/"VISITOR_DATA":"([^"]+)"/) || page.match(/"visitorData":"([^"]+)"/) || [])[1];
+  const url = { tv: "https://www.youtube.com/tv", embed: `https://www.youtube.com/embed/${vid}?html5=1`, watch: `https://www.youtube.com/watch?v=${vid}&bpctr=9999999999&has_verified=1` }[kind];
+  const headers = { "user-agent": kind === "watch" ? UA_WEB : ua, "accept-language": "en-US,en;q=0.9", cookie: cookieHeader() };
+  if (kind === "embed") headers.referer = "https://www.reddit.com/";
+  const res = await fetch(url, { headers });
+  for (const sc of res.headers.getSetCookie()) { const m = sc.match(/^([^=]+)=([^;]*)/); if (m) jar.set(m[1], m[2]); }
+  const page = await res.text();
+  const cfg = ytcfgOf(page);
+  // visitorData is ~550 characters today (base64 of a ~415 byte protobuf: 11-char visitor id, timestamp and a
+  // large rollout blob). That is what Google sends; it is not a parsing artefact.
+  const visitorData = cfg.VISITOR_DATA || cfg.INNERTUBE_CONTEXT?.client?.visitorData || (page.match(/"VISITOR_DATA":"([^"]+)"/) || page.match(/"visitorData":"([^"]+)"/) || [])[1];
   const playerId = (page.match(/\/s\/player\/([0-9a-f]{8})\//) || [])[1];
-  const pageVersion = (page.match(/"INNERTUBE_CLIENT_VERSION":"([^"]+)"/) || page.match(/"clientVersion":"([^"]+)"/) || [])[1];
-  if (isTv && pageVersion) C.version = pageVersion;
-  if (!visitorData || !playerId) throw new Error("bootstrap page parse failed (visitorData/playerId)");
-  step("bootstrap", { url: bootUrl.replace(/\?.*/, ""), playerId, visitorDataChars: visitorData.length, cookies: [...jar.keys()], clientVersion: C.version });
-
-  // 2. player JS (variant used for solving) + signature timestamp
-  const variant = clientKey.startsWith("tv") ? ["tv", "tv-player-ias.vflset/tv-player-ias.js"] : ["main", "player_ias.vflset/en_US/base.js"];
-  const playerRel = `${work}/player-${playerId}-${variant[0]}.js`;
-  if (!existsSync(join(ROOT, playerRel))) writeFileSync(join(ROOT, playerRel), Buffer.from(await (await fetch(`https://www.youtube.com/s/player/${playerId}/${variant[1]}`)).arrayBuffer()));
-  const playerSrc = readFileSync(join(ROOT, playerRel), "utf8");
-  const sts = +(playerSrc.match(/(?:signatureTimestamp|sts)\s*:\s*(\d{5})/) || [])[1];
-  step("player_js", { variant: variant[0], bytes: playerSrc.length, sha256: createHash("sha256").update(playerSrc).digest("hex").slice(0, 16), sts });
-
-  // 3. Innertube player request
-  const body = {
-    context: { client: { clientName: C.name, clientVersion: C.version, userAgent: C.ua, hl: "en", timeZone: "UTC", utcOffsetMinutes: 0, visitorData } },
-    videoId, playbackContext: { contentPlaybackContext: { html5Preference: "HTML5_PREF_WANTS", signatureTimestamp: sts } }, contentCheckOk: true, racyCheckOk: true,
-  };
+  let initialPr = null;
+  if (kind === "watch") { const m = page.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\})\s*;\s*(?:var\s|<\/script)/s); if (m) { try { initialPr = JSON.parse(m[1]); } catch {} } }
+  return { url, jar, cookieHeader, cfg, visitorData, playerId, initialPr, att: kind === "watch" ? attChallengeOf(page) : null, pageVersion: cfg.INNERTUBE_CLIENT_VERSION || cfg.INNERTUBE_CONTEXT?.client?.clientVersion };
+}
+async function playerJs(playerId, variant) {
+  const rel = `${work}/player-${playerId}-${variant}.js`;
+  if (!existsSync(join(ROOT, rel))) {
+    const r = await fetch(`https://www.youtube.com/s/player/${playerId}/${VARIANTS[variant]}`);
+    if (!r.ok) throw new Error(`player JS ${variant} HTTP ${r.status}`);
+    writeFileSync(join(ROOT, rel), Buffer.from(await r.arrayBuffer()));
+  }
+  const src = readFileSync(join(ROOT, rel), "utf8");
+  return { rel, src, sts: +(src.match(/(?:signatureTimestamp|sts)\s*:\s*(\d{5,8})/) || [])[1] };
+}
+async function innertubePlayer(cl, sess, sts, vid) {
+  let client;
+  if (cl.useCfg && sess.cfg.INNERTUBE_CONTEXT?.client?.clientName === cl.name) {
+    client = structuredClone(sess.cfg.INNERTUBE_CONTEXT.client);
+    if (client.configInfo) delete client.configInfo.appInstallData;      // yt-dlp #12563 workaround (logged-out tv DRM experiment)
+  } else client = { clientName: cl.name, clientVersion: cl.version, userAgent: cl.ua, ...(cl.extra || {}), visitorData: sess.visitorData };
+  Object.assign(client, { hl: "en", timeZone: "UTC", utcOffsetMinutes: 0 });
+  const context = { client };
+  const cpc = { html5Preference: "HTML5_PREF_WANTS" };
+  if (sts) cpc.signatureTimestamp = sts;
+  if (cl.embedded) {
+    context.thirdParty = { embedUrl: "https://www.reddit.com/" };
+    const ehf = sess.cfg.WEB_PLAYER_CONTEXT_CONFIGS?.WEB_PLAYER_CONTEXT_CONFIG_ID_EMBEDDED_PLAYER?.encryptedHostFlags;
+    if (ehf) cpc.encryptedHostFlags = ehf;
+  }
+  const body = { context, videoId: vid, playbackContext: { contentPlaybackContext: cpc }, contentCheckOk: true, racyCheckOk: true };
   const pr = await (await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
     method: "POST", body: JSON.stringify(body),
-    headers: { "content-type": "application/json", "user-agent": C.ua, origin: "https://www.youtube.com", "x-youtube-client-name": String(C.id), "x-youtube-client-version": C.version, "x-goog-visitor-id": visitorData, cookie: cookieHeader() },
+    headers: { "content-type": "application/json", "user-agent": client.userAgent || cl.ua, origin: "https://www.youtube.com", "x-youtube-client-name": String(cl.id), "x-youtube-client-version": client.clientVersion, "x-goog-visitor-id": sess.visitorData, cookie: sess.cookieHeader() },
   })).json();
   const sd = pr.streamingData || {};
   const fmts = (sd.adaptiveFormats || []).concat(sd.formats || []);
-  step("player_response", { playability: pr.playabilityStatus?.status, reason: pr.playabilityStatus?.reason, formats: fmts.length, withUrl: fmts.filter((f) => f.url).length, withCipher: fmts.filter((f) => f.signatureCipher).length, sabrUrl: !!sd.serverAbrStreamingUrl, hls: !!sd.hlsManifestUrl, drm: !!(sd.licenseInfos || pr.streamingData?.drmParams) });
-  const usable = fmts.filter((f) => f.url || f.signatureCipher);
-  if (!usable.length) throw new Error("no direct format URLs for this client (SABR-only / DRM / blocked): cannot run GVS acceptance with plain HTTPS");
-  // Prefer a reasonably large H.264 video stream so that "sustained retrieval" means something.
-  const fmt = usable.filter((f) => /avc1/.test(f.mimeType) && f.height <= 720).sort((a, b) => b.contentLength - a.contentLength)[0] || usable.sort((a, b) => (b.contentLength || 0) - (a.contentLength || 0))[0];
-  let base, sIn = null, sp = "signature";
-  if (fmt.url) base = new URL(fmt.url);
-  else { const q = new URLSearchParams(fmt.signatureCipher); base = new URL(q.get("url")); sIn = q.get("s"); sp = q.get("sp") || "signature"; }
-  const nIn = base.searchParams.get("n");
-  step("format", { itag: fmt.itag, mime: fmt.mimeType, contentLength: +fmt.contentLength || null, hasN: !!nIn, cipher: !!sIn });
+  return { pr, sd, fmts, clientVersion: client.clientVersion, client,
+    summary: { playability: pr.playabilityStatus?.status, reason: pr.playabilityStatus?.reason, formats: fmts.length, withUrl: fmts.filter((f) => f.url).length, withCipher: fmts.filter((f) => f.signatureCipher).length, sabrUrl: !!sd.serverAbrStreamingUrl, hls: !!sd.hlsManifestUrl, dash: !!sd.dashManifestUrl,
+      drm: !!(sd.licenseInfos || sd.drmParams) || fmts.some((f) => f.drmFamilies), drmFormats: fmts.filter((f) => f.drmFamilies).length, captionTracks: pr.captions?.playerCaptionsTracklistRenderer?.captionTracks?.length || 0, clientVersion: client.clientVersion, sts: sts || null } };
+}
+const flipAt = (s, i) => s.slice(0, i) + (s[i] === "A" ? "B" : "A") + s.slice(i + 1);
+const b64u = (s) => Buffer.from(s.replace(/-/g, "+").replace(/_/g, "/"), "base64");
 
-  // 4. engine: solve n/sig + mint content-bound PO token
-  let nOut = null, sOut = null, pot = null;
-  const chalRel = `${work}/challenges.json`, solRel = `${work}/solutions.json`, tokRel = `${work}/tokens.txt`, bgRel = `${work}/bg`;
-  writeFileSync(join(ROOT, chalRel), JSON.stringify({ n: nIn ? [nIn] : [], sig: sIn ? [sIn] : [] }));
-  await fetchChallenge(bgRel);
-  const t0 = Date.now();
-  if (exe === "node") {
-    const rt = makeRuntime(["dom-data.js", "dom.js"]);
-    await rt.run(`yt_preprocess(${JSON.stringify(playerRel)}, ${JSON.stringify(playerRel + ".pre.js")})`);
-    await rt.run(`yt_load(${JSON.stringify(playerRel + ".pre.js")})`);
-    await rt.run(`yt_solve_file(${JSON.stringify(chalRel)}, ${JSON.stringify(solRel)})`);
-    await rt.run(`bg_load("${bgRel}/botguard-interpreter.js")`); await rt.run(`bg_init("${bgRel}/botguard-challenge.json")`);
-    const it = await generateIT((await rt.run("bg_snapshot()")).value);
-    if (!it.integrityToken) throw new Error("integrity token refused");
-    await rt.run(`bg_minter(${JSON.stringify(it.integrityToken)})`);
-    pot = (await rt.run(`bg_mint(${JSON.stringify(videoId)})`)).value;
-  } else {
-    const run = (args) => execFileSync(exe, [...args, "--root", ROOT], { encoding: "utf8", maxBuffer: 1 << 26 });
-    const o1 = run(["solve", playerRel, chalRel, solRel]);
-    const o2 = run(["bg", bgRel, "--live", "--bind", videoId, "--tokens", tokRel]);
-    result.engineStages = (o1 + o2).trim().split("\n").map((l) => { try { const j = JSON.parse(l); return { scenario: j.scenario, stage: j.stage, ok: j.ok, wall_ms: j.wall_ms, peak_private_kb: j.peak_private_kb }; } catch { return l; } });
-    pot = (readFileSync(join(ROOT, tokRel), "utf8").match(new RegExp(videoId + "=(\\S+)")) || [])[1];
+// The current WEB app does not use jnn GenerateIT any more. It takes the attestation challenge embedded in the page,
+// snapshots BotGuard with contentBinding {e: "ENGAGEMENT_TYPE_INTEGRITY_GENERATION", c: <challenge string>} and posts
+// the result to Innertube att/log with returnIntegrityToken (observed in a logged-out desktop browser, 2026-12-07).
+// harness/js/driver.js cannot express that snapshot argument, so the Node reference carries its own copy of the
+// BotGuard glue here; a native harness needs the driver change described in report/notes-acceptance.md.
+const ATT_GLUE = `(function (g) {
+  var X = null;
+  g.att_init = function (path) {
+    var ch = JSON.parse(__host_read(path)), vm = g[ch.globalName];
+    if (!vm || !vm.a) throw new Error("BotGuard VM global missing");
+    X = { webPo: [] };
+    var ready = new Promise(function (res) { X.setup = function (a, b, c, d) { X.snap = a; res(); }; });
+    var nop = function () {};
+    var r = vm.a(ch.program, X.setup, true, undefined, nop, [[], []], "", false, [nop, nop, nop, nop], undefined);
+    // Give the program's asynchronous collectors a moment: a snapshot taken immediately is sometimes a short
+    // (~900 char) one for which att/log returns no integrity token.
+    return Promise.resolve(r).then(function () { return ready; }).then(function () { return new Promise(function (res) { setTimeout(res, 400); }); }).then(function () { return "ok"; });
+  };
+  g.att_snapshot = function (bindingJson) {
+    return new Promise(function (res) { X.webPo = []; X.snap(function (r) { res(r); }, [JSON.parse(bindingJson), undefined, X.webPo, undefined]); });
+  };
+  g.att_minter = function (it) {
+    var bin = atob(it.replace(/-/g, "+").replace(/_/g, "/").replace(/[.]/g, "=")), u = new Uint8Array(bin.length);
+    for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+    return Promise.resolve(X.webPo[0](u)).then(function (cb) { if (typeof cb !== "function") throw new Error("APF:Failed"); X.minter = cb; return "ok"; });
+  };
+  g.att_mint = function (binding) {
+    return Promise.resolve(X.minter(new TextEncoder().encode(binding))).then(function (res) {
+      var s = ""; for (var i = 0; i < res.length; i++) s += String.fromCharCode(res[i]);
+      return btoa(s).replace(/[+]/g, "-").replace(/[/]/g, "_");
+    });
+  };
+})(globalThis);`;
+async function mintViaAttLog(sess, binding) {
+  const att = sess.att, dir = `${work}/bg-att`;
+  mkdirSync(join(ROOT, dir), { recursive: true });
+  const iu = att.bgChallenge.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
+  writeFileSync(join(ROOT, dir, "botguard-interpreter.js"), await (await fetch(iu.startsWith("//") ? "https:" + iu : iu, { headers: { "user-agent": UA_WEB } })).text());
+  writeFileSync(join(ROOT, dir, "botguard-challenge.json"), JSON.stringify({ interpreterHash: att.bgChallenge.interpreterHash, globalName: att.bgChallenge.globalName, program: att.bgChallenge.program }));
+  const rt = makeRuntime(["dom-data.js", "dom.js"]);
+  await rt.run(`bg_load("${dir}/botguard-interpreter.js")`);
+  rt.ev(ATT_GLUE, "att-glue.js");
+  await rt.run(`att_init("${dir}/botguard-challenge.json")`);
+  const snap = (await rt.run(`att_snapshot(${JSON.stringify(JSON.stringify({ e: "ENGAGEMENT_TYPE_INTEGRITY_GENERATION", c: att.challenge }))})`)).value;
+  const r = await fetch("https://www.youtube.com/youtubei/v1/att/log?prettyPrint=false", {
+    method: "POST", body: JSON.stringify({ context: sess.cfg.INNERTUBE_CONTEXT, challenge: att.challenge, engagementType: "ENGAGEMENT_TYPE_INTEGRITY_GENERATION", webResponse: snap, returnIntegrityToken: true }),
+    headers: { "content-type": "application/json", "user-agent": UA_WEB, origin: "https://www.youtube.com", "x-youtube-client-name": "1", "x-youtube-client-version": sess.pageVersion, "x-goog-visitor-id": sess.visitorData, cookie: sess.cookieHeader() },
+  });
+  const it = (await r.json()).integrityToken?.integrityToken;
+  const info = { snapshotChars: snap.length, snapshotIsError: !snap.startsWith("$"), http: r.status, integrityChars: it ? it.length : 0 };
+  if (!it) return { info, token: null };
+  await rt.run(`att_minter(${JSON.stringify(it)})`);
+  const token = (await rt.run(`att_mint(${JSON.stringify(binding)})`)).value;
+  return { info: { ...info, potChars: token.length }, token };
+}
+
+try {
+  // 1. bootstrap page -> guest session cookies, visitor data, player id.
+  //    TV clients use the /tv app page with their own user agent (yt-dlp does the same); web_embedded uses the
+  //    embed page; clients without a page of their own use the desktop watch page.
+  const sess = await bootstrap(C.boot, C.ua, videoId);
+  const { visitorData, playerId } = sess;
+  if (C.useCfg && sess.pageVersion) C.version = sess.pageVersion;
+  if (!visitorData || !playerId) throw new Error("bootstrap page parse failed (visitorData/playerId)");
+  step("bootstrap", { url: sess.url.replace(/\?.*/, ""), playerId, visitorDataChars: visitorData.length, cookies: [...sess.jar.keys()], clientVersion: C.version, loggedIn: !!sess.cfg.LOGGED_IN });
+
+  // 2. player JS (variant used for solving) + signature timestamp
+  let playerRel = null, sts = null;
+  if (C.variant) {
+    const pj = await playerJs(playerId, C.variant);
+    playerRel = pj.rel; sts = pj.sts;
+    step("player_js", { variant: C.variant, bytes: pj.src.length, sha256: createHash("sha256").update(pj.src).digest("hex").slice(0, 16), sts });
+  } else step("player_js", { variant: null, note: "client needs no player JS (URLs are pre-signed, no n challenge)" });
+
+  // 3. Innertube player request
+  const P = await innertubePlayer(C, sess, sts, videoId);
+  const { sd, fmts } = P;
+  step("player_response", P.summary);
+  if (P.summary.playability !== "OK") throw new Error(`player response not playable: ${P.summary.playability} ${P.summary.reason || ""}`);
+
+  // 3b. Session for the PO token checks (subs + SABR). PO token enforcement is per video and is applied to the WEB
+  //     family, so by default this is a separate WEB guest session on --pot-video. "--sabr-client same" reuses the
+  //     main client's player response; "none" skips the token checks.
+  let S = null;   // { key, cl, sess, P, playerRel, vid }
+  if (sabrClientArg === "same") { if (sd.serverAbrStreamingUrl) S = { key: clientKey, cl: C, sess, P, playerRel, vid: videoId }; }
+  else if (sabrClientArg !== "none" && CLIENTS[sabrClientArg]) {
+    try {
+      const cl = CLIENTS[sabrClientArg], s2 = await bootstrap(cl.boot, cl.ua, potVideo), pj = cl.variant ? await playerJs(s2.playerId, cl.variant) : { rel: null, sts: null }, P2 = await innertubePlayer(cl, s2, pj.sts, potVideo);
+      step("pot_player_response", { client: sabrClientArg, videoId: potVideo, ...P2.summary, visitorDataChars: s2.visitorData.length, attChallenge: !!s2.att, pageCaptionTracks: s2.initialPr?.captions?.playerCaptionsTracklistRenderer?.captionTracks?.length || 0 });
+      if (P2.summary.playability === "OK") S = { key: sabrClientArg, cl, sess: s2, P: P2, playerRel: pj.rel, vid: potVideo };
+      // Token minted the way the current WEB app does it (page challenge + Innertube att/log). Node reference only;
+      // done right away while the page challenge is fresh.
+      if (S && exe === "node" && s2.att && sabrClientArg === "web") {
+        try { let m = await mintViaAttLog(s2, potVideo); if (!m.token) m = { ...(await mintViaAttLog(s2, potVideo)), retried: true }; S.potAtt = m.token; step("attlog_mint", { ...m.info, retried: m.retried }); } catch (e) { step("attlog_mint", { error: String(e.message || e).slice(0, 300) }); }
+      }
+    } catch (e) { step("pot_player_response", { client: sabrClientArg, videoId: potVideo, error: String(e.message || e).slice(0, 200) }); }
   }
-  const sol = JSON.parse(readFileSync(join(ROOT, solRel), "utf8"));
+  const sabrUrl = S && S.P.sd.serverAbrStreamingUrl;
+  const sabrN = sabrUrl ? new URL(sabrUrl).searchParams.get("n") : null;
+
+  // 3c. pick the plain-HTTPS format
+  const usable = fmts.filter((f) => f.url || f.signatureCipher);
+  // Prefer a reasonably large adaptive H.264 video stream so that "sustained retrieval" means something.
+  const fmt = usable.find((f) => f.itag === wantItag) || usable.filter((f) => /avc1/.test(f.mimeType) && f.height <= 720).sort((a, b) => b.contentLength - a.contentLength)[0] || usable.sort((a, b) => (b.contentLength || 0) - (a.contentLength || 0))[0];
+  let base = null, sIn = null, sp = "signature", nIn = null;
+  if (fmt) {
+    if (fmt.url) base = new URL(fmt.url);
+    else { const q = new URLSearchParams(fmt.signatureCipher); base = new URL(q.get("url")); sIn = q.get("s"); sp = q.get("sp") || "signature"; }
+    nIn = base.searchParams.get("n");
+    step("format", { itag: fmt.itag, mime: fmt.mimeType, contentLength: +fmt.contentLength || null, hasN: !!nIn, cipher: !!sIn, adaptive: !(sd.formats || []).includes(fmt), urlClient: base.searchParams.get("c") });
+  } else if (!S) throw new Error("no direct format URLs for this client (SABR-only / DRM / blocked): cannot run GVS acceptance with plain HTTPS");
+  else step("format", { note: "no direct format URLs for this client (SABR-only / DRM / blocked): plain-HTTPS GVS checks skipped" });
+
+  // 4. engine: solve n/sig + mint content-bound PO tokens (bound to each video id and to each session's visitor data)
+  let nOut = null, sOut = null, pot = null, sabrNOut = null;
+  const binds = [...new Set([videoId, visitorData, ...(S ? [S.vid, S.sess.visitorData] : [])])], pots = {};
+  const chalRel = `${work}/challenges.json`, solRel = `${work}/solutions.json`, tokRel = `${work}/tokens.txt`, bgRel = `${work}/bg`;
+  // Player JS differs per client variant, so n/sig for the format URL and n for the SABR URL are solved per player file.
+  const jobs = [];
+  if (playerRel && (nIn || sIn)) jobs.push({ player: playerRel, chal: { n: nIn ? [nIn] : [], sig: sIn ? [sIn] : [] } });
+  if (S && sabrN && S.playerRel) { const j = jobs.find((x) => x.player === S.playerRel); if (j) { if (!j.chal.n.includes(sabrN)) j.chal.n.push(sabrN); } else jobs.push({ player: S.playerRel, chal: { n: [sabrN], sig: [] } }); }
+  const t0 = Date.now(); const sol = { n: {}, sig: {} };
+  result.engineStages = [];
+  const stageLines = (o) => o.trim().split("\n").map((l) => { try { const j = JSON.parse(l); return { scenario: j.scenario, stage: j.stage, ok: j.ok, wall_ms: j.wall_ms, peak_private_kb: j.peak_private_kb }; } catch { return l; } });
+  const run = (args) => execFileSync(exe, [...args, "--root", ROOT], { encoding: "utf8", maxBuffer: 1 << 26 });
+  for (const [i, job] of jobs.entries()) {
+    const cr = i ? chalRel.replace(".json", `-${i}.json`) : chalRel, sr = i ? solRel.replace(".json", `-${i}.json`) : solRel;
+    writeFileSync(join(ROOT, cr), JSON.stringify(job.chal));
+    if (exe === "node") {
+      const rt = makeRuntime(["dom-data.js", "dom.js"]);
+      await rt.run(`yt_preprocess(${JSON.stringify(job.player)}, ${JSON.stringify(job.player + ".pre.js")})`);
+      await rt.run(`yt_load(${JSON.stringify(job.player + ".pre.js")})`);
+      await rt.run(`yt_solve_file(${JSON.stringify(cr)}, ${JSON.stringify(sr)})`);
+    } else result.engineStages.push(...stageLines(run(["solve", job.player, cr, sr])));
+    const s = JSON.parse(readFileSync(join(ROOT, sr), "utf8"));
+    Object.assign(sol.n, s.n); Object.assign(sol.sig, s.sig);
+  }
+  if (!jobs.length) writeFileSync(join(ROOT, solRel), JSON.stringify(sol));
+  // BotGuard -> integrity token (jnn GenerateIT) -> minter. The attestation is occasionally refused; retry once with a fresh challenge.
+  for (let attempt = 1; attempt <= 2 && !pots[videoId]; attempt++) {
+    await fetchChallenge(bgRel);
+    try {
+      if (exe === "node") {
+        const rt = makeRuntime(["dom-data.js", "dom.js"]);
+        await rt.run(`bg_load("${bgRel}/botguard-interpreter.js")`); await rt.run(`bg_init("${bgRel}/botguard-challenge.json")`);
+        const it = await generateIT((await rt.run("bg_snapshot()")).value);
+        if (!it.integrityToken) throw new Error("integrity token refused");
+        await rt.run(`bg_minter(${JSON.stringify(it.integrityToken)})`);
+        for (const b of binds) pots[b] = (await rt.run(`bg_mint(${JSON.stringify(b)})`)).value;
+      } else {
+        result.engineStages.push(...stageLines(run(["bg", bgRel, "--live", "--bind", binds.join(","), "--tokens", tokRel])));
+        for (const line of readFileSync(join(ROOT, tokRel), "utf8").split("\n")) for (const b of binds) if (line.startsWith(b + "=")) pots[b] = line.slice(b.length + 1).trim();
+      }
+    } catch (e) { if (attempt === 2) throw new Error("integrity token refused / BotGuard stage failed: " + String(e.message || e).slice(0, 200)); }
+  }
+  if (!result.engineStages.length) delete result.engineStages;
+  pot = pots[videoId] || null;
   if (nIn) nOut = sol.n[nIn];
   if (sIn) sOut = sol.sig[sIn];
-  step("engine", { ms: Date.now() - t0, n: nIn ? `${nIn} -> ${nOut}` : null, sigChars: sOut ? sOut.length : null, potChars: pot ? pot.length : 0 });
+  if (sabrN) sabrNOut = sol.n[sabrN];
+  const bindName = (b) => (b === videoId ? "videoId" : S && b === S.vid ? "potVideoId" : "visitorData");
+  step("engine", { ms: Date.now() - t0, n: nIn ? `${nIn} -> ${nOut}` : null, sigChars: sOut ? sOut.length : null, potChars: pot ? pot.length : 0, potBindings: binds.map((b) => bindName(b) + ":" + (pots[b] ? pots[b].length : 0)), sabrN: sabrN ? `${sabrN} -> ${sabrNOut}` : null });
   if (!pot) throw new Error("no PO token minted");
-
-  // 5. media requests: correct, without pot, with untransformed n
-  const build = ({ n, withPot, potValue }) => { const u = new URL(base); if (n) u.searchParams.set("n", n); if (sOut) u.searchParams.set(sp, sOut); if (withPot) u.searchParams.set("pot", potValue || pot); return u; };
-  async function pull(label, u, maxBytes) {
-    let got = 0, status = 0, chunks = 0; const h = createHash("sha256"); const t = Date.now();
-    const total = +fmt.contentLength || maxBytes;
-    while (got < Math.min(maxBytes, total)) {
-      const end = Math.min(got + (1 << 20), total) - 1;
-      let b = null;
-      for (let attempt = 0; attempt < 3 && !b; attempt++) {     // retry transport errors, never HTTP errors
-        try {
-          const r = await fetch(u, { headers: { "user-agent": C.ua, range: `bytes=${got}-${end}`, origin: "https://www.youtube.com", referer: "https://www.youtube.com/" } });
-          status = r.status;
-          if (r.status !== 206 && r.status !== 200) { b = Buffer.alloc(0); break; }
-          b = Buffer.from(await r.arrayBuffer());
-        } catch (e) { status = -1; }
-      }
-      if (!b || !b.length) break;
-      h.update(b); got += b.length; chunks++;
-    }
-    step(label, { status, bytes: got, chunks, ms: Date.now() - t, sha256: got ? h.digest("hex").slice(0, 16) : null });
-    return { status, bytes: got };
-  }
-  const want = wantMb << 20;
-  const good = await pull("gvs_n+sig+pot", build({ n: nOut, withPot: true }), want);
-  const noPot = await pull("gvs_no_pot", build({ n: nOut, withPot: false }), want);
-  const badN = await pull("gvs_untransformed_n", build({ n: nIn, withPot: true }), 2 << 20);
-  // Controls for the token itself: a corrupted token and a token-shaped random string.
-  const flip = pot.slice(0, 40) + (pot[40] === "A" ? "B" : "A") + pot.slice(41);
-  const badPot = await pull("gvs_corrupted_pot", build({ n: nOut, withPot: true, potValue: flip }), 2 << 20);
+  if ((nIn && !nOut) || (sIn && !sOut)) throw new Error("engine did not solve the n/sig challenge");
   const junk = Buffer.from(Array.from({ length: 87 }, () => (Math.random() * 256) | 0)).toString("base64url");
-  const junkPot = await pull("gvs_random_pot", build({ n: nOut, withPot: true, potValue: junk }), 2 << 20);
-  result.potValidatedObserved = badPot.bytes < (2 << 20) || junkPot.bytes < (2 << 20);
-  result.accepted = good.bytes >= Math.min(want, +fmt.contentLength || want);
-  result.potRequiredObserved = noPot.bytes < good.bytes;
-  result.nRequiredObserved = badN.bytes < Math.min(good.bytes, 2 << 20);
+
+  // 5. plain-HTTPS media requests: correct, without pot, with untransformed n / sig, with bad tokens
+  if (fmt) {
+    const build = ({ n, withPot, potValue }) => { const u = new URL(base); if (n) u.searchParams.set("n", n); if (sOut) u.searchParams.set(sp, sOut); if (withPot) u.searchParams.set("pot", potValue || pot); return u; };
+    async function pull(label, u, maxBytes) {
+      let got = 0, status = 0, chunks = 0; const h = createHash("sha256"); const t = Date.now();
+      const total = +fmt.contentLength || maxBytes;
+      while (got < Math.min(maxBytes, total)) {
+        const end = Math.min(got + (1 << 20), total) - 1;
+        let b = null;
+        for (let attempt = 0; attempt < 3 && !b; attempt++) {     // retry transport errors, never HTTP errors
+          try {
+            const r = await fetch(u, { headers: { "user-agent": C.ua, range: `bytes=${got}-${end}`, origin: "https://www.youtube.com", referer: "https://www.youtube.com/" } });
+            status = r.status;
+            if (r.status !== 206 && r.status !== 200) { b = Buffer.alloc(0); break; }
+            b = Buffer.from(await r.arrayBuffer());
+          } catch (e) { status = -1; }
+        }
+        if (!b || !b.length) break;
+        h.update(b); got += b.length; chunks++;
+      }
+      step(label, { status, bytes: got, chunks, ms: Date.now() - t, sha256: got ? h.digest("hex").slice(0, 16) : null });
+      return { status, bytes: got };
+    }
+    const want = wantMb << 20, ctl = Math.min(2 << 20, +fmt.contentLength || 2 << 20);
+    const good = await pull("gvs_n+sig+pot", build({ n: nOut, withPot: true }), want);
+    const noPot = await pull("gvs_no_pot", build({ n: nOut, withPot: false }), want);
+    // Negative controls for n and sig need a client that has them (android_vr URLs are pre-signed).
+    const badN = nIn ? await pull("gvs_untransformed_n", build({ n: nIn, withPot: true }), ctl) : null;
+    let badSig = null;
+    if (sOut) { const u = build({ n: nOut, withPot: true }); u.searchParams.set(sp, sIn.slice(0, sOut.length)); badSig = await pull("gvs_untransformed_sig", u, ctl); }
+    // Controls for the token itself: a corrupted token and a token-shaped random string.
+    const badPot = await pull("gvs_corrupted_pot", build({ n: nOut, withPot: true, potValue: flipAt(pot, 40) }), ctl);
+    const junkPot = await pull("gvs_random_pot", build({ n: nOut, withPot: true, potValue: junk }), ctl);
+    result.potValidatedObserved = badPot.bytes < ctl || junkPot.bytes < ctl;
+    result.accepted = good.bytes >= Math.min(want, +fmt.contentLength || want);
+    result.potRequiredObserved = noPot.bytes < good.bytes;
+    result.nRequiredObserved = badN ? badN.bytes < Math.min(good.bytes, ctl) : null;
+    result.sigRequiredObserved = badSig ? badSig.bytes < Math.min(good.bytes, ctl) : null;
+  }
+
+  const via = [];
+  result.potAcceptedBy = { timedtext: null, gvsSabr: null, gvsSabrAttLogFlow: null };
+  // 6. Subtitles: WEB timedtext URLs carrying exp=xpe/xpv return an empty body unless a PO token bound to the video id
+  //    is supplied (the player appends potc=1&pot=<token>). Same token the engine minted for GVS.
+  //    Only the caption URLs in the watch page's own player response carry that flag today; the ones from an Innertube
+  //    player request made with yt-dlp's (older) WEB clientVersion do not and are served without any token.
+  const tracksOf = (pr) => pr?.captions?.playerCaptionsTracklistRenderer?.captionTracks || [];
+  const gated = (t) => /xp[ev]/.test(new URL(t.baseUrl).searchParams.get("exp") || "");
+  const track = S && (tracksOf(S.sess.initialPr).find(gated) || tracksOf(S.P.pr).find(gated) || tracksOf(S.P.pr)[0]);
+  const potS = S ? pots[S.vid] : null;
+  if (track && potS) {
+    const exp = new URL(track.baseUrl).searchParams.get("exp") || "";
+    const get = async (label, token) => {
+      const u = new URL(track.baseUrl); u.searchParams.set("fmt", "json3"); u.searchParams.set("c", S.cl.name);
+      if (token) { u.searchParams.set("potc", "1"); u.searchParams.set("pot", token); }
+      const r = await fetch(u, { headers: { "user-agent": S.cl.ua, origin: "https://www.youtube.com", referer: "https://www.youtube.com/" } });
+      const b = Buffer.from(await r.arrayBuffer());
+      step(label, { status: r.status, bytes: b.length, sha256: b.length ? createHash("sha256").update(b).digest("hex").slice(0, 16) : null });
+      return b.length;
+    };
+    const none = await get("subs_no_pot", null), good = await get("subs_pot", potS);
+    const corrupted = await get("subs_corrupted_pot", flipAt(potS, 40)), random = await get("subs_random_pot", junk);
+    const wrong = await get("subs_wrong_binding_pot", S.vid !== videoId ? pot : pots[S.sess.visitorData]);
+    result.subs = { client: S.key, videoId: S.vid, lang: track.languageCode, exp, enforced: none === 0, potAccepted: good > 0, corruptedPotRejected: corrupted === 0, randomPotRejected: random === 0, wrongBindingRejected: wrong === 0 };
+    result.potAcceptedBy.timedtext = result.subs.enforced && result.subs.potAccepted;
+    if (result.subs.enforced && result.subs.potAccepted && result.subs.corruptedPotRejected && result.subs.randomPotRejected) via.push("timedtext:" + S.key);
+  } else if (S) step("subs", { skipped: "no caption track in the WEB player response for " + S.vid });
+
+  // 7. SABR probe: does the media server accept the minted token, and refuse no/bad tokens?
+  if (sabrUrl) {
+    const audio = S.P.fmts.find((f) => f.itag === 140) || S.P.fmts.find((f) => /^audio\//.test(f.mimeType));
+    const video = S.P.fmts.filter((f) => /^video\/mp4/.test(f.mimeType) && /avc1/.test(f.mimeType)).sort((a, b) => a.height - b.height)[0];
+    const ustreamerConfig = b64u(S.P.pr.playerConfig?.mediaCommonConfig?.mediaUstreamerRequestConfig?.videoPlaybackUstreamerConfig || "");
+    if (!audio || !ustreamerConfig.length) step("sabr", { skipped: "no audio format or ustreamer config in the SABR player response" });
+    else {
+      const u = new URL(sabrUrl); if (sabrNOut) u.searchParams.set("n", sabrNOut);
+      const fid = (f) => f && { itag: f.itag, lastModified: f.lastModified, xtags: f.xtags, height: f.height, approxDurationMs: f.approxDurationMs };
+      const common = { url: u.href, ustreamerConfig, audio: fid(audio), video: fid(video), client: { id: S.cl.id, version: S.P.clientVersion, osName: S.P.client.osName, osVersion: S.P.client.osVersion, deviceMake: S.P.client.deviceMake || undefined, deviceModel: S.P.client.deviceModel || undefined }, ua: S.P.client.userAgent || S.cl.ua };
+      const out = {};
+      const probe = async (label, token, opts) => {
+        try {
+          const r = await sabrProbe({ ...common, poToken: token ? b64u(token) : null, ...opts });
+          out[label] = r;
+          step(label, { client: S.key, http: r.http, sps: r.sps.map((s) => SPS[s] || s), mediaBytes: r.mediaBytes, mediaMs: r.mediaMs, requests: r.requests.length, perRequestMediaBytes: r.requests.map((q) => q.mediaBytes), firstParts: r.requests[0]?.parts, errors: r.errors.length ? r.errors : undefined, redirects: r.redirects || undefined });
+        } catch (e) { step(label, { client: S.key, error: String(e.message || e).slice(0, 300) }); }
+      };
+      const ok = (r) => !!r && r.sps.length > 0 && r.sps.every((s) => s === 1) && r.mediaBytes > 0;
+      const refused = (r) => !!r && r.sps.length > 0 && r.sps[r.sps.length - 1] === 3;
+      const notOk = (r) => !!r && r.sps.length > 0 && r.sps[0] !== 1;
+      await probe("sabr_no_pot", null, { maxRequests: 7 });
+      // Token from the engine (integrity token via jnn GenerateIT, bound to the video id).
+      await probe("sabr_pot_video_bound", potS, { maxRequests: 7, stopAfterOk: 2 });
+      const potAtt = S.potAtt || null;
+      if (potAtt) await probe("sabr_pot_attlog_flow", potAtt, { maxRequests: 7, stopAfterOk: 2 });
+      const accepted = ok(out.sabr_pot_video_bound) ? potS : ok(out.sabr_pot_attlog_flow) ? potAtt : null;
+      // Controls: only informative beyond the first request when some token was accepted.
+      await probe("sabr_corrupted_pot", flipAt(accepted || potS, 40), { maxRequests: accepted ? 7 : 1 });
+      await probe("sabr_random_pot", junk, { maxRequests: 1 });
+      if (pots[S.sess.visitorData]) await probe("sabr_pot_visitor_bound", pots[S.sess.visitorData], { maxRequests: 1 });
+      const enforced = notOk(out.sabr_no_pot);
+      result.sabr = {
+        client: S.key, videoId: S.vid, itags: [audio.itag, video && video.itag],
+        enforced, noPotRefused: refused(out.sabr_no_pot),
+        potAccepted: enforced && ok(out.sabr_pot_video_bound),
+        attLogFlowPotAccepted: out.sabr_pot_attlog_flow ? enforced && ok(out.sabr_pot_attlog_flow) : null,
+        visitorBoundPotAccepted: out.sabr_pot_visitor_bound ? enforced && ok(out.sabr_pot_visitor_bound) : null,
+        corruptedPotRejected: enforced && notOk(out.sabr_corrupted_pot), randomPotRejected: enforced && notOk(out.sabr_random_pot),
+      };
+      result.potAcceptedBy.gvsSabr = result.sabr.potAccepted;
+      result.potAcceptedBy.gvsSabrAttLogFlow = result.sabr.attLogFlowPotAccepted;
+      if ((result.sabr.potAccepted || result.sabr.attLogFlowPotAccepted) && result.sabr.corruptedPotRejected && result.sabr.randomPotRejected) via.push("sabr:" + S.key);
+    }
+  }
+  // (potRequiredObserved / potValidatedObserved keep their original meaning: plain-HTTPS GVS `pot` parameter only.)
+  // Token acceptance is "observed" only where the same request gets served with the minted token and refused with
+  // no token, a corrupted token and a random token.
+  result.potAcceptedObserved = via.length > 0;
+  result.potRejectedObserved = via.length > 0;
+  result.potEnforcedVia = via.length ? via.join(",") : null;
 } catch (e) { result.error = String(e.message || e).slice(0, 600); console.log("ERROR", result.error); }
-console.log(JSON.stringify({ engine: result.engine, client: result.client, accepted: !!result.accepted, potRequiredObserved: result.potRequiredObserved, potValidatedObserved: result.potValidatedObserved, nRequiredObserved: result.nRequiredObserved, error: result.error }));
-appendFileSync(join(ROOT, arg("out", "results/acceptance.jsonl")), JSON.stringify(result) + "\n");
+console.log(JSON.stringify({ engine: result.engine, client: result.client, accepted: !!result.accepted, potRequiredObserved: result.potRequiredObserved, potValidatedObserved: result.potValidatedObserved, nRequiredObserved: result.nRequiredObserved, sigRequiredObserved: result.sigRequiredObserved, potAcceptedObserved: result.potAcceptedObserved, potRejectedObserved: result.potRejectedObserved, potEnforcedVia: result.potEnforcedVia, potAcceptedBy: result.potAcceptedBy, subs: result.subs, sabr: result.sabr, error: result.error }));
+const outPath = arg("out", "results/acceptance.jsonl");
+appendFileSync(/^([A-Za-z]:)?[\\/]/.test(outPath) ? outPath : join(ROOT, outPath), JSON.stringify(result) + "\n");
 process.exit(0);

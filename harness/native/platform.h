@@ -15,3 +15,4 @@ void plat_watchdog_arm(Engine* e, double timeoutMs);   // calls e->requestInterr
 void plat_watchdog_disarm();
 bool plat_http_post_json(const std::string& host, const std::string& path, const std::string& body, std::string& out, std::string& err);
 void plat_exit_now(int code);   // immediate process termination (no destructors)
+void plat_reset_peaks();        // best effort: restart peak working-set tracking where the OS allows it

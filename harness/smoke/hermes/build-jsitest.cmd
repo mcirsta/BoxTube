@@ -8,7 +8,7 @@ set SRC=%ROOT%\engines\hermes
 set B=%ROOT%\build\hermes\%ARCH%%2
 if "%ARCH%"=="x86" (set VCARCH=x64_x86) else (set VCARCH=x64)
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" %VCARCH% >nul
-cmake --build "%B%" -j 8 --target compileJS hermesvm_a jsi || exit /b 1
+if not exist "%B%\API\hermes\compileJS.lib" (cmake --build "%B%" -j 8 --target compileJS hermesvm_a jsi || exit /b 1)
 if not exist "%B%\jsitest" mkdir "%B%\jsitest"
 set DEFS=-DHERMESVM_BOXED_DOUBLES -DHERMESVM_EXCEPTION_ON_OOM -DSTATIC_HERMES -DNDEBUG -D_CRT_SECURE_NO_WARNINGS
 if "%ARCH%"=="x64" set DEFS=%DEFS% -DHERMESVM_COMPRESSED_POINTERS -DHERMESVM_CONTIGUOUS_HEAP
