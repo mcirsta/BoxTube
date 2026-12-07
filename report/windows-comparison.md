@@ -167,3 +167,17 @@ Findings:
 - Still no heap limit and no C-API bytecode cache.
 
 Conclusion for the decision: JSC with a JIT is viable where 250–320 MB peak in a helper process and ~70–95 MB steady state are affordable (x86-64/ARM64 devices with ≥1 GB). On a 256 MB device its cold peak does not fit in any measured configuration, JIT or not, so the ARMv7-JIT fork would buy speed on a step that should be cached anyway. [M for the x64 numbers; E for the transfer to ARMv7.]
+
+### Baseline-JIT-only build (`x64-jit-baseline`: interpreter + Baseline JIT, the tier set an ARMv7 fork would most plausibly keep) [M]
+
+| | x64-jit-slim (Baseline + DFG) | x64-jit-baseline |
+| --- | --- | --- |
+| `jsc.exe` / harness exe | 30.9 / 29.2 MB | 26.5 / 25.0 MB (20.3 MB of `jsc.exe` is engine, ~5.9 MB static ICU) |
+| cold preprocess | 0.93 s | 1.50 s |
+| cold peak resident | 316 MB | 299 MB |
+| cached player loaded, resident | 96 MB | 86 MB |
+| 100× n | 45 ms | 36 ms |
+| BotGuard live | issued, 43 MB peak resident | issued, 34 MB peak resident |
+| overlap peak resident | 137 MB | 160 MB |
+
+Dropping DFG saves about 4.5 MB of binary and ~10 MB resident and costs ~0.6 s on the cold step; it does not change the conclusion. Build notes: three small upstream build fixes were needed for the no-FTL / no-DFG configurations (`patches/jsc/0005`); the start-up commit needed mimalloc plus a libpas patch (`0004`); root-only ICU data means every locale formats as root/en-US (one Intl smoke check fails by design). See `report/notes-jsc.md` §10.

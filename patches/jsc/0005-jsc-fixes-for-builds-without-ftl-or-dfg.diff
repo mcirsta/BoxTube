@@ -1,0 +1,42 @@
+diff --git a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h
+index 01f83d61..5c4ce1ca 100644
+--- a/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h
++++ b/Source/JavaScriptCore/bytecode/InlineCacheCompiler.h
+@@ -28,6 +28,7 @@
+ #if ENABLE(JIT)
+ 
+ #include "AccessCase.h"
++#include "CCallHelpers.h"
+ #include "InlineCacheHandler.h"
+ #include "JITStubRoutine.h"
+ #include "JSFunctionInlines.h"
+diff --git a/Source/JavaScriptCore/jit/BaselineJITCode.h b/Source/JavaScriptCore/jit/BaselineJITCode.h
+index 5002a23e..fd8e0933 100644
+--- a/Source/JavaScriptCore/jit/BaselineJITCode.h
++++ b/Source/JavaScriptCore/jit/BaselineJITCode.h
+@@ -28,6 +28,7 @@
+ #include "CallLinkInfo.h"
+ #include "JITCode.h"
+ #include "JITCodeMap.h"
++#include "JumpTable.h"
+ #include "PropertyInlineCache.h"
+ #include <wtf/ButterflyArray.h>
+ #include <wtf/CompactPointerTuple.h>
+diff --git a/Source/JavaScriptCore/jit/JITInlineCacheGenerator.h b/Source/JavaScriptCore/jit/JITInlineCacheGenerator.h
+index d8bc84a8..56fb9d42 100644
+--- a/Source/JavaScriptCore/jit/JITInlineCacheGenerator.h
++++ b/Source/JavaScriptCore/jit/JITInlineCacheGenerator.h
+@@ -56,7 +56,13 @@ enum class AccessType : int8_t;
+ enum class CacheType : int8_t;
+ enum class JITType : uint8_t;
+ 
++// BoxTube: without the DFG, DFG::UnlinkedPropertyInlineCache is never defined, and visiting a variant
++// that names it instantiates member accesses on the incomplete type.
++#if ENABLE(DFG_JIT)
+ using CompileTimePropertyInlineCache = Variant<PropertyInlineCache*, BaselineUnlinkedPropertyInlineCache*, DFG::UnlinkedPropertyInlineCache*>;
++#else
++using CompileTimePropertyInlineCache = Variant<PropertyInlineCache*, BaselineUnlinkedPropertyInlineCache*>;
++#endif
+ 
+ class JITInlineCacheGenerator {
+ protected:

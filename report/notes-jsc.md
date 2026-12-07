@@ -158,7 +158,7 @@ VM churn: working set and private bytes are flat between iteration 10 and 100 on
 - [RUN] `apitest idle` lists the committed private regions of 4 MB or more: 128 + 32 + 32 + 64 + 16 MB, all `PAGE_READWRITE`, identical on x64-nojit and x64-cloop; x64-jit has the same 128/32/64/16 with one 32 MB block split. Sum about 272 MB.
 - It is not JIT memory: the non-JIT builds show the same regions, and `JSC_useJIT=false` does not change it.
 - [INF from SRC] These are libpas (bmalloc) heap reservations: on Windows `pas_page_malloc.c:282` allocates with `MEM_COMMIT | MEM_RESERVE`, so address space that would be a lazy mmap elsewhere is charged as commit. This attribution is not confirmed by a stack trace.
-- [RUN] No runtime option tried reduces it: `JSC_useGigacage=false`, `JSC_structureHeapAddressBits=30`, `JSC_jitMemoryReservationSize=1048576`, `bmalloc_Malloc=1`, `GIGACAGE_ENABLED=0` all left private bytes at 275.1 MB.
+- [RUN] No runtime option tried reduces it (see section 10.3 for the build-time fix that does): `JSC_useGigacage=false`, `JSC_structureHeapAddressBits=30`, `JSC_jitMemoryReservationSize=1048576`, `bmalloc_Malloc=1`, `GIGACAGE_ENABLED=0` all left private bytes at 275.1 MB.
 - [RUN] What does remove it is the allocator choice at build time: the i686 build with `-DUSE_SYSTEM_MALLOC=OFF -DUSE_MIMALLOC=ON` idles at 8.2 MB private. [INF] The same switch on x64 should behave alike; not built. 32-bit non-Windows targets default to `USE_SYSTEM_MALLOC=ON` (`WebKitFeatures.cmake`), so the ARM target would not use libpas by default.
 
 ## 7. 32-bit status
@@ -202,3 +202,98 @@ Not covered: the JSC test suites (JSTests was not checked out), long-running sta
 - Smoke/API tests: `harness\smoke\jsc\{smoke.js, hotloop.js, idle.js, apitest.c, build-apitest.cmd, measure-idle.ps1}`
 - Logs: `logs\jsc-<variant>-{configure,build,smoke,apitest}.log`, `logs\jsc-x64-jit-oom.log`, `logs\jsc-x64-cloop-build2.log` (the successful cloop build; its trailing `rc=1` comes from the script being edited mid-run, after `jsc.exe` had linked)
 - Binaries: `build\jsc\{x64-jit,x64-nojit,x64-cloop,x86-cloop}\bin\{jsc.exe,apitest.exe}` and `...\lib\{JavaScriptCore,WTF,bmalloc}.lib`
+
+## 10. Slim x64 JIT variants (added 2026-12-07)
+
+Goal: smallest-footprint x64 JIT build, as a proxy for what a forked ARMv7-JIT JSC could look like. The four original variants were not touched. All numbers below are [RUN] unless marked.
+
+### 10.1 Variants
+
+| Variant | Options on top of the common set | Tiers | Malloc | ICU |
+|---|---|---|---|---|
+| `x64-jit-mi` | `-DUSE_SYSTEM_MALLOC=OFF -DUSE_MIMALLOC=ON` | LLInt + Baseline + DFG + FTL, WebAssembly | mimalloc | 3 DLLs (40.3 MB) |
+| `x64-jit-slim` | mi + `-DBOXTUBE_SLIM=ON -DENABLE_FTL_JIT=OFF -DENABLE_WEBASSEMBLY=OFF -DENABLE_WEBASSEMBLY_BBQJIT=OFF -DENABLE_WEBASSEMBLY_OMGJIT=OFF -DENABLE_SAMPLING_PROFILER=OFF -DENABLE_REMOTE_INSPECTOR=OFF`, `-DU_STATIC_IMPLEMENTATION` in C/CXX flags, `ICU_ROOT=tools\icu-static\x64` | LLInt + Baseline + DFG | mimalloc | static, minimal data embedded |
+| `x64-jit-baseline` | slim + `-DENABLE_DFG_JIT=OFF` | LLInt + Baseline | mimalloc | static, minimal data embedded |
+
+`BOXTUBE_SLIM=ON` (patch 0003) means: no `/Zi`, no `/DEBUG`, `/Gy /Gw`, link with `/OPT:REF /OPT:SAFEICF`. Plain `/OPT:ICF` was not used: upstream disables ICF because JSC compares function pointers; `SAFEICF` only folds address-insignificant sections. LTO was not tried (not cheap: full rebuild plus a long link).
+
+Build: `scripts\build-jsc-win.cmd x64-jit-mi|x64-jit-slim|x64-jit-baseline`. The slim variants need `patches\jsc\icu-static\build-icu-static.cmd` run first (creates `tools\icu-static\x64`).
+
+### 10.2 Results
+
+| | x64-jit (reference) | x64-jit-mi | x64-jit-slim | x64-jit-baseline |
+|---|---|---|---|---|
+| `jsc.exe` | 35,857,920 | 35,921,408 | 30,912,512 | 26,546,176 |
+| ICU needed at runtime | 40.3 MB DLLs | 40.3 MB DLLs | none | none |
+| Total shipped (exe + ICU) | 76.2 MB | 76.2 MB | 30.9 MB | 26.5 MB |
+| `apitest.exe` (C host) | 32,626,176 | 32,694,784 | 30,562,304 | 26,190,848 |
+| Same host linked against ICU DLLs instead (shows the JSC+WTF share) | - | - | 24,654,848 | 20,283,392 |
+| Smoke test | 16/16 | 16/16 | 15/16 (Intl check, by design) | 15/16 (Intl check, by design) |
+| Hot loop | 177 ms | 157-168 ms | 391 ms | 650-682 ms |
+| Tiers seen with `--reportCompileTimes` | Baseline, DFG, FTL | (not re-checked) | Baseline, DFG | Baseline |
+| Embedder idle, working set / private | 13.1 / 275.4 MB | 13.6 / 18.0 MB | 12.8 / 17.9 MB | 12.8 / 17.9 MB |
+| `jsc.exe` idle, working set / private | 22.4 / 282.7 MB | 23.0 / 26.0 MB | 22.3 / 25.8 MB | 21.8 / 25.8 MB |
+| 200k small objects live, WS / private | 51.1 / 276.0 MB | 52.8 / 92.6 MB | 48.4 / 85.2 MB | 39.9 / 74.8 MB |
+| After 100 VM create/destroy, WS / private | 21.6 / 268.0 MB | 20.2 / 50.9 MB | 19.5 / 50.8 MB | 17.2 / 50.3 MB |
+
+- The one failing smoke check on slim/baseline is `Intl (ICU)`, which asserts German number formatting and Swedish collation. With root-only data those fall back to root (`1,234,567.5`). Nothing throws; see 10.4.
+- API tests (native callback, microtasks, time limit incl. the re-arm workaround, stack limit about 9500, heap stats, churn) behave as on x64-jit for all three. Logs: `logs\jsc-x64-jit-{mi,slim,baseline}-*.log` (`jsc-x64-jit-mi-apitest.log` is before patch 0004, `jsc-x64-jit-mi-apitest-patched.log` after).
+- Static ICU costs about 5.9 MB in the exe (about 2.9 MB code after `/OPT:REF`, 3.0 MB data) and replaces 40.3 MB of DLLs.
+- Dropping FTL + WebAssembly + debug-info settings saves about 5 MB of JSC code; dropping the DFG another 4.4 MB. Baseline-only is still 3.2 MB larger than the interpreter-only `x64-nojit` host (17.1 MB, dynamic ICU).
+- mimalloc does not return memory quickly: private bytes stay at about 50 MB after VM churn and about 81-89 MB after 100 contexts in one VM, against 18 MB at first idle.
+
+### 10.3 The 275 MB commit: what fixed it
+
+Two independent sources, both libpas, both specific to how libpas maps memory on Windows:
+
+1. **libpas as the general allocator** (128 + 32 + 32 + 64 + 16 MB regions on the original builds). Fixed by `-DUSE_MIMALLOC=ON`. mimalloc + JIT on x64 builds and runs without any source change.
+2. **libpas compact-heap reservation, 128 MB.** Even with mimalloc, a JIT build still uses libpas for the executable-memory heap (`jit_heap`), and `pas_compact_heap_reservation.c` maps its whole 128 MB reservation through `pas_page_malloc`, which on Windows uses `MEM_COMMIT | MEM_RESERVE`. Measured: `x64-jit-mi` without the patch idles at 146.1 MB private with one 128 MB read-write region; `JSC_useJIT=false` on the same binary gives 13.4 MB; `JSC_jitMemoryReservationSize=16MB` changes nothing (that option sizes the executable pool, which is reserved uncommitted anyway).
+   Fix: patch 0004 enables the existing PlayStation reserve-then-commit-on-bump code path on Windows. After it: 18.0 MB private at idle, no region of 128 MB.
+
+So the route that worked is mimalloc plus the 0004 libpas patch; patching `BPlatform.h` for system malloc was not needed and not tried. [INF] Patch 0004 alone would also take 128 MB off the libpas builds; not measured.
+
+### 10.4 ICU: why it cannot be dropped, and the minimal data set
+
+[SRC] JSC cannot be built without ICU at this commit. There is no `ENABLE_INTL` switch and `find_package(ICU ... REQUIRED)` is unconditional. Hard users outside Intl:
+- WTF: 27 files include `<unicode/...>`: character properties and case mapping (`uchar.h`, `ustring.h`), grapheme/word/line breaking for string operations (`ubrk.h`, `utext.h`, `TextBreakIterator`), collation (`ucol.h`, `usearch.h`), IDNA for URL parsing (`uidna.h`), normalization (`unorm2.h`), calendars/time zones (`ucal.h`), plus `unum.h`, `udat.h`, `uscript.h`, `ucsdet.h`.
+- JSC core: `runtime/JSDateMath.cpp` (time-zone offsets via `ucal`), `runtime/StringPrototype.cpp` (`normalize`, `localeCompare`, locale case mapping), `yarr/YarrCanonicalize.h` (regex case folding), the Temporal ICU bridges.
+- JSC Intl: 39 `runtime/Intl*.cpp` files, always compiled.
+
+Static ICU build (`patches\jsc\icu-static\`):
+- Source: `icu4c-79.1-sources.tgz`, https://github.com/unicode-org/icu/releases/download/release-79.1/icu4c-79.1-sources.tgz, sha256 `06fa63ecb521048f8082f12ad988f6b678d90cbd88aafce24cbc94902b191d99`, unpacked to `tools\icu-src`.
+- `CMakeLists.txt` compiles `source/common/*.cpp` to `icuuc.lib` (5.8 MB) and `source/i18n/*.cpp` to `icuin.lib` (12.8 MB) with clang-cl, `/MD`, `-DU_STATIC_IMPLEMENTATION`.
+- Data: the source release ships a prebuilt full `source/data/in/icudt79l.dat` (33.6 MB, 4321 items). `filter-data.py` removes everything not in `keep-items.txt` with the official `icupkg` tool, regenerates the `res_index.res` files with an empty installed-locale list and a `brkitr/root.res` without dictionary references (via `genrb`), and `genccode` turns the result into `icudt.lib` (symbol `icudt79_dat`, linked in, no file at runtime).
+- **Result: 53 items, 2,991,344 bytes** (from 33.6 MB).
+- This is a post-hoc filter of the official prebuilt archive, not a rebuild of the data from CLDR sources with ICU's data-build filter. [INF] A real filtered rebuild would be smaller still, because the per-tree `pool.res` key pools (about 0.9 MB together) and `coll/root.res` + `ucadata.icu` (0.95 MB) are kept whole here.
+- Kept: root locale, time-zone data (`zoneinfo64`, `metaZones`, `timezoneTypes`, `windowsZones`, `zone/tzdbNames`), `supplementalData`, numbering systems, plural rules, root collation, the five root break-rule files, NFKC / NFKC_CF / UTS46 normalization data, emoji and layout properties, and the root + pool bundles of the curr / lang / region / unit / zone trees. Dropped: all 800+ locales, all converters, transliteration, RBNF, break dictionaries, character names, region/language display names, StringPrep profiles.
+- Root collation and break rules were kept on purpose: `localeCompare` and string segmentation are plain ECMAScript. Removing them was not tested.
+
+Behaviour with this data (`harness\smoke\jsc\intl-root.js`, log `logs\jsc-x64-jit-slim-intl-root.log`): nothing throws. Every locale resolves to the root/en-US behaviour: `new Intl.NumberFormat("de-DE").format(1234567.5)` gives `1,234,567.5`, `supportedLocalesOf` returns `[]`, Swedish collation order is the root order, `Date.prototype.toString()` shows `GMT+02:00` instead of a zone name, `toLocaleString` dates come out as `2026-12-06 12:00:00 PM`, `RelativeTimeFormat` gives `-1 d`, `DisplayNames` echoes the code. Unchanged: `localeCompare` root ordering, `normalize` (NFC/NFD/NFKC), `toLocaleUpperCase("tr")`, `Intl.Segmenter` grapheme and word, plural rules for `en`, named time zones (`Europe/Berlin` offset correct), regex `\p{Script=...}` and `\p{Emoji}`.
+
+### 10.5 Source changes needed (new patches)
+
+- `0003-boxtube-slim-option-no-debug-info-safeicf.diff` - `BOXTUBE_SLIM` CMake option (default OFF, so the original variants are unaffected).
+- `0004-libpas-windows-lazy-commit-compact-heap-reservation.diff` - see 10.3.
+- `0005-jsc-fixes-for-builds-without-ftl-or-dfg.diff` - three upstream build breaks in configurations upstream evidently does not build:
+  - FTL/WebAssembly off: `bytecode\InlineCacheCompiler.h(289,12): error: incomplete type 'JSC::CCallHelpers' named in nested name specifier` - add `#include "CCallHelpers.h"`.
+  - DFG off: `wtf\TrailingArray.h: error: invalid application of 'alignof' to an incomplete type 'JSC::SimpleJumpTable'` (and `StringJumpTable`) - add `#include "JumpTable.h"` to `jit/BaselineJITCode.h`.
+  - DFG off: `jit\JITInlineCacheGenerator.h(86,22): error: member access into incomplete type 'JSC::DFG::UnlinkedPropertyInlineCache'` plus a `Variant.h` visitor static assertion - make `CompileTimePropertyInlineCache` omit the DFG alternative when `!ENABLE(DFG_JIT)`.
+  That only three small fixes were needed says Baseline-only is close to buildable upstream, but it is clearly an untested configuration; only the smoke and API tests above were run on it.
+- A trap hit on the way: a first configure with a wrong `ICU_ROOT` silently picked up the Windows SDK's `icuin.lib` / `icuuc.lib` (`Windows Kits\10\Lib\...\um\x64`) and cached them, giving `lld-link: error: undefined symbol: ubrk_next_79` etc. at link time. Check `ICU_*_LIBRARY_RELEASE` in `CMakeCache.txt` if that appears.
+
+### 10.6 What a host must link (and what to change in `scripts\harness-jsc.cmd`)
+
+Variant directory is `build\jsc\x64-<variant>` with `<variant>` = `jit-mi`, `jit-slim`, `jit-baseline`, so `JSC_VARIANT` works unchanged. Includes and `-DSTATICALLY_LINKED_WITH_JavaScriptCore -DWIN32` are as before.
+
+| | `jit-mi` | `jit-slim`, `jit-baseline` |
+|---|---|---|
+| JSC libs | `lib\JavaScriptCore.lib lib\WTF.lib lib\bmalloc.lib` | same |
+| Extra object | `%B%\Source\bmalloc\mimalloc\mimalloc\CMakeFiles\mimalloc-obj.dir\src\static.c.obj` | same |
+| ICU libs | `tools\icu\x64\lib64\{icudt,icuin,icuuc}.lib` (import libs) | `tools\icu-static\x64\lib\{icuin,icuuc,icudt}.lib` (static) |
+| ICU DLLs in the bin dir | yes (the build script copies them) | none |
+| compiler-rt | `clang_rt.builtins-x86_64.lib` | same |
+| System libs | existing list + `bcrypt.lib` | existing list + `bcrypt.lib` |
+| Linker options | `/OPT:REF` | `/OPT:REF /OPT:SAFEICF` (optional, size only) |
+| Extra define | none | `-DU_STATIC_IMPLEMENTATION` only if the adapter itself includes ICU headers; a pure C-API adapter needs nothing |
+
+Concretely in `harness-jsc.cmd`, for x64: today `JSCEXTRA` is only the builtins lib and `ICULIB` is fixed to `tools\icu\x64\lib64`. For these three variants set `JSCEXTRA` to the builtins lib **plus** the mimalloc `static.c.obj` and `bcrypt.lib` (x64 needs both, unlike x86 which has only the object); for `jit-slim` / `jit-baseline` additionally set `ICULIB=%ROOT%\tools\icu-static\x64\lib` and skip any step that expects ICU DLLs next to the exe. `harness\smoke\jsc\build-apitest.cmd` does exactly this and can be used as the reference.
