@@ -19,7 +19,7 @@ for (const tag of process.argv.slice(2)) {
   const out = join(outDir, `${tag}.jsonl`);
   rmSync(out, { force: true });
   // JavaScriptCore needs the ICU DLLs of its own architecture on PATH (bt-jsc-<variant>-<arch> -> build/jsc/<arch>-<variant>/bin).
-  const jm = /^jsc-(\w+)-(x86|x64)$/.exec(tag);
+  const jm = /^jsc-([\w-]+)-(x86|x64)$/.exec(tag);
   const env = jm ? { ...process.env, PATH: join(ROOT, "build", "jsc", `${jm[2]}-${jm[1]}`, "bin") + ";" + process.env.PATH } : process.env;
   const lines = [];
   const run = (label, args, timeoutMs = 600000) => {

@@ -1,0 +1,27 @@
+--- a/Source/cmake/OptionsMSVC.cmake
++++ b/Source/cmake/OptionsMSVC.cmake
+@@ -76,11 +76,20 @@
+ MSVC_ADD_COMPILE_OPTIONS(/clang:-masm=att)
+ 
+ # Create pdb files for debugging purposes, also for Release builds
+-MSVC_ADD_COMPILE_OPTIONS(/Zi /GS)
++# BoxTube: BOXTUBE_SLIM=ON drops debug info (/Zi, /DEBUG) and enables safe ICF (folds only
++# address-insignificant sections, so function-pointer comparisons stay valid) plus /Gy /Gw so
++# /OPT:REF can discard unreferenced functions and data.
++option(BOXTUBE_SLIM "Size-oriented release build without debug info" OFF)
++if (BOXTUBE_SLIM)
++    MSVC_ADD_COMPILE_OPTIONS(/GS /Gy /Gw)
++    add_link_options(/OPT:SAFEICF /OPT:REF)
++else ()
++    MSVC_ADD_COMPILE_OPTIONS(/Zi /GS)
+ 
+-# Disable ICF (identical code folding) optimization,
+-# as it makes it unsafe to pointer-compare functions with identical definitions.
+-add_link_options(/DEBUG /OPT:NOICF /OPT:REF)
++    # Disable ICF (identical code folding) optimization,
++    # as it makes it unsafe to pointer-compare functions with identical definitions.
++    add_link_options(/DEBUG /OPT:NOICF /OPT:REF)
++endif ()
+ 
+ # We do not use exceptions
+ add_definitions(-D_HAS_EXCEPTIONS=0)

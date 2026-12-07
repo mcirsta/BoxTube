@@ -130,3 +130,40 @@ Practical consequence today: playback is achievable without a PO token through c
 - Escargot heap-used statistic wraps in the munmap build (reports ~4000 MB); harness reporting issue, not engine memory.
 - Hermes transient crashes seen once under heavy machine load; not reproduced.
 - Linux/ARM32 QEMU user mode, 256 MiB system-mode guest, historical JSC ARMv7 JIT.
+
+## 8. JavaScriptCore revisited: slim x64 JIT build (added after the first report)
+
+Question: is JSC with a JIT worth keeping as a candidate (an ARMv7 JIT would need a fork of the parent of `857bd433`), once the ICU DLLs and the Windows allocator artefact are removed? All [M] on x64, raw data `results/2026-12-07/jsc-jit-{mi,slim}-x64.jsonl`, `jsc-tiers-*.jsonl`; build details in `report/notes-jsc.md`.
+
+Variants: `x64-jit-mi` = mimalloc instead of libpas; `x64-jit-slim` = mimalloc, ICU linked statically with minimal embedded data (3.0 MB data library, no DLLs), no FTL / WebAssembly / sampling profiler.
+
+| | x64-jit (original) | x64-jit-slim |
+| --- | --- | --- |
+| harness exe | 31.2 MB + 38 MB ICU DLLs | 29.2 MB, no DLLs |
+| private bytes after init | 275 MB | 17.9 MB |
+| resident after init | 12.7 MB | 12.5 MB |
+| cold preprocess | 0.7–1.5 s | 0.8–0.9 s |
+| cold peak resident | 334 MB | 316 MB |
+| cached player loaded (resident / private) | 111 / 327 MB | 96 / 221 MB |
+| BotGuard live peak (resident / private) | 44 / 277 MB | 43 / 100 MB |
+| live BotGuard integrity token | issued | issued |
+
+Tier and option sweep on the slim build (resident MB; `scripts/jsc-tiers.mjs`):
+
+| configuration | cold preprocess | cold peak | cached loaded | 100× n | BotGuard peak |
+| --- | --- | --- | --- | --- | --- |
+| DFG + Baseline (build default) | 0.88 s | 314 | 93 | 42 ms | 39 |
+| Baseline only | 1.61 s | 296 | 88 | 38 ms | 29 |
+| JIT only for hot code + small-heap GC tuning | 1.67 s | 246 | 69 | 45 ms | 28 |
+| interpreter | 4.56 s | 235 | 66 | 60 ms | 26 |
+| interpreter + small-heap GC tuning | 5.61 s | 206 | 65 | 77 ms | 20 |
+
+Findings:
+- ICU can not be removed but stops being a deployment problem: static, 3 MB of data.
+- The 275 MB start-up commit is gone. Under load, private bytes still run about 2× resident (JIT pool and allocator arenas are committed ahead of use on Windows); not expected on mmap platforms [E].
+- mimalloc keeps freed memory by default (314 MB resident after engine destroy). With `MIMALLOC_PURGE_DELAY=0` it drops to 51 MB resident after destroy [M]; a short-lived helper process removes the issue completely.
+- The slimming does not reduce working memory: the loaded player is still 65–95 MB resident against 20–30 MB on QuickJS-NG and 24 MB on Escargot, and the cold peak stays above 200 MB in every configuration.
+- The JIT's benefit on this workload is the cold step (≈1 s against 4.5 s interpreted, 6–8 s on QuickJS-NG/Escargot). Warm solves are milliseconds on every engine.
+- Still no heap limit and no C-API bytecode cache.
+
+Conclusion for the decision: JSC with a JIT is viable where 250–320 MB peak in a helper process and ~70–95 MB steady state are affordable (x86-64/ARM64 devices with ≥1 GB). On a 256 MB device its cold peak does not fit in any measured configuration, JIT or not, so the ARMv7-JIT fork would buy speed on a step that should be cached anyway. [M for the x64 numbers; E for the transfer to ARMv7.]

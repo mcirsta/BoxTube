@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const day = process.argv[2] || readdirSync(join(ROOT, "results")).filter((d) => /^\d{4}-/.test(d)).sort().pop();
 const dir = join(ROOT, "results", day);
-const tags = readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => f.replace(".jsonl", "")).sort();
+const tags = readdirSync(dir).filter((f) => f.endsWith(".jsonl") && !/^(jsc-tiers|bg-reliability|acceptance)/.test(f)).map((f) => f.replace(".jsonl", "")).sort();
 const data = {};
 for (const tag of tags) {
   const recs = readFileSync(join(dir, tag + ".jsonl"), "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);

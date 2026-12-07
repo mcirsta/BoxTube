@@ -6,6 +6,10 @@ rem     x64-jit     x86-64, default tiers (LLInt asm + Baseline + DFG + FTL, Web
 rem     x64-nojit   x86-64, ENABLE_JIT=OFF (asm LLInt only)
 rem     x64-cloop   x86-64, ENABLE_C_LOOP=ON (portable C++ interpreter, no asm)
 rem     x86-cloop   i686,   ENABLE_C_LOOP=ON (needs patches\jsc\*.diff applied, see report\notes-jsc.md)
+rem     x64-jit-mi        as x64-jit but mimalloc instead of libpas (no ~275 MB commit reservation)
+rem     x64-jit-slim      mimalloc, static ICU with minimal data (tools\icu-static\x64, see patches\jsc\icu-static),
+rem                       no FTL/WebAssembly/sampling profiler, no /Zi, /OPT:REF + /OPT:SAFEICF (BOXTUBE_SLIM=ON, patch 0003)
+rem     x64-jit-baseline  as x64-jit-slim but DFG off too (LLInt + Baseline JIT only)
 rem Output: C:\proj\BoxTube\build\jsc\<variant>\bin\jsc.exe
 rem Requires: tools\ruby (RubyInstaller 4.0.10), tools\icu\{x64,x86} (ICU4C 79.1 official binaries),
 rem           tools\python, VS 18 BuildTools with clang-cl, Git-for-Windows perl.
@@ -37,6 +41,16 @@ if "%VARIANT%"=="x86-cloop" (
     set ICUBIN=%ROOT%\tools\icu\x86\bin
     set M32=-m32
 )
+set MI=-DUSE_SYSTEM_MALLOC=OFF -DUSE_MIMALLOC=ON
+set SLIM=%MI% -DBOXTUBE_SLIM=ON -DENABLE_FTL_JIT=OFF -DENABLE_WEBASSEMBLY=OFF -DENABLE_WEBASSEMBLY_BBQJIT=OFF -DENABLE_WEBASSEMBLY_OMGJIT=OFF -DENABLE_SAMPLING_PROFILER=OFF -DENABLE_REMOTE_INSPECTOR=OFF
+set ICUSTATIC=0
+if "%VARIANT%"=="x64-jit-mi" set EXTRA=%MI%
+if "%VARIANT%"=="x64-jit-slim" set EXTRA=%SLIM%
+if "%VARIANT%"=="x64-jit-baseline" set EXTRA=%SLIM% -DENABLE_DFG_JIT=OFF
+if "%VARIANT%"=="x64-jit-slim" set ICUSTATIC=1
+if "%VARIANT%"=="x64-jit-baseline" set ICUSTATIC=1
+if "%ICUSTATIC%"=="1" set ICU=%ROOT%\tools\icu-static\x64
+if "%ICUSTATIC%"=="1" set M32=-DU_STATIC_IMPLEMENTATION
 if not "%JSC_EXTRA_CMAKE%"=="" set EXTRA=%EXTRA% %JSC_EXTRA_CMAKE%
 
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" %VCARCH% >nul 2>nul
@@ -65,6 +79,7 @@ if "%STEP%"=="configure" exit /b 0
 :build
 cmake --build "%OUT%" -j %JOBS% --target %TARGETS% -- %NINJA_ARGS%
 if errorlevel 1 exit /b 1
-rem jsc.exe needs the ICU DLLs next to it
+rem jsc.exe needs the ICU DLLs next to it (not for the static-ICU variants)
+if "%ICUSTATIC%"=="1" exit /b 0
 if exist "%OUT%\bin\jsc.exe" copy /y "%ICUBIN%\icuuc79.dll" "%OUT%\bin\" >nul & copy /y "%ICUBIN%\icuin79.dll" "%OUT%\bin\" >nul & copy /y "%ICUBIN%\icudt79.dll" "%OUT%\bin\" >nul
 exit /b 0
