@@ -279,7 +279,12 @@ try {
   }
   if (!jobs.length) writeFileSync(join(ROOT, solRel), JSON.stringify(sol));
   // BotGuard -> integrity token (jnn GenerateIT) -> minter. The attestation is occasionally refused; retry once with a fresh challenge.
-  for (let attempt = 1; attempt <= 2 && !pots[videoId]; attempt++) {
+  // The server grades this attestation too, per challenge: a well graded run gives a 116-120 character video-bound
+  // token (integrity token <= 64 bytes), a badly graded one 124+ and the media servers ignore it. So: fresh challenge
+  // until the grade is good (up to four), keeping the best; every attempt is recorded.
+  const potAttempts = []; let bestPots = null;
+  for (let attempt = 1; attempt <= 4 && !(bestPots && bestPots[videoId].length <= 120); attempt++) {
+    for (const k of Object.keys(pots)) delete pots[k];
     await fetchChallenge(bgRel);
     try {
       if (exe === "node") {
@@ -293,15 +298,18 @@ try {
         result.engineStages.push(...stageLines(run(["bg", bgRel, "--live", "--bind", binds.join(","), "--tokens", tokRel])));
         for (const line of readFileSync(join(ROOT, tokRel), "utf8").split("\n")) for (const b of binds) if (line.startsWith(b + "=")) pots[b] = line.slice(b.length + 1).trim();
       }
-    } catch (e) { if (attempt === 2) throw new Error("integrity token refused / BotGuard stage failed: " + String(e.message || e).slice(0, 200)); }
+      if (pots[videoId]) { potAttempts.push(pots[videoId].length); if (!bestPots || pots[videoId].length < bestPots[videoId].length) bestPots = { ...pots }; } else potAttempts.push("no token");
+    } catch (e) { potAttempts.push("failed"); if (attempt === 4 && !bestPots) throw new Error("integrity token refused / BotGuard stage failed: " + String(e.message || e).slice(0, 200)); }
   }
+  for (const k of Object.keys(pots)) delete pots[k];
+  Object.assign(pots, bestPots || {});
   if (!result.engineStages.length) delete result.engineStages;
   pot = pots[videoId] || null;
   if (nIn) nOut = sol.n[nIn];
   if (sIn) sOut = sol.sig[sIn];
   if (sabrN) sabrNOut = sol.n[sabrN];
   const bindName = (b) => (b === videoId ? "videoId" : S && b === S.vid ? "potVideoId" : "visitorData");
-  step("engine", { ms: Date.now() - t0, n: nIn ? `${nIn} -> ${nOut}` : null, sigChars: sOut ? sOut.length : null, potChars: pot ? pot.length : 0, potBindings: binds.map((b) => bindName(b) + ":" + (pots[b] ? pots[b].length : 0)), sabrN: sabrN ? `${sabrN} -> ${sabrNOut}` : null });
+  step("engine", { ms: Date.now() - t0, n: nIn ? `${nIn} -> ${nOut}` : null, sigChars: sOut ? sOut.length : null, potChars: pot ? pot.length : 0, potBindings: binds.map((b) => bindName(b) + ":" + (pots[b] ? pots[b].length : 0)), potAttemptChars: potAttempts, sabrN: sabrN ? `${sabrN} -> ${sabrNOut}` : null });
   if (!pot) throw new Error("no PO token minted");
   if ((nIn && !nOut) || (sIn && !sOut)) throw new Error("engine did not solve the n/sig challenge");
   const junk = Buffer.from(Array.from({ length: 87 }, () => (Math.random() * 256) | 0)).toString("base64url");
@@ -406,7 +414,11 @@ try {
       // Controls: only informative beyond the first request when some token was accepted.
       await probe("sabr_corrupted_pot", flipAt(accepted || potS, 40), { maxRequests: accepted ? 7 : 1 });
       await probe("sabr_random_pot", junk, { maxRequests: 1 });
-      if (pots[S.sess.visitorData]) await probe("sabr_pot_visitor_bound", pots[S.sess.visitorData], { maxRequests: 1 });
+      // TVHTML5 binds the token to the session's visitor data, not to the video (seen 2026-12-08).
+      if (pots[S.sess.visitorData]) {
+        await probe("sabr_pot_visitor_bound", pots[S.sess.visitorData], { maxRequests: 7 });
+        if (ok(out.sabr_pot_visitor_bound)) await probe("sabr_corrupted_visitor_pot", flipAt(pots[S.sess.visitorData], 40), { maxRequests: 3 });
+      }
       const enforced = notOk(out.sabr_no_pot);
       result.sabr = {
         client: S.key, videoId: S.vid, itags: [audio.itag, video && video.itag],
@@ -414,6 +426,7 @@ try {
         potAccepted: enforced && ok(out.sabr_pot_video_bound),
         attLogFlowPotAccepted: out.sabr_pot_attlog_flow ? enforced && ok(out.sabr_pot_attlog_flow) : null,
         visitorBoundPotAccepted: out.sabr_pot_visitor_bound ? enforced && ok(out.sabr_pot_visitor_bound) : null,
+        corruptedVisitorPotRejected: out.sabr_corrupted_visitor_pot ? notOk(out.sabr_corrupted_visitor_pot) : null,
         corruptedPotRejected: enforced && notOk(out.sabr_corrupted_pot), randomPotRejected: enforced && notOk(out.sabr_random_pot),
       };
       result.potAcceptedBy.gvsSabr = result.sabr.potAccepted;

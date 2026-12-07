@@ -33,6 +33,17 @@ Code: glue `att_page/att_init/att_snapshot/att_minter/att_mint` in `harness/js/d
 `harness/ref/att.mjs` (`attPrepare`, `attMint`); native scenario `bt-<engine>.exe att <dir>` in
 `harness/native/main.cpp` (makes the att/log call itself); end-to-end check `harness/ref/accept.mjs`.
 
+## 1b. TVHTML5 (verified 2026-12-08)
+
+TV is simpler. The `/tv` page embeds no challenge. Use the plain recipe: `jnn/v1/Create` challenge, snapshot,
+`jnn/v1/GenerateIT`, mint (harness: `bt-<engine>.exe bg <dir> --live --bind ...`). **Bind the token to the
+session's visitor data**, not the video id; a video-bound token is ignored on TV, and this plain-recipe token is
+ignored on WEB. Grading still applies: a good run yields a 116-character video-bound token, a bad one 124+; take
+a fresh challenge when it is longer than 120. Without a token TV stays "pending" and keeps serving for at least
+a minute, so a broken token shows up later than on WEB. Check:
+`node harness/ref/accept.mjs --exe <harness> --client tv --video aqz-KE-bpKQ --sabr-client same` and read
+`sabr_pot_visitor_bound` against `sabr_no_pot` and `sabr_corrupted_visitor_pot`.
+
 ## 2. The grade oracle
 
 The base64url-decoded length of the integrity token is the server's verdict on the snapshot.

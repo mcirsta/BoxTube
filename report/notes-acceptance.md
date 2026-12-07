@@ -302,3 +302,42 @@ dropped. Reversing the property order of built-in prototypes in the iframe realm
 - TVHTML5 has not been through this flow (WEB only). Linux/ARM32 not started.
 - The time-zone table in the shim is a fallback for a dozen common zones; hosts should pass the real names.
 - QuickJS-NG's Windows build reports the same UTC offset for January and July; summer-time names are untested.
+
+## 10. TVHTML5: PO token accepted by the media servers (2026-12-08) [live]
+
+Records: `results/2026-12-08/acceptance-tv.jsonl` (all runs, including the failed ones before the retry rule).
+Command: `node harness/ref/accept.mjs --exe <harness|node> --client tv --video aqz-KE-bpKQ --sabr-client same`.
+
+TV differs from WEB in three ways.
+
+1. **Binding.** The TV media servers want the token bound to the session's **visitor data**, not to the video id.
+   Visitor-bound token: `StreamProtectionStatus` OK on 7 of 7 SABR requests. Video-bound token from the same
+   minter, no token, a random token, and the visitor-bound token with one byte flipped: pending on every request.
+2. **Recipe.** The plain recipe is enough: challenge from `jnn/v1/Create`, snapshot, `jnn/v1/GenerateIT`, mint
+   (the harness's `bg --live` scenario). The `/tv` page embeds no challenge (`ytAtN` absent); Innertube
+   `att/get` with the TV context does return one, but the `att/log` flow was not needed and not tried on TV.
+   The same plain-recipe token is not honoured for WEB (section 9), which needs the page-challenge flow.
+3. **Enforcement is softer.** Without a token the status stayed "pending" for all seven requests (about 59 s of
+   media, 1.47 MB) and never became "required"; media kept flowing. How long the server tolerates "pending" on TV
+   was not measured.
+
+| engine (Windows build) | video-bound token chars (attempts) | visitor-bound token | corrupted visitor-bound | no token |
+| --- | --- | --- | --- | --- |
+| QuickJS-NG i686 | 116 | **OK ×7** | pending | pending |
+| QuickJS-NG x64 | 116 | **OK ×7** | pending | pending |
+| Escargot i686 | 116 | **OK ×7** | pending | pending |
+| Escargot x64 | 116 | **OK ×7** | pending | pending |
+| JavaScriptCore i686 C-loop | 116 | **OK ×7** | pending | pending |
+| JavaScriptCore x64 slim JIT | 116 | **OK ×7** | pending | pending |
+| Node reference | 116 | **OK ×7** | pending | pending |
+| Hermes x64 | none | not run: no integrity token | | |
+
+The grade rule of section 9.3 applies here too. Before the retry rule one QuickJS-NG x64 run produced a longer
+token (video-bound 124 characters instead of 116) and its visitor-bound token got "pending"; one Escargot run was
+refused an integrity token twice in a row. `accept.mjs` now asks for a fresh challenge (up to four) until the
+video-bound token is at most 120 characters and records the attempts in `potAttemptChars`. A 116-character token
+corresponds to a better grade than the WEB flow reaches (120), so the plain recipe has more margin on TV.
+
+Not covered: the `att/get` + `att/log` flow on TV; what `LIVING_ROOM_PO_TOKEN_ID` in the `/tv` page config is
+for; behaviour past one minute of "pending"; whether the tv client's plain-HTTPS itag 18 URL will start enforcing
+`pot` (today it does not: any token or none gives 206).
