@@ -1,26 +1,3 @@
-diff --git a/Source/cmake/OptionsMSVC.cmake b/Source/cmake/OptionsMSVC.cmake
-index 4b4d676b..83014968 100644
---- a/Source/cmake/OptionsMSVC.cmake
-+++ b/Source/cmake/OptionsMSVC.cmake
-@@ -135,9 +135,13 @@ else ()
-     set(CLANG_BUILTINS_ARCH "x86_64")
- endif ()
- 
--find_library(CLANG_BUILTINS_LIBRARY clang_rt.builtins-${CLANG_BUILTINS_ARCH}
--    PATHS ${CLANG_CL_DIR} ${CMAKE_SOURCE_DIR}/WebKitLibraries/windows
--    REQUIRED NO_DEFAULT_PATH)
--link_libraries(${CLANG_BUILTINS_LIBRARY})
-+# BoxTube: no i386 compiler-rt builtins ship with the VS LLVM toolset; 32-bit x86 has no __int128
-+# and clang-cl uses the MSVC CRT 64-bit helpers (_alldiv etc.), so builtins are not needed there.
-+if (NOT WTF_CPU_X86)
-+    find_library(CLANG_BUILTINS_LIBRARY clang_rt.builtins-${CLANG_BUILTINS_ARCH}
-+        PATHS ${CLANG_CL_DIR} ${CMAKE_SOURCE_DIR}/WebKitLibraries/windows
-+        REQUIRED NO_DEFAULT_PATH)
-+    link_libraries(${CLANG_BUILTINS_LIBRARY})
-+endif ()
- 
- set(CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS} /STACK:8388608")
-\ No newline at end of file
 diff --git a/Source/cmake/WebKitMacros.cmake b/Source/cmake/WebKitMacros.cmake
 index 1ba1bb9d..43c42e5f 100644
 --- a/Source/cmake/WebKitMacros.cmake

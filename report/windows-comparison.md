@@ -1,0 +1,113 @@
+# Embedded JS engine comparison — Windows phase (i686 and x86-64)
+
+Date: 2026-12-07. Scope of this phase: prove every candidate on native Windows (32-bit where it builds), web client first, TV client second. **ARM32, QEMU user mode and the 256 MiB system-mode guest are not done yet**; everything about ARM below is an estimate or source inspection and is labelled so.
+
+Evidence labels: **[M]** measured here with the common harness · **[L]** verified against live Google servers · **[B]** successful build · **[S]** source inspection · **[E]** estimate/inference · *not measured* where nothing was run.
+
+## 1. Candidates and exact revisions
+
+| engine | revision | Windows builds [B] | local patches |
+| --- | --- | --- | --- |
+| QuickJS-NG | `d7215b0a` (tag v0.18.0) | x86, x64 (clang-cl and MSVC) | none |
+| Escargot | `796179c0` (v5.1.2-78) | x86, x64, x86-icu, x86-munmap, x86-nothread | `patches/escargot/0001` (`_tzname`), `0002` (MSVC catch); munmap variant is a build flag |
+| Hermes (static_h) | `06df7c8c` | x86 (clang-cl), x64 | `patches/hermes/0001` |
+| JavaScriptCore (JSCOnly) | `5b429432` | x64 JIT, x64 interpreter-only; x64 C-loop and x86 C-loop **incomplete** | `patches/jsc/` |
+
+Per-engine build notes, failure logs and causes: `report/notes-quickjs-ng.md`, `notes-escargot.md`, `notes-hermes.md`, `notes-acceptance.md` (JSC notes pending from the build agent), `logs/`. Build scripts: `scripts/build-<engine>-win.cmd`, harness: `scripts/build-harness-win.cmd`.
+
+## 2. Workload and harness
+
+- Common native harness `harness/native` (one `Engine` interface, one adapter per engine, string-only boundary, six host functions). The same JS (`harness/js`: shim, data-driven DOM, driver, bundled yt-dlp EJS solver) runs unchanged on every engine and in a bare Node `vm` context as reference.
+- Fixtures: `fixtures/manifest.json` (two player versions × five variants, BotGuard interpreter and challenge, sha256).
+- Each scenario runs in a fresh process: `node scripts/run-matrix.mjs <tag...>` → `results/<date>/<tag>.jsonl`; `node scripts/summarise.mjs` → `summary.md` / `summary.json`. Live checks: `scripts/bg-reliability.mjs`, `harness/ref/accept.mjs`.
+- Memory is process private bytes unless stated; desktop CPU timings are only useful relative to each other.
+
+## 3. Results (all [M], i686 unless marked; full tables in `results/2026-12-07/summary.md`)
+
+### Correctness
+All four engines produce the expected `n` and signature for player `3661b2b3` (matches the EJS test vectors) and byte-identical preprocessed output.
+
+### Size (harness exe with engine statically linked)
+
+| | QuickJS-NG x86 | Escargot x86 | Hermes x86 | JSC x64 interp. | JSC x64 JIT |
+| --- | --- | --- | --- | --- | --- |
+| exe | 1.0 MB | 2.8 MB | 3.6 MB | 16.5 MB + 38 MB ICU DLLs | 31.3 MB + 38 MB ICU DLLs |
+
+### Player workload
+
+| | QuickJS-NG x86 | Escargot x86 (munmap) | Hermes x86 | JSC x64 interp. | JSC x64 JIT |
+| --- | --- | --- | --- | --- | --- |
+| engine init | 1 ms / 1.1 MB | 2 ms / 3.9 MB | 5 ms / 18 MB | 38 ms / 275 MB commit (≈13 MB resident) | 15 ms / 275 MB commit |
+| cold preprocess (3.1 MB player) | 7.9 s | 6.2 s | 11.1 s | 4.6 s | 0.9 s |
+| cold peak | 125 MB | 121 MB | 207 MB | 192 MB WS | 334 MB WS |
+| after destroy | 4.3 MB | 9.0 MB (169 MB without munmap) | 3.3 MB | 392 MB commit | 525 MB commit |
+| cached preprocessed load | 566 ms, peak 68 MB, 30 MB loaded | 1.28 s, peak 46 MB, 24 MB loaded | 871 ms, peak 139 MB | 208 ms, 52 MB WS | 195 ms, 111 MB WS |
+| bytecode cache | 16 MB blob, load 209 ms, peak 59 MB, 20 MB loaded | unsupported on Windows (POSIX only [S]) | 5.8 MB blob, load 55 ms, peak 33 MB; compiling it costs 17 s / 259 MB | not wired up | not wired up |
+| `n` solve warm / 100× | 4 ms / 226 ms | 1 ms / 103 ms | 4 ms / 412 ms | 5 ms / 45–187 ms | 37–175 ms |
+
+Cold preprocessing (parse + AST rewrite of the whole player) exceeds 64 MB on **every** engine; a 48 MB engine heap limit fails on all three engines that have one. The preprocessed output is engine-independent, so it can be produced once and cached (or produced off-device).
+
+### BotGuard
+
+| | QuickJS-NG | Escargot | Hermes | JSC |
+| --- | --- | --- | --- | --- |
+| interpreter loads, challenge runs, snapshot | ok | ok | ok | ok |
+| integrity token issued by server [L] | yes | yes | **never** (x86 and x64) | yes |
+| peak private | 5.0 MB | 10.0 MB | 23.8 MB | ≈28–44 MB WS |
+| 12 fresh live runs [L] | 11/12 | 12/12 | 0 | JIT 11/12, interp. 10/12 |
+
+- Hermes is rejected because its direct `eval` cannot see the enclosing function's locals, which the BotGuard interpreter relies on [M: 7 small tests; S: `Interpreter::caseDirectEval` passes no code block/environment]. A fork patch looks feasible (days, bytecode-format change) but is untested.
+- The ~1-in-12 rejection occurs on several engines, so it is attributed to the DOM stub's handling of BotGuard's random property sampling [E]; one retry with a fresh challenge covers it.
+
+### Lifecycle and resource control
+
+| | QuickJS-NG | Escargot (munmap) | Hermes | JSC |
+| --- | --- | --- | --- | --- |
+| 20× create/work/destroy, private after 1 → 20 | 3.7 → 5.7 MB | 13.5 → 14.4 MB | 3.5 → 60.4 MB | 271 → 270 MB commit (interp.) |
+| persistent BotGuard + 5 temporary player runtimes, peak | 73.9 MB | 49.1 MB | 158.6 MB | 65.5 MB WS (interp.) |
+| runaway loop | interrupted, runtime reusable | **not interruptible** (no API; process killed) | interrupted, reusable | interrupted, reusable (time limit must be re-armed in its callback) |
+| out of memory at 32 MB | clean exception, runtime reusable | reported, VM must be discarded | reported, then process crash `0xC0000409` | **no heap limit**; unbounded run reached 26.5 GB |
+| cached load under 32 MB heap limit | fails (needs the bytecode path or a higher limit) | ok | ok | n/a |
+
+## 4. Live YouTube flow (logged out, no cookies/account) [L]
+
+Details and commands: `report/notes-acceptance.md`, records in `results/2026-12-07/acceptance-engines.jsonl` and `results/acceptance.jsonl`.
+
+| stage | status |
+| --- | --- |
+| Player JS fetched, signature timestamp, sig + `n` solved by engine | verified on QuickJS-NG, Escargot, JSC (both), Node reference |
+| Media served with solved values (TV client, itag 18, 6 MiB, HTTP 206) | verified; untransformed `n` → 403, untransformed signature → 403 |
+| TV client (TVHTML5 7.x) logged out | works once the 8-digit signature timestamp of the `tcl` player build and the page's full context are sent; no DRM seen in ~10 sessions |
+| BotGuard challenge → interpreter → snapshot → integrity token → mint | verified on QuickJS-NG, Escargot, JSC; Hermes fails at the integrity token |
+| PO token accepted and rejected by a Google endpoint | **subtitles only**: video-bound token → captions returned; none/corrupt/random/wrong-binding → empty |
+| PO token accepted by the media servers (SABR, enforced video) | **NOT achieved**. Our tokens get StreamProtectionStatus 2 (pending) then 3, identical to sending none. A token captured from a real logged-out browser gets 1 (OK) through the same probe, so the probe is sound and our tokens are insufficient |
+| `pot` on plain HTTPS format URLs | not enforced on any URL we could obtain (any token or none → 206) |
+
+So "integrity token issued" is not proof of an accepted PO token. The current web app no longer uses the `jnn Create/GenerateIT` recipe; it uses a page-embedded challenge and Innertube `att/log`. Reproducing that recipe in the Node reference still did not satisfy the media servers; whether the remaining gap is DOM-stub fidelity is not established.
+
+Practical consequence today: playback is achievable without a PO token through clients that hand out ordinary signed URLs (`tv_downgraded`, `tv_samsung`, `tv_simply`: all 27 formats; `tv`/`mweb`: itag 18), which need only sig + `n`.
+
+## 5. Recommendation (Windows evidence only)
+
+1. **QuickJS-NG is the best demonstrated fit.** Smallest binary and idle memory, returns memory fully, has a real heap limit, interrupt and bytecode cache, recovers from OOM, passes every workload, and is plain C with no JIT or platform-specific GC — the lowest ARM32/iOS porting risk [E]. Steady state with bytecode cache: ~20 MB for the player runtime plus ~5 MB for BotGuard.
+2. **Escargot is the credible second**: lowest memory on the cached-source path and fastest warm solves, but only with the munmap GC build, and it has no interrupt and no recoverable OOM, so it needs process-level isolation or an engine patch.
+3. **Hermes is not suitable as is**: BotGuard fails, memory is the highest of the small engines, OOM crashes. Only worth revisiting if the local-eval patch is attempted.
+4. **JavaScriptCore** is 5–9× faster cold but far too heavy for a 64 MB budget on this evidence (52–111 MB resident for the cached player alone, no heap limit, 16–31 MB binary plus ICU). It is the natural second backend on ARM64/x86-64 platforms that ship it as a system framework; building and carrying it ourselves is not justified by these results.
+5. Independently of the engine: **never preprocess the player cold on the device** if avoidable. Cache the preprocessed source (and bytecode on QuickJS-NG), or accept a one-off ~110–125 MB peak in a short-lived runtime.
+
+## 6. Direct answers
+
+- **Which implementation is currently demonstrated to work best?** QuickJS-NG v0.18.0 [M, L], with Escargot (munmap build) second.
+- **Strongest historical fork candidate?** Not determined. No historical revision was built in this phase; the JSC ARMv7-JIT history work is pending.
+- **Does the ARMv7 JIT justify its work?** Not measured. On x64 the JIT cuts cold preprocessing from 4.6 s to 0.9 s but doubles memory; since the cold step can be cached away and warm solves take milliseconds on interpreters, the Windows evidence points to "no" [E].
+- **Memory peaks inside the constrained guest?** Not measured (no guest yet). Windows i686 process peaks: cold 109–125 MB (QuickJS-NG), cached 59–68 MB, BotGuard 5 MB.
+- **Which parts of the real flow were verified?** Player fetch, sig and `n` accepted by media servers (and rejected when wrong), TV and mobile-web clients logged out, BotGuard through integrity token and minting, PO token accepted/rejected on subtitles. **Not** verified: PO token accepted by media servers.
+- **What still needs testing on the Apple TV?** Everything hardware-specific: ARM32 builds, real timings (expect the 6–8 s cold step to be far slower [E]), memory under the OS's actual limits, TLS/network stack, and decode of the formats the usable clients return.
+- **Next experiment with the largest payoff?** Close the PO-token gap: run our exact minting code inside a real browser with the `att/log` recipe to separate "recipe" from "environment fidelity", then fix whichever it is. In parallel, the ARM32 QEMU user-mode run of QuickJS-NG and Escargot to replace the memory/time estimates with measurements.
+
+## 7. Open items
+
+- JSC: x86 and C-loop builds, bytecode cache hookup, notes (`report/notes-jsc.md`) — agent still running.
+- Escargot heap-used statistic wraps in the munmap build (reports ~4000 MB); harness reporting issue, not engine memory.
+- Hermes transient crashes seen once under heavy machine load; not reproduced.
+- Linux/ARM32 QEMU user mode, 256 MiB system-mode guest, historical JSC ARMv7 JIT.

@@ -30,6 +30,18 @@ static void mem(const char* tag)
     fflush(stdout);
 }
 
+/* Lists committed MEM_PRIVATE regions >= 4 MB: shows where commit charge (private bytes) comes from. */
+static void regions(void)
+{
+    MEMORY_BASIC_INFORMATION mi;
+    char* p = 0;
+    while (VirtualQuery(p, &mi, sizeof(mi)) == sizeof(mi)) {
+        if (mi.State == MEM_COMMIT && mi.Type == MEM_PRIVATE && mi.RegionSize >= (4u << 20))
+            printf("[region] base=%p size=%8.2f MB protect=0x%lx allocBase=%p\n", mi.BaseAddress, mi.RegionSize / 1048576.0, mi.Protect, mi.AllocationBase);
+        p = (char*)mi.BaseAddress + mi.RegionSize;
+    }
+}
+
 static char* toUTF8(JSContextRef ctx, JSValueRef v)
 {
     JSValueRef exc = NULL;
@@ -159,6 +171,7 @@ int main(int argc, char** argv)
         JSGarbageCollect(ctx);
         Sleep(1500);
         mem("after GC + 1.5s");
+        regions();
         JSGlobalContextRelease(ctx);
         return 0;
     }
