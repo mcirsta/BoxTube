@@ -127,7 +127,7 @@ script elements, `trustedTypes`, history length, inert `IntersectionObserver`/`I
   OS's ICU; on a device use its time-zone API). The shim's built-in table is only a fallback. Escargot built
   without ICU needs `patches/escargot/apply-noicu-localtime.mjs` or it reports UTC.
 - Needs `WeakMap`, `Proxy`, `Symbol.toStringTag`, method shorthand, and ideally a second realm
-  (`__host_new_realm`) for the iframe window; direct `eval` must see enclosing locals (Hermes fails here).
+  (`__host_new_realm`) for the iframe window; direct `eval` must see enclosing locals.
 - The att/log request must carry the same User-Agent as the page fetch and as `navigator.userAgent`.
 
 ## 6. Pitfalls

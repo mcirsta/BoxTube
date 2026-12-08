@@ -220,7 +220,7 @@ field 19.2 of the SABR request body, and that token passed to `sabrProbe()` as `
 - Per-engine runs (same command, only `--exe` changes; x64 and x86 binaries both work as they are separate processes):
 
 ```
-for %e in (quickjs-ng-x86 escargot-x86 escargot-munmap-x86 hermes-x86 jsc-jit-x64 jsc-nojit-x64) do tools\node\node.exe harness/ref/accept.mjs --exe build\harness\bt-%e.exe --client tv
+for %e in (quickjs-ng-x86 escargot-x86 escargot-munmap-x86 jsc-jit-x64 jsc-nojit-x64) do tools\node\node.exe harness/ref/accept.mjs --exe build\harness\bt-%e.exe --client tv
 ```
 
   Only `bt-quickjs-ng-x86.exe` was actually run through the final script (TV: 6 MiB with n+sig, 403/403 on the
@@ -247,7 +247,6 @@ harness itself (`bt-<engine>.exe att`, which also makes the `att/log` call nativ
 | JavaScriptCore i686 C-loop | 64 | **OK, OK** | pending → required |
 | JavaScriptCore x64 JIT (slim) | 64 | **OK, OK** | pending → required |
 | Node reference (V8) | 64 | **OK, OK** | pending → required |
-| Hermes x64 | none | not run: no integrity token (direct-eval limitation, unchanged) | |
 
 Cost on QuickJS-NG i686 for the whole attestation: about 350 ms for the program run, 2 ms per mint, 6 MiB peak
 private memory.
@@ -330,7 +329,6 @@ TV differs from WEB in three ways.
 | JavaScriptCore i686 C-loop | 116 | **OK ×7** | pending | pending |
 | JavaScriptCore x64 slim JIT | 116 | **OK ×7** | pending | pending |
 | Node reference | 116 | **OK ×7** | pending | pending |
-| Hermes x64 | none | not run: no integrity token | | |
 
 The grade rule of section 9.3 applies here too. Before the retry rule one QuickJS-NG x64 run produced a longer
 token (video-bound 124 characters instead of 116) and its visitor-bound token got "pending"; one Escargot run was

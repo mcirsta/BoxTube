@@ -91,10 +91,6 @@ Other 32-bit engines, player 05692067 (`main` / `tcl` / `tv`), slim file versus 
 |---|---|---|---|---|---|
 | Escargot | 1290 / 1330 / 1010 | 9.2 / 21.7 / 6.3 | 51 / 48 / 37 | 6.5 / 7.8 / 5.9 | same |
 | JavaScriptCore (C-loop) | 208 / 221 / 174 | 4.2 / 16.4 / 4.4 | 57 / 62 / 50 | 27 / 35 / 22 | same |
-| Hermes | 940 / 977 / 757 | fails | 140 / 143 / 122 | - | lazy and slim files fail: no local `eval` |
-
-Hermes could only use this with a different stub mechanism (it cannot compile a body in the wrapper's scope). Not
-pursued.
 
 ## Native port: the whole flow on the device side [M]
 
