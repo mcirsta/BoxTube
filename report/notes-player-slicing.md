@@ -412,6 +412,85 @@ What this does and does not cover:
   rejected candidate (up to 37 times here). Reusing one engine for the rejections would cut this, at the price of
   trusting a player that wrong calls have touched; not done.
 
+## Player cache with last-good fallback [M] [L]
+
+What a client keeps between starts, as a harness scenario (`main.cpp` `scenarioPlayerCache`):
+
+- `<dir>/<player id>.slim.js`, one per player version, and `<dir>/state.txt`:
+  `good <id> <sts>` lines, newest first, at most three; `bad <id> <reason>` lines, at most eight.
+- `player-cache <dir> <id> [player.js] [challenges.json solutions.json] [--retry]` decides which version answers:
+  1. `<id>` is listed good and its slim file loads and solves: use it (`cached`). No player file is needed.
+     A slim file that fails is rejected and rebuilt if the player file is at hand.
+  2. Otherwise, if `<id>` is not listed bad (or `--retry` is given) and the player file is given: build it with the
+     full flow (scan, entry check, record, slim, verify). On success it becomes the newest good version (`built`).
+     On failure it is listed bad with the failing stage as the reason.
+  3. Otherwise the newest other good version whose slim file still works answers (`fallback`).
+  The `in_use` stage reports `{id, sts, source, wanted, reason}`. The host must send that `sts` in the Innertube
+  player request: the server enciphers for the timestamp it is sent.
+- A version listed bad is not built again on later starts (45 ms instead of 760 ms). `--retry` is for when
+  something changed: an app update, or a set time has passed.
+- `player-cache-demote <dir> <id> [reason]` is the host's feedback channel: if the media server keeps refusing a
+  version's answers, the host demotes it and the next start falls back.
+- With no good version at all the run fails and says why; nothing is answered.
+
+Offline test (`harness/slicer/cache-check.mjs`, rows in `results/2026-12-08/player-cache.jsonl`). A is the real
+player of 2026-11-20, B a newer real player; "B broken" is B with its `alr` markers renamed, a stand-in for a
+player the slicer cannot handle. Every step checks that the answers are exactly those of the version reported in
+use. QuickJS-NG i686:
+
+| step | situation | in use | source | ms | peak MB |
+|---|---|---|---|---|---|
+| 1 | empty cache, B broken | none: run fails with the reason | - | 733 | 46.0 |
+| 2 | empty cache, A arrives | A / 20777 | built | 668 | 44.7 |
+| 3 | next start, A, no player file | A | cached | 47 | 2.4 |
+| 4 | B arrives, broken | A | fallback | 763 | 46.2 |
+| 5 | next start, B still broken: not tried again | A | fallback | 45 | 2.5 |
+| 6 | B tried again with `--retry`, now the real file | B / 20790 | built | 678 | 44.5 |
+| 7 | next start, B | B | cached | 45 | 3.3 |
+| 8 | host demotes B ("media server answered 403"), next start | A | fallback | 47 | 2.3 |
+| 9 | B allowed again with `--retry` | B | built | 674 | 44.4 |
+| 10 | B's cached file damaged, player file at hand: rejected and rebuilt | B | cached | 666 | 43.9 |
+| 11 | B's cached file damaged, no player file | A | fallback | 48 | 2.7 |
+
+11 of 11 steps as expected on QuickJS-NG x86 and x64, Escargot x86, JSC cloop x86 and JSC JIT x64.
+
+Live test (`accept.mjs --cache DIR`, rows in `results/2026-12-08/player-cache-live.jsonl`): the acceptance script
+asks the cache which version answers, sends that version's timestamp, and has the cache solve the challenges of the
+format URL with the slim file. `--break-player` hands the cache the page's current player with its `alr` markers
+renamed. Logged out, one video, 1 MiB per pull, first media request 4.5 s after the player response (see below):
+
+| client | situation | version in use / sts sent | page's version / sts | media request |
+|---|---|---|---|---|
+| `web` | cache seeded with the 18-day-old player | 28c28ac0 / 20777 (built) | - | 206 |
+| `web` | current player cannot be handled | 28c28ac0 / 20777 (fallback) | 4478f82b / 20789 | 206 |
+| `web` | next start, current player listed bad | 28c28ac0 / 20777 (fallback, 52 ms) | 4478f82b / 20789 | 206 |
+| `web` | current player tried again, real file | 4478f82b / 20789 (built) | 4478f82b / 20789 | 206 |
+| `tv_samsung` | cache seeded with the 18-day-old player | 28c28ac0 / 20777 (built) | - | 206 |
+| `tv_samsung` | current player cannot be handled | 28c28ac0 / 20777 (fallback) | 4478f82b / 20789 | 206 |
+
+In all six the same request with the unsolved `n` or signature got 403. These are also the first live requests
+answered by the slim flow itself; the earlier live rows used the full solver.
+
+### A format URL is refused during the first seconds [L]
+
+Found while doing the above: with the slim flow the answers are ready about 0.6 s after the player response, and
+the media server then answers 403 to a correctly solved URL. The same URL is accepted a few seconds later. Rows in
+`results/2026-12-08/gvs-delay.jsonl` and `player-cache-live-3200ms.jsonl` (`accept.mjs --gvs-delay MS`,
+`--gvs-retry MS`), `web` and `tv_samsung`, old and current player:
+
+| first media request, time after the player response | accepted |
+|---|---|
+| 0.6 - 2.5 s | 0 of 7 |
+| 3.0 - 3.2 s | 5 of 9 |
+| 4.0 - 10 s | 13 of 13 |
+| refused at 1.1 - 1.2 s, same URL again 3 s later | 2 of 2 |
+
+The full solver never showed this because it needed about 10 s per player. Consequence for the client: do not
+send the first media request before about 4 s after the player response, and treat a 403 in the first seconds as
+"too early": retry the same URL after a short wait before blaming the player version. Only repeated refusals after
+that are a reason to demote the version. What the server actually waits for is not known; the rule is measured on
+one day, one IP, one video, logged out.
+
 ## Limits and open items
 
 - [N] ARM32 numbers. Everything above is this x86 PC. The scan is plain byte loops and hash tables, so it should
@@ -419,6 +498,9 @@ What this does and does not cover:
 - Entry detection: the strict rules follow the AST solver's rules. When they miss, the loose candidates and the
   behaviour check take over (section above); what that layer does not cover is listed there.
 - [N] Players older than 2026-11-20 were not tested; the reference list does not keep them.
+- The cache scenario keeps slim files of versions that dropped off the good list (the harness has no delete); a
+  client should remove them. How long YouTube accepts an old timestamp is not known (18 days is the oldest tested),
+  so the fallback buys time, not a fix.
 - The recorded set comes from one `n` and one signature. 36 further challenges hit nothing new on any player, but
   an input-dependent branch into an unrecorded function is possible in principle; the rejection and rebuild above
   covers it.

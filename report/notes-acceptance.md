@@ -339,3 +339,7 @@ corresponds to a better grade than the WEB flow reaches (120), so the plain reci
 Not covered: the `att/get` + `att/log` flow on TV; what `LIVING_ROOM_PO_TOKEN_ID` in the `/tv` page config is
 for; behaviour past one minute of "pending"; whether the tv client's plain-HTTPS itag 18 URL will start enforcing
 `pot` (today it does not: any token or none gives 206).
+
+## Addendum 2026-12-08: timing of the first media request [live]
+
+A correctly solved format URL was answered 403 when requested less than about 3 s after the Innertube player response, and 206 when the same URL was requested later (0 of 7 accepted at 0.6-2.5 s, 5 of 9 at 3.0-3.2 s, 13 of 13 at 4-10 s; retry of a refused URL 3 s later: 2 of 2). Earlier runs in this file never hit it because solving took about 10 s. Details and rows: `report/notes-player-slicing.md`, "A format URL is refused during the first seconds"; `accept.mjs --gvs-delay MS --gvs-retry MS`.

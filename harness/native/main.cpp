@@ -66,7 +66,9 @@ struct Meter {
 };
 
 static int g_failures = 0;
+static std::string g_lastFail;   // "<stage>: <value>" of the last failed stage
 static void emit(Engine* e, const char* scenario, const std::string& stage, const Meter& m, bool ok, const std::string& value, const std::string& extra = "") {
+  if (!ok) g_lastFail = stage + ": " + value;
   PlatMem mem = plat_mem();
   HeapStats hs = e ? e->heapStats() : HeapStats();
   std::string v = value.size() > 160 ? value.substr(0, 160) + "..." : value;
@@ -178,7 +180,7 @@ static bool scenarioPlayer(const EngineOptions& opt, const std::string& player, 
 // that file fails to load or a solve throws (a function that was cut got called) and the player path is known, the
 // slim file is rejected and the full flow runs again, recording the failing challenge as well (alsoRecord).
 // drop > 0 is a test hook: the slim file is written without the last <drop> recorded bodies, to provoke that case.
-static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& player, const std::string& prefix, bool slimOnly, int drop = 0, const std::string& alsoRecord = "", bool noStrict = false) {
+static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& player, const std::string& prefix, bool slimOnly, int drop = 0, const std::string& alsoRecord = "", bool noStrict = false, bool quick = false) {
   const char* SC = "player-slim";
   std::string last; Meter m;
   if (!slimOnly) {
@@ -239,10 +241,16 @@ static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& play
       if (rt.run(p, v)) continue;
       std::string why = rt.err; emit(rt.e, SC, "slim_rejected", m, true, why);
       rt.destroy();
-      return scenarioPlayerSlim(opt, player, prefix, false, 0, &p == &probes[0] ? std::string() : p);
+      return scenarioPlayerSlim(opt, player, prefix, false, 0, &p == &probes[0] ? std::string() : p, false, quick);
     }
   }
   STAGE(rt, SC, "slim_load", "yt_load_plain(" + jstr(prefix + ".slim.js") + ")");
+  if (quick) {
+    STAGE(rt, SC, "n_first", "yt_solve('n','rYKKd90cGmViBQaX')");
+    STAGE(rt, SC, "sig", std::string(HEX) + "(yt_solve('sig'," + SIG_IN_EXPR + "))");
+    m.start(); rt.destroy(); emit(nullptr, SC, "after_destroy", m, true, "");
+    return true;
+  }
   if (!solveStages(rt, SC)) return false;
   m.start(); rt.destroy(); emit(nullptr, SC, "after_destroy", m, true, "");
   return true;
@@ -459,10 +467,125 @@ static bool scenarioOom(const EngineOptions& opt) {
   return ok2;
 }
 
+// ---- player cache with "last good version" fallback -------------------------------------------------------------
+// What a client keeps between starts (report/notes-player-slicing.md, "Player cache"): one slim file per player
+// version under <dir>/<id>.slim.js and <dir>/state.txt:
+//   good <id> <sts>       versions whose slim file loaded and solved, newest first (at most CACHE_KEEP)
+//   bad <id> <reason>     versions that could not be built, or that the host demoted (media server refused the answers)
+// player-cache <dir> <id> [player.js] [challenges.json solutions.json] [--retry]
+//   1. <id> known good and its slim file works             -> use it                      (source "cached")
+//   2. else, <id> not known bad (or --retry), player given -> build, check, verify        (source "built")
+//   3. else                                                -> newest other good version   (source "fallback")
+//   The in_use stage says which version answers and which signature timestamp the host must send with it.
+// player-cache-demote <dir> <id> [reason]   host feedback: this version's answers were refused
+static const size_t CACHE_KEEP = 3;
+struct CacheState {
+  struct Good { std::string id, sts; }; struct Bad { std::string id, why; };
+  std::vector<Good> good; std::vector<Bad> bad; std::string path;
+  void load(const std::string& dir) {
+    path = dir + "/state.txt"; std::string t; if (!host_read(path, t)) return;
+    for (size_t i = 0; i < t.size();) {
+      size_t j = t.find('\n', i); if (j == std::string::npos) j = t.size();
+      std::string line = t.substr(i, j - i); i = j + 1;
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+      size_t a = line.find(' '), b = a == std::string::npos ? a : line.find(' ', a + 1);
+      if (a == std::string::npos) continue;
+      std::string kind = line.substr(0, a), id = line.substr(a + 1, b == std::string::npos ? b : b - a - 1), rest = b == std::string::npos ? "" : line.substr(b + 1);
+      if (kind == "good" && !rest.empty()) good.push_back({id, rest}); else if (kind == "bad") bad.push_back({id, rest});
+    }
+  }
+  bool save() const {
+    std::string t; for (const Good& g : good) t += "good " + g.id + " " + g.sts + "\n"; for (const Bad& b : bad) t += "bad " + b.id + " " + b.why + "\n";
+    return host_write(path, t);
+  }
+  const Good* findGood(const std::string& id) const { for (const Good& g : good) if (g.id == id) return &g; return nullptr; }
+  const Bad* findBad(const std::string& id) const { for (const Bad& b : bad) if (b.id == id) return &b; return nullptr; }
+  void dropGood(const std::string& id) { for (size_t i = 0; i < good.size(); i++) if (good[i].id == id) { good.erase(good.begin() + i); return; } }
+  void dropBad(const std::string& id) { for (size_t i = 0; i < bad.size(); i++) if (bad[i].id == id) { bad.erase(bad.begin() + i); return; } }
+  void markGood(const std::string& id, const std::string& sts) { dropGood(id); dropBad(id); good.insert(good.begin(), {id, sts}); if (good.size() > CACHE_KEEP) good.resize(CACHE_KEEP); }
+  void markBad(const std::string& id, std::string why) {
+    for (char& c : why) if (c == '\n' || c == '\r') c = ' ';
+    if (why.size() > 300) why.resize(300);
+    dropGood(id); dropBad(id); bad.insert(bad.begin(), {id, why}); if (bad.size() > 8) bad.resize(8);
+  }
+};
+// signatureTimestamp:20793 / sts:20793 in the player source ("" if absent)
+static std::string playerSts(const std::string& src) {
+  for (const char* key : {"signatureTimestamp", "sts"}) {
+    const size_t n = strlen(key);
+    for (size_t p = src.find(key); p != std::string::npos; p = src.find(key, p + 1)) {
+      if (p > 0 && (isalnum((unsigned char)src[p - 1]) || src[p - 1] == '_' || src[p - 1] == '$')) continue;
+      size_t q = p + n; while (q < src.size() && src[q] == ' ') q++;
+      if (q >= src.size() || src[q] != ':') continue;
+      q++; while (q < src.size() && src[q] == ' ') q++;
+      size_t e = q; while (e < src.size() && isdigit((unsigned char)src[e])) e++;
+      if (e - q >= 5 && e - q <= 8) return src.substr(q, e - q);
+    }
+  }
+  return "";
+}
+static bool scenarioPlayerCache(const EngineOptions& opt, const std::string& dir, const std::string& id, const std::string& player, const std::string& chalIn, const std::string& solOut, bool retry, bool noStrict) {
+  const char* SC = "player-cache";
+  CacheState st; st.load(dir);
+  Meter m; m.start();
+  const std::string prefix = dir + "/" + id;
+  const CacheState::Good* g = st.findGood(id); const CacheState::Bad* b = st.findBad(id);
+  std::string source, why, sts = g ? g->sts : "";
+  bool cur = false;
+  if (b && !retry) why = "known bad: " + b->why;
+  else if (g) {   // cached; a slim file that fails is rejected and, if the player file is at hand, rebuilt
+    g_lastFail.clear(); cur = scenarioPlayerSlim(opt, player, prefix, true, 0, "", false, true); source = "cached";
+    if (!cur) why = "cached slim file failed: " + g_lastFail;
+  }
+  if (!cur && !(b && !retry) && !player.empty() && (!g || why.size())) {
+    std::string src;
+    if (!host_read(player, src)) why = "cannot read " + player;
+    else {
+      sts = playerSts(src); src.clear(); src.shrink_to_fit();
+      if (sts.empty()) why = "no signature timestamp in the player file";
+      else { g_lastFail.clear(); cur = scenarioPlayerSlim(opt, player, prefix, false, 0, "", noStrict, true); source = "built"; if (!cur) why = "build failed: " + g_lastFail; else why.clear(); }
+    }
+  } else if (!cur && why.empty()) why = "not in the cache and no player file given";
+  if (cur) st.markGood(id, sts); else if (!(b && !retry)) st.markBad(id, why);
+  // fallback: newest other good version whose slim file still works
+  std::string use = cur ? id : "";
+  while (use.empty()) {
+    const CacheState::Good* f = nullptr; for (const CacheState::Good& x : st.good) if (x.id != id) { f = &x; break; }
+    if (!f) break;
+    const std::string fid = f->id, fsts = f->sts;
+    g_lastFail.clear();
+    if (scenarioPlayerSlim(opt, "", dir + "/" + fid, true, 0, "", false, true)) { use = fid; sts = fsts; source = "fallback"; }
+    else st.markBad(fid, "cached slim file failed: " + g_lastFail);
+  }
+  bool saved = st.save();
+  if (use.empty()) { emit(nullptr, SC, "in_use", m, false, "no usable player version: " + id + " failed (" + why + ") and the cache holds no earlier good version"); return false; }
+  std::string shortWhy = why.substr(0, 60); for (char& c : shortWhy) if ((unsigned char)c < 0x20 || c == '"') c = ' ';   // emit() cuts values at 160 bytes; this one must stay valid JSON (full reason: state.txt)
+  emit(nullptr, SC, "in_use", m, saved, "{\"id\":" + jstr(use) + ",\"sts\":" + sts + ",\"source\":" + jstr(source) + ",\"wanted\":" + jstr(id) + ",\"reason\":" + jstr(cur ? "" : shortWhy) + "}");
+  if (!saved) return false;
+  g_failures = 0;   // a version that could not be built is an event here, not a failed run: the fallback answers
+  // answer with the version in use
+  Runtime rt; std::string last; m.start(); bool ok = rt.boot(opt, CORE);
+  emit(rt.e, SC, "boot", m, ok, ok ? rt.e->version() : rt.err);
+  if (!ok) return false;
+  STAGE(rt, SC, "load", "yt_load_plain(" + jstr(dir + "/" + use + ".slim.js") + ")");
+  if (!chalIn.empty()) STAGE(rt, SC, "solve_batch", "yt_solve_file(" + jstr(chalIn) + "," + jstr(solOut) + ")");
+  else { STAGE(rt, SC, "n", "yt_solve('n','rYKKd90cGmViBQaX')"); STAGE(rt, SC, "sig", std::string(HEX) + "(yt_solve('sig'," + SIG_IN_EXPR + "))"); }
+  m.start(); rt.destroy(); emit(nullptr, SC, "after_destroy", m, true, "");
+  return true;
+}
+static bool scenarioPlayerCacheDemote(const std::string& dir, const std::string& id, const std::string& reason) {
+  CacheState st; st.load(dir); Meter m; m.start();
+  const bool was = st.findGood(id) != nullptr;
+  st.markBad(id, "reported by the host: " + (reason.empty() ? std::string("answers refused") : reason));
+  bool ok = st.save();
+  emit(nullptr, "player-cache-demote", "demote", m, ok, id + (was ? " was good" : " was not listed as good") + "; next good: " + (st.good.empty() ? std::string("none") : st.good[0].id));
+  return ok;
+}
+
 int main(int argc, char** argv) {
   std::vector<std::string> a;
   EngineOptions opt;
-  bool live = false, noStrict = false; int dropBodies = 0; std::string binds = "dQw4w9WgXcQ,jNQXAC9IVRw", pre, tokenFile;
+  bool live = false, noStrict = false, retry = false; int dropBodies = 0; std::string binds = "dQw4w9WgXcQ,jNQXAC9IVRw", pre, tokenFile;
   for (int i = 1; i < argc; i++) {
     std::string s = argv[i];
     if (s == "--heap-mb" && i + 1 < argc) opt.heapLimitBytes = (size_t)atoi(argv[++i]) * 1024 * 1024;
@@ -475,6 +598,7 @@ int main(int argc, char** argv) {
     else if (s == "--tokens" && i + 1 < argc) tokenFile = argv[++i];
     else if (s == "--live") live = true;
     else if (s == "--drop" && i + 1 < argc) dropBodies = atoi(argv[++i]);
+    else if (s == "--retry") retry = true;           // player-cache: try a version again that is marked bad
     else if (s == "--no-strict") noStrict = true;   // test hook: entry detection by the loose rules + behaviour check only
     else a.push_back(s);
   }
@@ -493,6 +617,8 @@ int main(int argc, char** argv) {
   else if (sc == "player-cached" && a.size() > 1) ok = scenarioPlayerCached(opt, a[1]);
   else if (sc == "player-slim" && a.size() > 1) ok = scenarioPlayerSlim(opt, a[1], pre.empty() ? "build/work/native-slices/player" : pre, false, dropBodies, "", noStrict);
   else if (sc == "player-slim-cached" && a.size() > 1) ok = scenarioPlayerSlim(opt, a.size() > 2 ? a[2] : "", a[1], true);
+  else if (sc == "player-cache" && a.size() > 2) ok = scenarioPlayerCache(opt, a[1], a[2], a.size() > 3 ? a[3] : "", a.size() > 5 ? a[4] : "", a.size() > 5 ? a[5] : "", retry, noStrict);
+  else if (sc == "player-cache-demote" && a.size() > 2) ok = scenarioPlayerCacheDemote(a[1], a[2], a.size() > 3 ? a[3] : "");
   else if (sc == "solve" && a.size() > 3) ok = scenarioSolve(opt, a[1], pre.empty() ? a[1] + ".pre.js" : pre, a[1] == "-", a[2], a[3]);
   else if (sc == "player-bc" && a.size() > 2) ok = scenarioPlayerBc(opt, a[1], a[2]);
   else if (sc == "bg" && a.size() > 1) ok = scenarioBg(opt, a[1], live, binds, tokenFile);

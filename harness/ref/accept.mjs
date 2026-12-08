@@ -11,6 +11,8 @@
 //
 // Usage: node accept.mjs --exe <bt-engine.exe|node> [--client mweb|web|tv|tv_simply|tv_downgraded|tv_samsung|web_embedded|android_vr]
 //                        [--variant main|tcl|tv]       player build to solve with instead of the client's default
+//                        [--player ID]                 player version to use instead of the one the page names
+//                        [--cache DIR] [--break-player] solve through the harness' player cache (last-good fallback); see step 2b
 //                        [--video ID] [--mb 6] [--itag N] [--out results.jsonl]
 //                        [--pot-video ID]              video for the subs/SABR token checks (default aqz-KE-bpKQ; PO enforcement is per video)
 //                        [--sabr-client web|same|none] client whose session is used for the subs/SABR checks (default web)
@@ -50,6 +52,9 @@ const CLIENTS = {
   android_vr: { name: "ANDROID_VR", id: 28, version: "1.65.10", ua: "com.google.android.apps.youtube.vr.oculus/1.65.10 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", boot: "watch", variant: null, extra: { deviceMake: "Oculus", deviceModel: "Quest 3", androidSdkVersion: 32, osName: "Android", osVersion: "12L" } },
 };
 const VARIANTS = { main: "player_ias.vflset/en_US/base.js", tcl: "player_ias_tcl.vflset/en_US/base.js", tv: "tv-player-ias.vflset/tv-player-ias.js" };
+const cacheDir = arg("cache", null);
+const cacheRun = (more) => { let txt; try { txt = execFileSync(exe, ["player-cache", cacheDir, ...more, ...(process.argv.includes("--cache-retry") ? ["--retry"] : []), "--root", ROOT], { encoding: "utf8", maxBuffer: 1 << 26 }); } catch (e) { txt = String(e.stdout || ""); }
+  return txt.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l)); };
 const C = CLIENTS[clientKey];
 if (arg("variant")) C.variant = arg("variant");   // solve with (and send the sts of) another player build than the client's default
 const result = { when: new Date().toISOString(), engine: tag, client: clientKey, videoId, steps: {} };
@@ -203,8 +208,26 @@ try {
     step("player_js", { variant: C.variant, bytes: pj.src.length, sha256: createHash("sha256").update(pj.src).digest("hex").slice(0, 16), sts });
   } else step("player_js", { variant: null, note: "client needs no player JS (URLs are pre-signed, no n challenge)" });
 
+  // 2b. --cache DIR: the device flow. The harness' player cache (scenario player-cache) decides which player version
+  //     answers: this one if its slim file can be built, else the last good one. Its timestamp is what gets sent.
+  //     --break-player hands the cache a copy of the player in which no entry function can be found (test hook).
+  let cacheFile = null;
+  if (cacheDir && playerRel && exe !== "node") {
+    cacheFile = playerRel;
+    if (process.argv.includes("--break-player")) {
+      cacheFile = playerRel.replace(/\.js$/, "-broken.js");
+      writeFileSync(join(ROOT, cacheFile), readFileSync(join(ROOT, playerRel), "utf8").replace(/([\w$]+)\.set\("alr","yes"\)/g, (_, x) => `${x}.set("alx","yes")`));
+    }
+    const rows = cacheRun([playerId, cacheFile]), iu = rows.find((r) => r.stage === "in_use");
+    if (!iu || !iu.ok) throw new Error("player cache: " + (iu ? iu.value : "no in_use stage"));
+    const use = JSON.parse(iu.value);
+    step("player_cache", { ...use, pageSts: sts, stages: rows.filter((r) => !r.ok).map((r) => r.stage + " failed"), ms: +rows.reduce((t, r) => t + (r.wall_ms || 0), 0).toFixed(0) });
+    sts = use.sts;
+  }
+
   // 3. Innertube player request
   const P = await innertubePlayer(C, sess, sts, videoId);
+  const tPlayerResponse = Date.now();
   const { sd, fmts } = P;
   step("player_response", P.summary);
   if (P.summary.playability !== "OK") throw new Error(`player response not playable: ${P.summary.playability} ${P.summary.reason || ""}`);
@@ -276,7 +299,8 @@ try {
       await rt.run(`yt_preprocess(${JSON.stringify(job.player)}, ${JSON.stringify(job.player + ".pre.js")})`);
       await rt.run(`yt_load(${JSON.stringify(job.player + ".pre.js")})`);
       await rt.run(`yt_solve_file(${JSON.stringify(cr)}, ${JSON.stringify(sr)})`);
-    } else result.engineStages.push(...stageLines(run(["solve", job.player, cr, sr])));
+    } else if (cacheFile && job.player === playerRel) result.engineStages.push(...cacheRun([playerId, cacheFile, cr, sr]).map((j) => ({ scenario: j.scenario, stage: j.stage, ok: j.ok, wall_ms: j.wall_ms, peak_private_kb: j.peak_private_kb })));
+    else result.engineStages.push(...stageLines(run(["solve", job.player, cr, sr])));
     const s = JSON.parse(readFileSync(join(ROOT, sr), "utf8"));
     Object.assign(sol.n, s.n); Object.assign(sol.sig, s.sig);
   }
@@ -340,8 +364,13 @@ try {
       step(label, { status, bytes: got, chunks, ms: Date.now() - t, sha256: got ? h.digest("hex").slice(0, 16) : null });
       return { status, bytes: got };
     }
-    const want = wantMb << 20, ctl = Math.min(2 << 20, +fmt.contentLength || 2 << 20);
-    const good = await pull("gvs_n+sig+pot", build({ n: nOut, withPot: true }), want);
+    // --gvs-delay MS: wait before the first media request (measured from the player response). See notes-player-slicing.md:
+    // a format URL used within a few seconds of the player response was answered 403.
+    { const d = +arg("gvs-delay", "0") - (Date.now() - tPlayerResponse); if (d > 0) await new Promise((r) => setTimeout(r, d)); step("gvs_start", { msAfterPlayerResponse: Date.now() - tPlayerResponse }); }
+    const want = wantMb << 20, ctl =Math.min(2 << 20, +fmt.contentLength || 2 << 20);
+    let good = await pull("gvs_n+sig+pot", build({ n: nOut, withPot: true }), want);
+    // --gvs-retry MS: if that was refused, wait and ask again with the very same URL (is an early 403 final for the URL?)
+    if (good.status === 403 && arg("gvs-retry")) { await new Promise((r) => setTimeout(r, +arg("gvs-retry"))); const first = good; good = await pull("gvs_retry", build({ n: nOut, withPot: true }), want); step("gvs_retry_info", { firstStatus: first.status, msAfterPlayerResponse: Date.now() - tPlayerResponse }); }
     const noPot = await pull("gvs_no_pot", build({ n: nOut, withPot: false }), want);
     // Negative controls for n and sig need a client that has them (android_vr URLs are pre-signed).
     const badN = nIn ? await pull("gvs_untransformed_n", build({ n: nIn, withPot: true }), ctl) : null;
