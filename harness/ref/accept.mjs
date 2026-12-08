@@ -189,7 +189,8 @@ try {
   //    TV clients use the /tv app page with their own user agent (yt-dlp does the same); web_embedded uses the
   //    embed page; clients without a page of their own use the desktop watch page.
   const sess = await bootstrap(C.boot, C.ua, videoId);
-  const { visitorData, playerId } = sess;
+  const { visitorData } = sess;
+  const playerId = arg("player", sess.playerId);   // --player ID: solve with (and send the sts of) an older player version than the page names
   if (C.useCfg && sess.pageVersion) C.version = sess.pageVersion;
   if (!visitorData || !playerId) throw new Error("bootstrap page parse failed (visitorData/playerId)");
   step("bootstrap", { url: sess.url.replace(/\?.*/, ""), playerId, pagePlayer: sess.pagePlayer, visitorDataChars: visitorData.length, cookies: [...sess.jar.keys()], clientVersion: C.version, loggedIn: !!sess.cfg.LOGGED_IN });

@@ -324,6 +324,23 @@ refused.
 Limits: one day, one IP, one video, logged out, one accepted pull per row. Whether the plain builds stay accepted
 is YouTube's choice; the 403 / "needs to be reloaded" answers are the signal to fall back to the `tcl` build.
 
+### Staying on an older player version [L]
+
+Question: when a new player version breaks the slicer, can the client keep using the last version it could solve?
+Live test, 2026-12-08, logged out, one video, 1 MiB per pull (`accept.mjs --player 28c28ac0`, rows in
+`results/2026-12-08/old-player-accept.jsonl`). Player `28c28ac0` is from 2026-11-20 (timestamp 20777), 18 days and
+at least seven player versions behind the ones the pages named that day (20789, 20793):
+
+| client | solved with / sts sent | player response | media request |
+|---|---|---|---|
+| `web` | `main` of 28c28ac0 / 20777 | OK | 206 (unsolved n: 403, unsolved sig: 403) |
+| `tv_samsung` | `main` of 28c28ac0 / 20777 | OK, 27 formats | 206 (403 / 403) |
+| `tv_simply` | `tv` of 28c28ac0 / 20777 | OK, 27 formats | 206 (403 / 403) |
+
+So an 18-day-old player is still served as a file and its answers are still accepted. A client can therefore keep
+the last player version (id and slim file) that passed, and stay on it when a newer one fails. How long YouTube
+keeps accepting an old timestamp is not known: 18 days is the oldest tested, not a limit that was found.
+
 ## Entry detection, second layer: loose candidates and a behaviour check [M]
 
 The strict rules describe the statement shapes of today's players. They needed five small changes for two weeks
