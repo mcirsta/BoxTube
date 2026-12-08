@@ -49,6 +49,9 @@ for (const f of files) {
     const rt2 = makeRuntime([]);
     await rt2.run(`yt_load(${JSON.stringify(lazyRel)})`);
     rt2.ev("globalThis.__ls = function(){ return JSON.stringify(yt_lazy()); }");
+    // the device flow checks the entry's behaviour before recording (driver.js yt_entry_check); same here, so that the recorded set matches
+    row.entryCheck = rt2.ev(`yt_entry_check(${JSON.stringify(entry.call)}, ${JSON.stringify(entry.setup)})`);
+    if (row.entryCheck !== "ok") throw new Error("entry check: " + row.entryCheck);
     for (const c of WARM_N) await rt2.run(`yt_solve("n", ${JSON.stringify(c)})`);
     for (const c of WARM_SIG) await rt2.run(`yt_solve("sig", ${JSON.stringify(c)})`);
     const warm = JSON.parse(rt2.ev("__ls()"));

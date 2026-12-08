@@ -11,6 +11,7 @@ import { ROOT } from "../ref/net.mjs";
 
 const args = process.argv.slice(2), arg = (k, d) => { const i = args.indexOf("--" + k); return i >= 0 ? args[i + 1] : d; };
 const exe = arg("exe", "build/harness/bt-quickjs-ng-x86.exe"), out = arg("out", null), wide = arg("wide", null);
+const extra = args.includes("--no-strict") ? ["--no-strict"] : [];   // entry detection by the loose rules + behaviour check only
 const CORE = ["main", "tcl", "es6", "tv", "tv_es6"];
 const WIDE = ["tcc", "tce", "es6_tcc", "es6_tcl", "tv_tcl", "tv_es6_tcl", "phone", "phone_tcl", "plasma_es6", "embed", "embed_tcl", "house"];
 const ts = readFileSync(join(ROOT, "engines/_refs/ejs/src/yt/solver/test/tests.ts"), "utf8");
@@ -44,11 +45,11 @@ for (const id of players) {
     let file;
     try { file = await fetchPlayer(id, variant); } catch (err) { rec.fetched = false; rec.error = String(err.message); unavailable++; console.log(`| ${id} | ${rec.date} | ${variant} | no (${rec.error}) | - | - | - | - | - |`); if (out) appendFileSync(join(ROOT, out), JSON.stringify(rec) + "\n"); continue; }
     total++;
-    let txt; try { txt = execFileSync(join(ROOT, exe), ["player-slim", file, "--pre", `build/work/history/out-${id}-${variant}`], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26, timeout: 180000 }); } catch (err) { txt = String(err.stdout || ""); }
+    let txt; try { txt = execFileSync(join(ROOT, exe), ["player-slim", file, "--pre", `build/work/history/out-${id}-${variant}`, ...extra], { cwd: ROOT, encoding: "utf8", maxBuffer: 1 << 26, timeout: 180000 }); } catch (err) { txt = String(err.stdout || ""); }
     const rows = txt.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l)), st = (n) => rows.find((r) => r.stage === n) || {};
     const fail = rows.find((r) => !r.ok);
-    rec.fetched = true; rec.entry = (st("scan").value || "").split(",")[0].replace("entry ", ""); rec.slim_bytes = parseInt(st("slim_emit").value) || null;
-    rec.first_run_ms = ["read", "scan", "lazy_emit", "boot", "lazy_load", "record", "lazy_destroy", "slim_emit"].reduce((t, n) => t + (st(n).wall_ms || 0), 0);
+    rec.fetched = true; rec.entry = (st("scan").value || "").split(",")[0].replace("entry ", ""); rec.entry_check = st("entry_check").value ?? null; rec.slim_bytes = parseInt(st("slim_emit").value) || null;
+    rec.first_run_ms = ["read", "scan", "lazy_emit", "boot", "lazy_load", "entry_check", "record", "lazy_destroy", "slim_emit"].reduce((t, n) => t + (st(n).wall_ms || 0), 0);
     rec.n = st("n_first").value ?? null; rec.n_ok = rec.n === e.n;
     const sig = String(st("sig").value ?? ""); rec.sig_ok = sig.length > 100 && e.sig.startsWith(sig.replace(/\.\.\.$/, ""));   // harness prints the first 160 hex digits
     rec.error = fail ? `${fail.stage}: ${fail.value}` : null;

@@ -324,11 +324,83 @@ refused.
 Limits: one day, one IP, one video, logged out, one accepted pull per row. Whether the plain builds stay accepted
 is YouTube's choice; the 403 / "needs to be reloaded" answers are the signal to fall back to the `tcl` build.
 
+## Entry detection, second layer: loose candidates and a behaviour check [M]
+
+The strict rules describe the statement shapes of today's players. They needed five small changes for two weeks
+of history, so a second layer was added that does not depend on shapes.
+
+1. **Loose candidates** (`entry.mjs` `findEntries`, `slicer.h` `looseEntries`). Any top-level function whose body
+   mentions `alr` and `yes` at all: as strings anywhere in the body, or as name-table indices that spell
+   set / alr / yes under one key (`T[v^N]`, `T[v+N]`, `T[v-N]`, either side). Each such function is offered plainly,
+   with the leading numbers of every call site found for it, with the key itself, and after setting the global its
+   key is read from. `let` / `const` function declarators count as well. At most 64 candidates.
+2. **Behaviour check** (`driver.js` `yt_entry_check`). The lazy player gets one extra line, a probe hook
+   (`_result.probe=function(c){return eval(c)}`), so a candidate call can be evaluated inside the player's own scope.
+   A candidate passes only if all of this holds:
+   - it returns an object with `set` and `get`, and `get("alr")` is `"yes"`
+   - `n`: the result is a different, non-empty string that does not contain the input; the same input gives the same
+     result; another input gives another result
+   - signature: an input of 107 distinct characters comes back as a selection of those characters in another order,
+     and a second, unrelated input comes back rearranged in exactly the same way
+3. **Flow** (`main.cpp`, stage `entry_check`). The candidate list is the strict answer first (if there is one), then
+   the loose ones. The first candidate is checked in the engine that is already loaded for recording. If it fails,
+   the others are tried, each in a clean engine, one engine alive at a time; the lazy file is rebuilt around the
+   winner and checked again before recording. If nothing passes, a strict answer is kept unchecked (the check itself
+   may be what broke); with no strict answer the run fails with the reason.
+
+Results, QuickJS-NG i686 unless noted:
+
+| test | result |
+|---|---|
+| Strict answer passes the check (Node prototype, 10 fixtures + 52 history files; `entry-check.mjs`) | 62 of 62 |
+| Loose search alone, strict rules off: first candidate that passes is the strict answer (same files) | 62 of 62 |
+| Wrong candidates offered by the loose search in those runs / accepted by the check | 475 / 0 |
+| Candidates per file | plain builds 2-4, `tcl` builds 8-64 |
+| Native, strict rules on: history files solved with the reference solver's answers (`history-check.mjs`) | 52 of 52 |
+| Native, strict rules off (`--no-strict`): same | 52 of 52 |
+| Native lazy and slim files byte-identical to the prototype's, 10 fixtures, all 11 engine builds | 110 of 110 |
+| Same with `--no-strict` on QuickJS-NG x86 / x64, Escargot x86, JSC cloop x86, JSC JIT x64 | 50 of 50 |
+| Changed players (`entry-mutate.mjs`, below): strict rules find nothing, flow still gives the untouched file's answers | 14 of 14 |
+| Changed players where nothing sets `alr` any more: run fails instead of guessing | 4 of 4 |
+
+Changed players: every `x.set("alr","yes");` statement of a real player is rewritten to `x["set"]("alr","yes")`,
+to `0,x.set("alr","yes")`, to `if(x){x.set("alr","yes")}`, or the entry is moved into a `let` function; four builds
+(`main`, `es6`, `tv`, `tv_es6` of player 3661b2b3). In all 14 cases the strict rules find no entry and the loose
+search plus check finds the right function. With `"alr"` renamed the remaining candidate is rejected ("no candidate
+passed") and nothing is written.
+
+Cost:
+
+| | normal path (first candidate passes) | strict rules off |
+|---|---|---|
+| `entry_check` stage | 9-27 ms, median 14 ms | - |
+| first run, plain builds (39 history files) | median 551 ms, max 609 ms | median 1.0 s, max 1.6 s |
+| first run, `tcl` builds (13 history files) | median 650 ms, max 689 ms | median 3.5 s, max 9.7 s |
+| first-run peak private memory (10 fixtures) | 49.0 MB | 51.7 MB |
+
+The later-start path (cached slim file) is unchanged: the check runs only when a slim file is built.
+
+What this does and does not cover:
+
+- Covered: the entry function keeps its role but its shape changes (other statement form, nesting, another way to
+  call `set`, key passed differently among the forms tried, `let`/`const`). With the plain builds recommended in the
+  section above, the loose list is 2-4 functions, so even the fallback costs about a second.
+- Not covered: the entry is no longer a top-level plain function (arrow function, class method, nested function);
+  the strings `alr` / `yes` disappear or are built at run time; the name table is neither a `split` string nor a
+  large array in the first 30 statements; the key reaches the function in a way that is none of: call-site
+  numbers, the key itself, one global. In those cases the run fails with a clear message rather than a wrong answer.
+- The solver tail's protocol (`set("n")`, call the first prototype method, `get("n")` / `get("s")`) is fixed text
+  from the reference solver. If YouTube changes that protocol, both the tail and the check need the new one.
+- Slow case: with strict rules off, a `tcl` build with the entry late in the list loads the lazy player once per
+  rejected candidate (up to 37 times here). Reusing one engine for the rejections would cut this, at the price of
+  trusting a player that wrong calls have touched; not done.
+
 ## Limits and open items
 
 - [N] ARM32 numbers. Everything above is this x86 PC. The scan is plain byte loops and hash tables, so it should
   scale with CPU speed like any native code; the lazy load scales like the engine's parser.
-- Entry detection follows the AST solver's rules and has to follow their future changes (section above).
+- Entry detection: the strict rules follow the AST solver's rules. When they miss, the loose candidates and the
+  behaviour check take over (section above); what that layer does not cover is listed there.
 - [N] Players older than 2026-11-20 were not tested; the reference list does not keep them.
 - The recorded set comes from one `n` and one signature. 36 further challenges hit nothing new on any player, but
   an input-dependent branch into an unrecorded function is possible in principle; the rejection and rebuild above

@@ -178,7 +178,7 @@ static bool scenarioPlayer(const EngineOptions& opt, const std::string& player, 
 // that file fails to load or a solve throws (a function that was cut got called) and the player path is known, the
 // slim file is rejected and the full flow runs again, recording the failing challenge as well (alsoRecord).
 // drop > 0 is a test hook: the slim file is written without the last <drop> recorded bodies, to provoke that case.
-static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& player, const std::string& prefix, bool slimOnly, int drop = 0, const std::string& alsoRecord = "") {
+static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& player, const std::string& prefix, bool slimOnly, int drop = 0, const std::string& alsoRecord = "", bool noStrict = false) {
   const char* SC = "player-slim";
   std::string last; Meter m;
   if (!slimOnly) {
@@ -186,8 +186,8 @@ static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& play
     bool ok = host_read(player, src);
     emit(nullptr, SC, "read", m, ok, ok ? std::to_string(src.size()) + " bytes" : "cannot read " + player);
     if (!ok) return false;
-    Slicer sl; m.start(); ok = sl.scan(src, err);
-    emit(nullptr, SC, "scan", m, ok, ok ? "entry " + sl.entryCall + " (" + sl.entryHow + "), " + std::to_string(sl.tokenCount) + " tokens, " + std::to_string(sl.statementCount) + " statements, " + std::to_string(sl.lazyBodies) + " bodies" : err);
+    Slicer sl; m.start(); ok = sl.scan(src, err, !noStrict);
+    emit(nullptr, SC, "scan", m, ok, ok ? "entry " + sl.entryCall + " (" + sl.entryHow + "), " + std::to_string(sl.tokenCount) + " tokens, " + std::to_string(sl.statementCount) + " statements, " + std::to_string(sl.lazyBodies) + " bodies, " + std::to_string(sl.candidates.size()) + " entry candidates" : err);
     if (!ok) return false;
     m.start(); { std::string lazy = sl.lazy(); ok = host_write(prefix + ".lazy.js", lazy); emit(nullptr, SC, "lazy_emit", m, ok, std::to_string(lazy.size()) + " bytes"); }
     if (!ok) return false;
@@ -196,6 +196,31 @@ static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& play
       emit(rt.e, SC, "boot", m, ok, ok ? rt.e->version() : rt.err);
       if (!ok) return false;
       STAGE(rt, SC, "lazy_load", "yt_load_plain(" + jstr(prefix + ".lazy.js") + ")");
+      // Entry check: the candidate must behave like the entry (driver.js yt_entry_check). The first one normally does.
+      // If not, the others are tried, each in a clean engine (a wrong one may leave the player in any state); the
+      // lazy file is then rebuilt around the winner. If none passes, a strict-rule answer is kept, unchecked.
+      { m.start(); const std::string load = "yt_load_plain(" + jstr(prefix + ".lazy.js") + ")";
+        auto check = [&](Runtime& r, size_t i) { std::string v; if (!r.run("yt_entry_check(" + jstr(sl.candidates[i].call) + "," + jstr(sl.candidates[i].setup) + ")", v)) v = "no: " + r.err; return v; };
+        const size_t n = sl.candidates.size(); size_t win = 0, tried = 1; const std::string firstWhy = check(rt, 0); bool pass = firstWhy == "ok";
+        if (!pass) {
+          rt.destroy();   // one engine at a time: this path must not raise the memory peak
+          for (size_t i = 1; !pass && i < n; i++) {
+            Runtime t; std::string v;
+            if (t.boot(opt, CORE) && t.run(load, v)) { tried++; if (check(t, i) == "ok") { win = i; pass = true; } }
+            t.destroy();
+          }
+          std::string v; bool up = true;
+          if (pass) { sl.useCandidate(win); up = host_write(prefix + ".lazy.js", sl.lazy()); }
+          up = up && rt.boot(opt, CORE) && rt.run(load, v);
+          if (pass) pass = up && check(rt, win) == "ok";
+          if (!up) { emit(rt.e, SC, "entry_check", m, false, "could not reload the lazy player: " + rt.err); return false; }
+        }
+        const bool strictFirst = sl.candidates[0].how.compare(0, 5, "loose") != 0;
+        std::string val = pass ? "ok: " + sl.entryCall + " (" + sl.entryHow + "), candidate " + std::to_string(win + 1) + " of " + std::to_string(n) + (win ? "; first candidate: " + firstWhy : "")
+                               : "no candidate passed (" + std::to_string(tried) + " of " + std::to_string(n) + " tried); first candidate: " + firstWhy + (strictFirst ? "; keeping the strict answer unchecked" : "");
+        ok = (pass || strictFirst) && rt.e;
+        emit(rt.e, SC, "entry_check", m, ok, val);
+        if (!ok) return false; }
       STAGE(rt, SC, "record", std::string("(yt_solve('n','rYKKd90cGmViBQaX'),yt_solve('sig',") + SIG_IN_EXPR + ")," + (alsoRecord.empty() ? "" : alsoRecord + ",") + "yt_lazy().used.join(','))");
       for (size_t i = 0; i < last.size();) { size_t j = last.find(',', i); if (j == std::string::npos) j = last.size(); used.push_back(atoi(last.substr(i, j - i).c_str())); i = j + 1; }
       m.start(); rt.destroy(); emit(nullptr, SC, "lazy_destroy", m, true, std::to_string(used.size()) + " bodies ran"); }
@@ -437,7 +462,7 @@ static bool scenarioOom(const EngineOptions& opt) {
 int main(int argc, char** argv) {
   std::vector<std::string> a;
   EngineOptions opt;
-  bool live = false; int dropBodies = 0; std::string binds = "dQw4w9WgXcQ,jNQXAC9IVRw", pre, tokenFile;
+  bool live = false, noStrict = false; int dropBodies = 0; std::string binds = "dQw4w9WgXcQ,jNQXAC9IVRw", pre, tokenFile;
   for (int i = 1; i < argc; i++) {
     std::string s = argv[i];
     if (s == "--heap-mb" && i + 1 < argc) opt.heapLimitBytes = (size_t)atoi(argv[++i]) * 1024 * 1024;
@@ -450,6 +475,7 @@ int main(int argc, char** argv) {
     else if (s == "--tokens" && i + 1 < argc) tokenFile = argv[++i];
     else if (s == "--live") live = true;
     else if (s == "--drop" && i + 1 < argc) dropBodies = atoi(argv[++i]);
+    else if (s == "--no-strict") noStrict = true;   // test hook: entry detection by the loose rules + behaviour check only
     else a.push_back(s);
   }
   if (a.empty()) { fprintf(stderr, "usage: see harness/native/main.cpp\n"); return 2; }
@@ -465,7 +491,7 @@ int main(int argc, char** argv) {
     if (ok) { m.start(); ok = rt.boot(opt, CORE); emit(rt.e, "info", "second_runtime_with_shim", m, ok, ok ? "" : rt.err); }
   } else if (sc == "player" && a.size() > 1) ok = scenarioPlayer(opt, a[1], pre.empty() ? "build/work/pre-" + std::string(createEngine()->name()) + ".js" : pre);
   else if (sc == "player-cached" && a.size() > 1) ok = scenarioPlayerCached(opt, a[1]);
-  else if (sc == "player-slim" && a.size() > 1) ok = scenarioPlayerSlim(opt, a[1], pre.empty() ? "build/work/native-slices/player" : pre, false, dropBodies);
+  else if (sc == "player-slim" && a.size() > 1) ok = scenarioPlayerSlim(opt, a[1], pre.empty() ? "build/work/native-slices/player" : pre, false, dropBodies, "", noStrict);
   else if (sc == "player-slim-cached" && a.size() > 1) ok = scenarioPlayerSlim(opt, a.size() > 2 ? a[2] : "", a[1], true);
   else if (sc == "solve" && a.size() > 3) ok = scenarioSolve(opt, a[1], pre.empty() ? a[1] + ".pre.js" : pre, a[1] == "-", a[2], a[3]);
   else if (sc == "player-bc" && a.size() > 2) ok = scenarioPlayerBc(opt, a[1], a[2]);

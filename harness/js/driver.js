@@ -46,6 +46,39 @@
     return Object.keys(res.n).length + Object.keys(res.sig).length;
   };
   g.yt_lazy = function () { return solvers && solvers.lazy ? solvers.lazy() : null; };   // lazy player (harness/slicer/lazy.mjs): what got compiled
+  // Does this candidate behave like the player's entry function? (harness/slicer/entry.mjs, second layer.)
+  // call is the text up to the first real argument ("NAME(57, 5734, "), setup an optional statement to run first.
+  // The lazy player's probe hook evaluates it inside the player's own scope. Returns "ok" or "no: <reason>".
+  //   - it returns a URL object with set / get, and get("alr") is "yes"
+  //   - n: a different, non-empty string that does not contain the input; same input same output; other input other output
+  //   - signature: on an input of distinct characters the output is a selection of those characters in another
+  //     order, and a second, unrelated input comes back rearranged in exactly the same way
+  g.yt_entry_check = function (call, setup) {
+    if (!solvers || !solvers.probe) return "no: this player file has no probe hook";
+    var f, A = "", B = "", seed = 12345, N1 = "rYKKd90cGmViBQaX", N2 = "Qm3xT_7hLw-aZk9PeU";
+    for (var i = 0; i < 0x6b; i++) { A += String.fromCharCode(i); seed = (seed * 1103515245 + 12345) & 0x7fffffff; B += "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"[seed % 64]; }
+    try {
+      f = solvers.probe("(function(sig,n){" + (setup ? setup + ";" : "") + "var url=" + call + "\"https://youtube.com/watch?v=yt-dlp-wins\",\"s\",sig?encodeURIComponent(sig):undefined);" +
+        "if(!url||typeof url.set!==\"function\"||typeof url.get!==\"function\")return null;url.set(\"n\",n);" +
+        "var proto=Object.getPrototypeOf(url),keys=Object.keys(proto).concat(Object.getOwnPropertyNames(proto));" +
+        "for(var i=0;i<keys.length;i++)if([\"constructor\",\"set\",\"get\",\"clone\"].indexOf(keys[i])<0){url[keys[i]]();break}" +
+        "var s=url.get(\"s\");return{alr:url.get(\"alr\"),sig:s?decodeURIComponent(s):null,n:url.get(\"n\")}})");
+    } catch (e) { return "no: does not compile: " + String(e && e.message || e).slice(0, 120); }
+    var n1, n1b, n2, sa, sb;
+    try { n1 = f(undefined, N1); n2 = f(undefined, N2); n1b = f(undefined, N1); sa = f(A, undefined); sb = f(B, undefined); }
+    catch (e) { return "no: throws: " + String(e && e.message || e).slice(0, 120); }
+    if (!n1 || !n2 || !n1b || !sa || !sb) return "no: does not return an object with set and get";
+    if (n1.alr !== "yes" || sa.alr !== "yes") return "no: get(\"alr\") is not \"yes\"";
+    var bad = function (out, inp) { return typeof out !== "string" || !out.length || out === inp || out.indexOf(inp) >= 0; };
+    if (bad(n1.n, N1) || bad(n2.n, N2)) return "no: n is not transformed";
+    if (n1.n !== n1b.n) return "no: n is not stable";
+    if (n1.n === n2.n) return "no: n does not depend on the input";
+    var a = sa.sig, b = sb.sig, want = "", seen = {};
+    if (typeof a !== "string" || typeof b !== "string" || a === A || a.length < A.length / 2 || a.length > A.length) return "no: signature is not transformed";
+    for (var j = 0; j < a.length; j++) { var p = A.indexOf(a[j]); if (p < 0 || seen[p]) return "no: signature is not a rearrangement of the input"; seen[p] = 1; want += B[p]; }
+    if (b !== want) return "no: signature rearrangement depends on the content";
+    return "ok";
+  };
   g.yt_unload = function () { solvers = null; };
 
   // ---------------- BotGuard / WebPO ----------------

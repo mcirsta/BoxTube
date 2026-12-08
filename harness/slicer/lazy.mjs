@@ -15,6 +15,7 @@
 //         (used to write a "trimmed" file from a recorded run).
 import { splitStatements, lazyRange, lazyRuntime, lazyText } from "./slice.mjs";
 
+export const PROBE_HOOK = "_result.probe=function(c){return eval(c)};\n";
 export function lazifyPlayer(src, { tail, preamble = "", minBytes = 80, only = null, embed = true }) {
   const { toks, stmts, bodyStart, bodyEnd } = splitStatements(src);
   const txt = (k) => src.slice(toks[k][1], toks[k][2]);
@@ -35,6 +36,7 @@ export function lazifyPlayer(src, { tail, preamble = "", minBytes = 80, only = n
   bodies.forEach((lr, i) => { if (only && !only.has(i)) { offs.push(-1, -1); return; } const t = lazyText(src, lr); offs.push(store.length, store.length + t.length); store += t; });
   const rt = lazyRuntime(offs, embed ? store : "");
   const head = src.slice(0, bodyStart), foot = src.slice(bodyEnd);
-  const code = preamble + head + "\n" + rt + hoist + out + tail + "\n" + foot;
+  // probe hook: lets the host try entry candidates inside the player's scope (yt_entry_check). Not in the slim file.
+  const code = preamble + head + "\n" + rt + PROBE_HOOK + hoist + out + tail + "\n" + foot;
   return { code, stats: { playerBytes: src.length, statements: stmts.length, lazyBodies: bodies.length, lazyBytes, eagerBytes, storeBytes: store.length, droppedBodies: dropped, outBytes: code.length, skeletonBytes: code.length - store.length } };
 }

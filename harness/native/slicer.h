@@ -13,6 +13,7 @@
 #include <functional>
 #include <cstring>
 #include <string>
+#include <algorithm>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -22,16 +23,16 @@
 class Slicer {
  public:
   std::string entryCall, entryName, entryHow, entrySetup;
+  struct Cand { std::string how, name, call, setup; };
+  std::vector<Cand> candidates;   // most trusted first; the host tries them in the engine (yt_entry_check) and calls useCandidate()
   size_t tokenCount = 0, statementCount = 0, lazyBodies = 0;
 
-  bool scan(const std::string& source, std::string& err) {
+  bool scan(const std::string& source, std::string& err, bool useStrict = true) {
     src = &source;
     try {
       split();
-      findEntry();
-      tail = SOLVER_TAIL;
-      { const std::string mark = "const url = @@CALL@@", with = (entrySetup.empty() ? std::string() : entrySetup + ";\n") + "const url = " + entryCall;
-        for (size_t p; (p = tail.find(mark)) != std::string::npos;) tail.replace(p, mark.size(), with); }
+      findEntries(useStrict);
+      useCandidate(0);
       lz.assign(stmts.size(), LazyRange());
       lazyIndex.assign(stmts.size(), -1);
       for (size_t i = 0; i < stmts.size(); i++) if (lazyRange(stmts[i].a, stmts[i].b, 80, lz[i])) lazyIndex[i] = (int)lazyBodies++;
@@ -52,7 +53,7 @@ class Slicer {
       std::string stub = "__M(" + std::to_string(lazyIndex[i]) + ");\n";
       if (r.decl) hoist += "var " + s.substr(r.nameS, r.nameE - r.nameS) + "=" + stub; else { out.append(s, a, r.s - a); out += stub; }
     }
-    return std::string(SOLVER_PREAMBLE) + s.substr(0, bodyStart) + "\n" + runtime(offs, store) + hoist + out + tail + "\n" + s.substr(bodyEnd);
+    return std::string(SOLVER_PREAMBLE) + s.substr(0, bodyStart) + "\n" + runtime(offs, store) + "_result.probe=function(c){return eval(c)};\n" + hoist + out + tail + "\n" + s.substr(bodyEnd);
   }
 
   // slice.mjs slicePlayer(src, {entries: [entryName], tail, preamble, lazy: {only: used, minBytes: 80}})
@@ -417,12 +418,29 @@ class Slicer {
     if (op == "%") v = u > key ? key : key + u; else if (op == "^") v = key ^ u; else if (op == "+") v = key - u; else if (op == "-") v = memberLeft ? key + u : u - key; else if (op == "&" || op == "|") v = key; else return false;
     out = member + " = " + std::to_string(v); return true;
   }
-  void setEntry(const char* how, const std::string& name, const std::string& call, const std::string& setup) { entryHow = how; entryName = name; entryCall = call; entrySetup = setup; }
+ public:
+  void useCandidate(size_t i) {   // make candidate i the entry: fields + solver tail
+    const Cand& c = candidates[i]; entryHow = c.how; entryName = c.name; entryCall = c.call; entrySetup = c.setup;
+    tail = SOLVER_TAIL;
+    const std::string mark = "const url = @@CALL@@", with = (entrySetup.empty() ? std::string() : entrySetup + ";\n") + "const url = " + entryCall;
+    for (size_t p; (p = tail.find(mark)) != std::string::npos;) tail.replace(p, mark.size(), with);
+  }
+ private:
+  struct Fn { std::string name; int par, b; bool extra = false; };
+  Table T_; std::vector<Fn> fns_;
 
-  void findEntry() {
+  // entry.mjs findEntries: the strict rules' answer first (if wanted and present), then the loose candidates
+  void findEntries(bool useStrict) {
+    prepEntry(); candidates.clear();
+    Cand c; if (useStrict && strictEntry(c)) candidates.push_back(c);
+    std::vector<Cand> loose; looseEntries(loose);
+    for (const Cand& x : loose) { bool dup = false; for (const Cand& y : candidates) if (y.call == x.call && y.setup == x.setup) dup = true; if (!dup) candidates.push_back(x); }
+    if (candidates.empty()) throw std::string(T_.ok ? "entry not found: name table present but no function that mentions set/alr/yes" : "entry not found: no function with alr/yes strings and no name table with set/alr/yes");
+  }
+  void prepEntry() {
     const std::string& s = *src; const int N = NT();
     // name table in the first 30 statements
-    Table T;
+    Table& T = T_; T = Table();
     for (size_t si = 0; si < stmts.size() && si < 30 && !T.ok; si++) {
       int a = stmts[si].a, b = stmts[si].b;
       for (int k = a; k < b && !T.ok; k++) {
@@ -440,27 +458,63 @@ class Slicer {
       }
     }
     // plain functions at top level
-    struct Fn { std::string name; int par, b; }; std::vector<Fn> fns;
+    std::vector<Fn>& fns = fns_; fns.clear();
     for (const Stmt& st : stmts) {
       int a = st.a, b = st.b;
       if (isT(a, "function") && isIdT(a + 1) && isT(a + 2, "(")) { fns.push_back({txt(a + 1), a + 2, b}); continue; }
-      if (isT(a, "var")) {
+      if (isT(a, "var") || isT(a, "let") || isT(a, "const")) {   // let / const: loose rules only
+        const bool extra = !isT(a, "var");
         for (int k = a + 1, d = 0; k < b; k++) {
           depthStep(k, d);
-          if (d == 0 && isIdT(k) && (k == a + 1 || isT(k - 1, ",")) && isT(k + 1, "=") && isT(k + 2, "function") && isT(k + 3, "(")) fns.push_back({txt(k), k + 3, b});
+          if (d == 0 && isIdT(k) && (k == a + 1 || isT(k - 1, ",")) && isT(k + 1, "=") && isT(k + 2, "function") && isT(k + 3, "(")) fns.push_back({txt(k), k + 3, b, extra});
         }
         continue;
       }
       if (isIdT(a) && !isT(a, "async")) { int k = a + 1; while (isT(k, ".") && isIdT(k + 1)) k += 2; if (isT(k, "=") && isT(k + 1, "function") && isT(k + 2, "(")) fns.push_back({s.substr(toks[a].s, toks[k - 1].e - toks[a].s), k + 2, b}); }
     }
-    for (const Fn& fn : fns) {
+  }
+  bool bodyOf(const Fn& fn, int& o, int& c) const {
+    int pe = closer(fn.par, "(", ")", fn.b); if (pe < 0 || !isT(pe + 1, "{")) return false;
+    o = pe + 1; c = closer(o, "{", "}", fn.b); return c >= 0;
+  }
+  // key read from a global in one of the first maxStmts statements of the body o..c -> setup statements that make the
+  // initialiser evaluate to key. allEq: look at every "=" at depth 0 (loose), not only the first.
+  std::vector<std::string> globalSetups(int o, int c, long long key, int maxStmts, bool allEq) const {
+    const std::string& s = *src; const int N = NT(); std::vector<std::string> found;
+    for (int s0 = o + 1, n = 0; s0 < c && n < maxStmts; n++) {
+      int e = s0, d = 0;
+      for (; e < c; e++) { if (toks[e].type == 'p') { char ch = s[toks[e].s]; if (ch == '(' || ch == '[' || ch == '{') d++; else if (ch == ')' || ch == ']' || ch == '}') d--; else if (ch == ';' && d == 0 && toks[e].e - toks[e].s == 1) break; } }
+      if (isT(s0, "var") || isT(s0, "let") || isT(s0, "const") || isIdT(s0)) {
+        d = 0;
+        for (int k = s0; k < e; k++) {
+          depthStep(k, d);
+          if (d != 0 || !isT(k, "=")) continue;
+          int q = k + 1, r = q, d2 = 0;
+          for (; r < e; r++) { if (toks[r].type == 'p') { char ch = s[toks[r].s]; if (ch == '(' || ch == '[' || ch == '{') d2++; else if (ch == ')' || ch == ']' || ch == '}') d2--; else if (ch == ',' && d2 == 0) break; } }
+          int m = memberEnd(q, r); std::string setup; bool got = false;
+          if (m == r) { setup = joinT(q, m) + " = " + std::to_string(key); got = true; }
+          else if (m > 0 && m + 2 == r && toks[m].type == 'p' && isNumT(m + 1)) got = formula(joinT(q, m), txt(m), numT(m + 1), key, true, setup);
+          else if (isNumT(q) && q + 1 < N && toks[q + 1].type == 'p' && memberEnd(q + 2, r) == r) got = formula(joinT(q + 2, r), txt(q + 1), numT(q), key, false, setup);
+          if (got) found.push_back(setup);
+          if (!allEq) break;
+        }
+      }
+      s0 = e + 1;
+    }
+    return found;
+  }
+
+  bool strictEntry(Cand& out) const {
+    const int N = NT(); const Table& T = T_;
+    for (const Fn& fn : fns_) {
+      if (fn.extra) continue;
       const std::string& name = fn.name;
       int pe = closer(fn.par, "(", ")", fn.b); if (pe < 0 || !isT(pe + 1, "{")) continue;
       int o = pe + 1, c = closer(o, "{", "}", fn.b); if (c < 0) continue;
       // direct form
       for (int k = o + 1, d = 0; k < c; k++) {
         depthStep(k, d);
-        if (d == 0 && isIdT(k) && (k == o + 1 || isT(k - 1, ";") || isT(k - 1, "}") || isT(k - 1, "{")) && isT(k + 1, ".") && isIdT(k + 2) && isT(k + 3, "(") && isStrT(k + 4, "alr") && isT(k + 5, ",") && isStrT(k + 6, "yes") && isT(k + 7, ")") && (isT(k + 8, ";") || k + 8 == c)) { setEntry("direct", name, name + "(", ""); return; }
+        if (d == 0 && isIdT(k) && (k == o + 1 || isT(k - 1, ";") || isT(k - 1, "}") || isT(k - 1, "{")) && isT(k + 1, ".") && isIdT(k + 2) && isT(k + 3, "(") && isStrT(k + 4, "alr") && isT(k + 5, ",") && isStrT(k + 6, "yes") && isT(k + 7, ")") && (isT(k + 8, ";") || k + 8 == c)) { out = Cand{"direct", name, name + "(", ""}; return true; }
       }
       if (!T.ok) continue;
       // new X(a,!0)
@@ -487,35 +541,86 @@ class Slicer {
         if ((p.val ^ x.val) == (T.set ^ T.alr) && (x.val ^ y.val) == (T.alr ^ T.yes)) { hit = true; key = p.val ^ T.set; direct = !p.xr && !x.xr && !y.xr; }
       }
       if (!hit) continue;
-      if (direct) { setEntry("table-direct", name, name + "(", ""); return; }
+      if (direct) { out = Cand{"table-direct", name, name + "(", ""}; return true; }
       size_t dot = name.rfind('.'); std::string last = dot == std::string::npos ? name : name.substr(dot + 1);
       for (int k = 0; k < N; k++) {
         if (!isIdT(k) || !isT(k, last.c_str())) continue;
         int p = isT(k + 1, "(") ? k + 2 : (isT(k + 1, ")") && isT(k + 2, "(")) ? k + 3 : -1;
         if (p < 0 || !isNumT(p)) continue;
         long long x = numT(p);
-        if (isT(p + 1, ",") && isNumT(p + 2) && (isT(p + 3, ",") || isT(p + 3, ")"))) { long long y = numT(p + 2); if ((x ^ y) == key || x + y == key || x - y == key) { setEntry("dispatcher", name, name + "(" + std::to_string(x) + ", " + std::to_string(y) + ", ", ""); return; } }
-        if (x == key && (isT(p + 1, ",") || isT(p + 1, ")"))) { setEntry("dispatcher-1", name, name + "(" + std::to_string(x) + ", ", ""); return; }
+        if (isT(p + 1, ",") && isNumT(p + 2) && (isT(p + 3, ",") || isT(p + 3, ")"))) { long long y = numT(p + 2); if ((x ^ y) == key || x + y == key || x - y == key) { out = Cand{"dispatcher", name, name + "(" + std::to_string(x) + ", " + std::to_string(y) + ", ", ""}; return true; } }
+        if (x == key && (isT(p + 1, ",") || isT(p + 1, ")"))) { out = Cand{"dispatcher-1", name, name + "(" + std::to_string(x) + ", ", ""}; return true; }
       }
-      // key read from a global in one of the first 5 statements
-      for (int s0 = o + 1, n = 0; s0 < c && n < 5; n++) {
-        int e = s0, d = 0;
-        for (; e < c; e++) { if (toks[e].type == 'p') { char ch = s[toks[e].s]; if (ch == '(' || ch == '[' || ch == '{') d++; else if (ch == ')' || ch == ']' || ch == '}') d--; else if (ch == ';' && d == 0 && toks[e].e - toks[e].s == 1) break; } }
-        int q = -1; d = 0;
-        for (int k = s0; k < e; k++) { depthStep(k, d); if (d == 0 && isT(k, "=")) { q = k + 1; break; } }
-        if (q > 0 && (isT(s0, "var") || isIdT(s0))) {
-          int r = q; d = 0;
-          for (; r < e; r++) { if (toks[r].type == 'p') { char ch = s[toks[r].s]; if (ch == '(' || ch == '[' || ch == '{') d++; else if (ch == ')' || ch == ']' || ch == '}') d--; else if (ch == ',' && d == 0) break; } }
-          int m = memberEnd(q, r); std::string setup; bool got = false;
-          if (m == r) { setup = joinT(q, m) + " = " + std::to_string(key); got = true; }
-          else if (m > 0 && m + 2 == r && toks[m].type == 'p' && isNumT(m + 1)) got = formula(joinT(q, m), txt(m), numT(m + 1), key, true, setup);
-          else if (isNumT(q) && q + 1 < N && toks[q + 1].type == 'p' && memberEnd(q + 2, r) == r) got = formula(joinT(q + 2, r), txt(q + 1), numT(q), key, false, setup);
-          if (got) { setEntry("global-key", name, name + "(", setup); return; }
+      std::vector<std::string> setups = globalSetups(o, c, key, 5, false);
+      if (!setups.empty()) { out = Cand{"global-key", name, name + "(", setups[0]}; return true; }
+    }
+    return false;
+  }
+
+  // loose candidates: any top-level function whose body mentions alr and yes, as strings or as name-table indices
+  // under some key (T[v^N], T[v+N], T[v-N], either side); called plainly, with the leading numbers of any of its call
+  // sites, with the key itself, or after setting the global its key is read from. No statement shapes.
+  struct LIx { long long num; char op; bool left; };
+  bool looseIndex(int k, LIx& r) const {
+    for (const std::string& p : T_.path) { if (!isT(k, p.c_str())) return false; k++; }
+    if (!isT(k, "[")) return false; k++;
+    if (isNumT(k) && isT(k + 1, "]")) { r = {numT(k), 0, false}; return true; }
+    static const char* const OPS[] = {"^", "+", "-"};
+    for (const char* op : OPS) {
+      if (isIdT(k) && isT(k + 1, op) && isNumT(k + 2) && isT(k + 3, "]")) { r = {numT(k + 2), op[0], true}; return true; }
+      if (isNumT(k) && isT(k + 1, op) && isIdT(k + 2) && isT(k + 3, "]")) { r = {numT(k), op[0], false}; return true; }
+    }
+    return false;
+  }
+  static long long looseValue(const LIx& x, long long v) { return x.op == '^' ? (v ^ x.num) : x.op == '+' ? v + x.num : x.left ? v - x.num : x.num - v; }
+  static long long looseSolve(const LIx& x, long long t) { return x.op == '^' ? (t ^ x.num) : x.op == '+' ? t - x.num : x.left ? t + x.num : x.num - t; }
+  void looseEntries(std::vector<Cand>& out) const {
+    const int N = NT(); const Table& T = T_; std::vector<std::string> seen;
+    auto add = [&](const char* how, const std::string& name, const std::string& call, const std::string& setup) {
+      std::string id = setup + "|" + call;
+      if (out.size() >= 64 || std::find(seen.begin(), seen.end(), id) != seen.end()) return;
+      seen.push_back(id); out.push_back(Cand{how, name, call, setup});
+    };
+    for (const Fn& fn : fns_) {
+      int o, c; if (!bodyOf(fn, o, c)) continue;
+      const std::string& name = fn.name;
+      bool sa = false, sy = false, plain = false; std::vector<LIx> ix; std::vector<long long> keys;
+      for (int k = o + 1; k < c; k++) {
+        if (toks[k].type == 's') { if (isStrT(k, "alr")) sa = true; else if (isStrT(k, "yes")) sy = true; }
+        else if (T.ok && isT(k, T.path[0].c_str())) { LIx x; if (looseIndex(k, x)) ix.push_back(x); }
+      }
+      if (sa && sy) plain = true;
+      if (T.ok) {
+        if (!plain) { bool pa = false, py = false; for (const LIx& x : ix) if (!x.op) { if (x.num == T.alr) pa = true; if (x.num == T.yes) py = true; } plain = pa && py; }
+        for (const LIx& x : ix) {
+          if (!x.op) continue;
+          long long v = looseSolve(x, T.alr);
+          if (v < 0 || std::find(keys.begin(), keys.end(), v) != keys.end()) continue;
+          bool hasYes = false, hasSet = false;
+          for (const LIx& y : ix) if (y.op == x.op && y.left == x.left) { long long w = looseValue(y, v); if (w == T.yes) hasYes = true; if (w == T.set) hasSet = true; }
+          if (hasYes && hasSet) keys.push_back(v);
         }
-        s0 = e + 1;
+      }
+      if (!plain && keys.empty()) continue;
+      // leading numbers at call sites:  NAME(5,7,..)  x.NAME(5,..)  (0,NAME)(5,7,..)
+      size_t dot = name.rfind('.'); std::string last = dot == std::string::npos ? name : name.substr(dot + 1);
+      std::vector<std::string> sites;
+      for (int k = 0; k < N && sites.size() < 12; k++) {
+        if (!isIdT(k) || !isT(k, last.c_str()) || isT(k - 1, "function")) continue;
+        int p = isT(k + 1, "(") ? k + 2 : (isT(k + 1, ")") && isT(k + 2, "(")) ? k + 3 : -1;
+        if (p < 0) continue;
+        std::string t; int cnt = 0;
+        while (cnt < 3 && isNumT(p) && (isT(p + 1, ",") || isT(p + 1, ")"))) { if (cnt) t += ", "; t += txt(p); cnt++; if (isT(p + 1, ")")) break; p += 2; }
+        if (cnt && std::find(sites.begin(), sites.end(), t) == sites.end()) sites.push_back(t);
+      }
+      if (plain) { add("loose", name, name + "(", ""); for (const std::string& t : sites) add("loose-site", name, name + "(" + t + ", ", ""); }
+      for (long long key : keys) {
+        for (const std::string& t : sites) add("loose-site", name, name + "(" + t + ", ", "");
+        add("loose-key", name, name + "(" + std::to_string(key) + ", ", "");
+        for (const std::string& setup : globalSetups(o, c, key, 8, true)) add("loose-global", name, name + "(", setup);
+        add("loose", name, name + "(", "");
       }
     }
-    throw std::string(T.ok ? "entry not found: name table present but no usable set(alr,yes) function" : "entry not found: no literal alr/yes statement and no name table with set/alr/yes");
   }
   static std::string unescape(const std::string& t) {   // enough of a JS string literal for the name table
     std::string o; o.reserve(t.size());
