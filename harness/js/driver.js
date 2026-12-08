@@ -36,6 +36,7 @@
     __host_write(outPath, JSON.stringify(res));
     return Object.keys(res.n).length + Object.keys(res.sig).length;
   };
+  g.yt_lazy = function () { return solvers && solvers.lazy ? solvers.lazy() : null; };   // lazy player (harness/slicer/lazy.mjs): what got compiled
   g.yt_unload = function () { solvers = null; };
 
   // ---------------- BotGuard / WebPO ----------------
