@@ -10,6 +10,7 @@
 //           server's explicit verdict on the PO token: 1 OK, 2 ATTESTATION_PENDING, 3 ATTESTATION_REQUIRED
 //
 // Usage: node accept.mjs --exe <bt-engine.exe|node> [--client mweb|web|tv|tv_simply|tv_downgraded|tv_samsung|web_embedded|android_vr]
+//                        [--variant main|tcl|tv]       player build to solve with instead of the client's default
 //                        [--video ID] [--mb 6] [--itag N] [--out results.jsonl]
 //                        [--pot-video ID]              video for the subs/SABR token checks (default aqz-KE-bpKQ; PO enforcement is per video)
 //                        [--sabr-client web|same|none] client whose session is used for the subs/SABR checks (default web)
@@ -26,7 +27,7 @@ const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ?
 const exe = arg("exe", "node"), clientKey = arg("client", "mweb"), videoId = arg("video", "dQw4w9WgXcQ"), wantMb = +arg("mb", "6");
 const wantItag = +arg("itag", "0"), sabrClientArg = arg("sabr-client", "web"), potVideo = arg("pot-video", "aqz-KE-bpKQ");
 const tag = exe === "node" ? "node-ref" : exe.replace(/^.*[\\/]bt-/, "").replace(/\.exe$/, "");
-const work = `build/work/accept-${tag}-${clientKey}`;
+const work = `build/work/accept-${tag}-${clientKey}${arg("variant") ? "-" + arg("variant") : ""}`;
 mkdirSync(join(ROOT, work), { recursive: true });
 
 // Client definitions follow yt-dlp's INNERTUBE_CLIENTS (yt_dlp/extractor/youtube/_base.py, master fetched 2026-12-06).
@@ -50,6 +51,7 @@ const CLIENTS = {
 };
 const VARIANTS = { main: "player_ias.vflset/en_US/base.js", tcl: "player_ias_tcl.vflset/en_US/base.js", tv: "tv-player-ias.vflset/tv-player-ias.js" };
 const C = CLIENTS[clientKey];
+if (arg("variant")) C.variant = arg("variant");   // solve with (and send the sts of) another player build than the client's default
 const result = { when: new Date().toISOString(), engine: tag, client: clientKey, videoId, steps: {} };
 const step = (k, v) => { result.steps[k] = v; console.log(k.padEnd(22), JSON.stringify(v)); };
 
@@ -84,7 +86,7 @@ async function bootstrap(kind, ua, vid) {
   const playerId = (page.match(/\/s\/player\/([0-9a-f]{8})\//) || [])[1];
   let initialPr = null;
   if (kind === "watch") { const m = page.match(/ytInitialPlayerResponse\s*=\s*(\{.+?\})\s*;\s*(?:var\s|<\/script)/s); if (m) { try { initialPr = JSON.parse(m[1]); } catch {} } }
-  return { url, jar, cookieHeader, cfg, visitorData, playerId, initialPr, att: kind === "watch" ? attChallengeOf(page) : null, pageVersion: cfg.INNERTUBE_CLIENT_VERSION || cfg.INNERTUBE_CONTEXT?.client?.clientVersion };
+  return { url, jar, cookieHeader, cfg, visitorData, playerId, pagePlayer: [...new Set([...page.matchAll(/\/s\/player\/[0-9a-f]{8}\/([\w.-]+\/(?:[\w-]+\/)?[\w-]+\.js)/g)].map((m) => m[1]))], initialPr, att: kind === "watch" ? attChallengeOf(page) : null, pageVersion: cfg.INNERTUBE_CLIENT_VERSION || cfg.INNERTUBE_CONTEXT?.client?.clientVersion };
 }
 async function playerJs(playerId, variant) {
   const rel = `${work}/player-${playerId}-${variant}.js`;
@@ -190,7 +192,7 @@ try {
   const { visitorData, playerId } = sess;
   if (C.useCfg && sess.pageVersion) C.version = sess.pageVersion;
   if (!visitorData || !playerId) throw new Error("bootstrap page parse failed (visitorData/playerId)");
-  step("bootstrap", { url: sess.url.replace(/\?.*/, ""), playerId, visitorDataChars: visitorData.length, cookies: [...sess.jar.keys()], clientVersion: C.version, loggedIn: !!sess.cfg.LOGGED_IN });
+  step("bootstrap", { url: sess.url.replace(/\?.*/, ""), playerId, pagePlayer: sess.pagePlayer, visitorDataChars: visitorData.length, cookies: [...sess.jar.keys()], clientVersion: C.version, loggedIn: !!sess.cfg.LOGGED_IN });
 
   // 2. player JS (variant used for solving) + signature timestamp
   let playerRel = null, sts = null;

@@ -276,6 +276,54 @@ cut keeps whole. They are correct, just less trimmed; splitting such statements 
 | 3661b2b3 | 2026-12-03 | tv | PQ( (direct) | 465 | 35492 | yes | yes |
 | 3661b2b3 | 2026-12-03 | tv_es6 | yV( (direct) | 543 | 182278 | yes | yes |
 
+## Which player build to solve with [L] [M]
+
+Question: the page of a session names one player build (often a `tcl` one), and the `tcl` builds are the ones
+with the complicated entry forms. Can the client ignore that and always solve with a plain build, sending that
+build's signature timestamp in the Innertube player request?
+
+Entry form per build in the history set (52 files, `results/2026-12-08/player-slim-history.jsonl`) [M]:
+
+| builds | files | entry form | slim size |
+|---|---|---|---|
+| `main`, `es6`, `tv`, `tv_es6`, `tcc`, `tce`, `es6_tcc`, `phone`, `plasma_es6`, `embed`, `house` | 39 | direct `x.set("alr","yes")` in all 39 | 29-55 KB (`tv_es6` up to 266 KB) |
+| `tcl`, `es6_tcl`, `tv_tcl`, `tv_es6_tcl`, `phone_tcl`, `embed_tcl` | 13 | keyed call or global key in all 13 | 127 KB - 1.0 MB |
+
+Live test, 2026-12-08, logged out, one video (`dQw4w9WgXcQ`), nine sessions, 1 MiB per media pull
+(`node harness/ref/accept.mjs --client C --variant V --sabr-client none --mb 1`, rows in
+`results/2026-12-08/variant-accept.jsonl`). "Accepted" means: player response OK, range request with the solved
+`n` and signature returns 206, and the same request with the unsolved `n` or signature returns 403 [L]:
+
+| client | build the page named | solved with / sts sent | player response | media request |
+|---|---|---|---|---|
+| `web` | `player_es6_tcl` | `main` / 20793 | OK | 206 (unsolved n: 403, unsolved sig: 403) |
+| `web` | `player_es6` | `tcl` / 20793001 | OK | 206 |
+| `web` | `player_es6` | `tv` / 20789 | OK | 206 |
+| `tv_samsung` (TVHTML5 5.x, Tizen UA) | `tv-player-ias` | `tv` / 20793 | OK, 27 formats | 206 |
+| `tv_samsung` | `tv-player-ias` | `main` / 20789 | OK, 27 formats | 206 |
+| `tv_simply` | `player_es6_tcl` | `main` / 20789 | OK, 27 formats | 206 |
+| `tv_simply` | `player_es6_tcl` | `tv` / 20789 | OK, 27 formats | 206 |
+| `tv_downgraded` (TVHTML5 5.x, Cobalt UA) | `tv-player-ias` | `main` or `tv` / 20789 | UNPLAYABLE "The page needs to be reloaded." | - |
+| `tv` (TVHTML5 7.x, Cobalt UA) | `tv-player-ias` | `main` / 20789 | UNPLAYABLE, same reason | - |
+
+What this shows:
+
+- The server deciphers by the timestamp that was sent, not by the build the page named. WEB, `tv_samsung` and
+  `tv_simply` accept a plain build (`main` or `tv`) even when the page named a `tcl` build, and across families
+  (WEB solved with the TV build).
+- Clients with the Cobalt user agent (`tv`, `tv_downgraded`) refuse every 5-digit timestamp, so they need a `tcl`
+  build. `tv_samsung` differs from `tv_downgraded` only in user agent and device fields, returns the same 27
+  formats, and accepts the plain builds.
+- Two player versions were live during the test (`4478f82b`, `65ba00d2`); sessions got either one.
+
+Consequence for the client: use `main` for WEB and `main` or `tv` for the TV family through `tv_samsung` or
+`tv_simply`, and do not use the Cobalt clients. Then only the direct entry form is needed in normal operation, the
+slim file stays around 30-55 KB, and the keyed and global-key rules become a fallback for the day a plain build is
+refused.
+
+Limits: one day, one IP, one video, logged out, one accepted pull per row. Whether the plain builds stay accepted
+is YouTube's choice; the 403 / "needs to be reloaded" answers are the signal to fall back to the `tcl` build.
+
 ## Limits and open items
 
 - [N] ARM32 numbers. Everything above is this x86 PC. The scan is plain byte loops and hash tables, so it should
