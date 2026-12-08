@@ -98,7 +98,7 @@ pursued.
 
 ## Native port: the whole flow on the device side [M]
 
-`harness/native/slicer.h` is a C++ port of the scan, the entry detection and both emitters (about 400 lines, adds
+`harness/native/slicer.h` is a C++ port of the scan, the entry detection and both emitters (about 500 lines, adds
 127 KB to the i686 harness exe). Harness scenario `player-slim <player.js>` runs what a device would run the first
 time it sees a player version; `player-slim-cached <prefix>` is every later start. No solver bundle and no syntax
 tree are loaded in either.
