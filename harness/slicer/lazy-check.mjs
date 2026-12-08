@@ -40,7 +40,7 @@ for (const f of files) {
     if (i0 < 0 || i1 < 0) throw new Error("unexpected shape of the full solver's output");
     const tailEnd = Math.max(pre.lastIndexOf("})(_yt_player);"), pre.lastIndexOf("}).call(this);"), pre.lastIndexOf("})();"));
     // preamble, tail and entry call come from the token-level scan; the full solver is only the reference
-    const entry = findEntry(src), { preamble, tail } = solverText(entry.call); row.entry = entry.call + " (" + entry.how + ")";
+    const entry = findEntry(src), { preamble, tail } = solverText(entry.call, entry.setup); row.entry = entry.call + " (" + entry.how + ")";
     row.entrySameAsFull = pre.slice(i1, tailEnd).includes("const url = " + entry.call + '"https');
     // 1. lazy file with every body available
     const L = lazifyPlayer(src, { tail, preamble, minBytes });

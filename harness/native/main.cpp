@@ -5,7 +5,8 @@
 //   player <player.js> [--pre file]    cold: boot, preprocess, load, solve n+sig (known inputs)
 //   player-cached <pre.js>             cache hit: boot core only, load preprocessed, solve
 //   player-slim <player.js> [--pre <prefix>]   native slicer: scan, lazy load, record, slim; writes <prefix>.{lazy,slim}.js
-//   player-slim-cached <prefix>        load <prefix>.slim.js from an earlier player-slim run, solve
+//   player-slim-cached <prefix> [player.js]   load <prefix>.slim.js from an earlier run, solve; with player.js, a slim
+//                                      file that fails is rejected and rebuilt (test: player-slim ... --drop <n>)
 //   bg <dir> [--live] [--bind id,...]  BotGuard: load VM, init challenge, snapshot, (live) integrity + mint
 //   att <dir> [--bind id,...]          WEB integrity flow: page challenge, snapshot, att/log, mint
 //   cycle <player.js> <dir> <N>        lifecycle: N x (create runtime, player work, BotGuard snapshot, destroy)
@@ -173,8 +174,11 @@ static bool scenarioPlayer(const EngineOptions& opt, const std::string& player, 
 
 // Device-only path (report/notes-player-slicing.md): native token scan -> lazy player -> record one n and one
 // signature -> slim player; then a fresh engine loads the slim file. No solver bundle, no syntax tree.
-// With slimOnly the first half is skipped and <prefix>.slim.js from an earlier run is loaded (the cached case).
-static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& player, const std::string& prefix, bool slimOnly) {
+// With slimOnly the first half is skipped and <prefix>.slim.js from an earlier run is loaded (the cached case). If
+// that file fails to load or a solve throws (a function that was cut got called) and the player path is known, the
+// slim file is rejected and the full flow runs again, recording the failing challenge as well (alsoRecord).
+// drop > 0 is a test hook: the slim file is written without the last <drop> recorded bodies, to provoke that case.
+static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& player, const std::string& prefix, bool slimOnly, int drop = 0, const std::string& alsoRecord = "") {
   const char* SC = "player-slim";
   std::string last; Meter m;
   if (!slimOnly) {
@@ -192,15 +196,27 @@ static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& play
       emit(rt.e, SC, "boot", m, ok, ok ? rt.e->version() : rt.err);
       if (!ok) return false;
       STAGE(rt, SC, "lazy_load", "yt_load_plain(" + jstr(prefix + ".lazy.js") + ")");
-      STAGE(rt, SC, "record", std::string("(yt_solve('n','rYKKd90cGmViBQaX'),yt_solve('sig',") + SIG_IN_EXPR + "),yt_lazy().used.join(','))");
+      STAGE(rt, SC, "record", std::string("(yt_solve('n','rYKKd90cGmViBQaX'),yt_solve('sig',") + SIG_IN_EXPR + ")," + (alsoRecord.empty() ? "" : alsoRecord + ",") + "yt_lazy().used.join(','))");
       for (size_t i = 0; i < last.size();) { size_t j = last.find(',', i); if (j == std::string::npos) j = last.size(); used.push_back(atoi(last.substr(i, j - i).c_str())); i = j + 1; }
       m.start(); rt.destroy(); emit(nullptr, SC, "lazy_destroy", m, true, std::to_string(used.size()) + " bodies ran"); }
+    if (drop > 0) used.resize(used.size() > (size_t)drop ? used.size() - drop : 0);
     m.start(); { std::string slim = sl.slim(used); ok = host_write(prefix + ".slim.js", slim); emit(nullptr, SC, "slim_emit", m, ok, std::to_string(slim.size()) + " bytes"); }
     if (!ok) return false;
   }
   Runtime rt; m.start(); bool ok = rt.boot(opt, CORE);
   emit(rt.e, SC, slimOnly ? "boot" : "boot_slim", m, ok, ok ? rt.e->version() : rt.err);
   if (!ok) return false;
+  if (drop > 0) { m.start(); rt.destroy(); emit(nullptr, SC, "after_destroy", m, true, "slim written without the last " + std::to_string(drop) + " recorded bodies; not verified"); return true; }
+  if (slimOnly && !player.empty()) {   // probe quietly first, so that a rejected slim file is an event and not a failure
+    const std::string probes[] = {"yt_load_plain(" + jstr(prefix + ".slim.js") + ")", "yt_solve('n','rYKKd90cGmViBQaX')", std::string("yt_solve('sig',") + SIG_IN_EXPR + ")"};
+    for (const std::string& p : probes) {
+      std::string v; m.start();
+      if (rt.run(p, v)) continue;
+      std::string why = rt.err; emit(rt.e, SC, "slim_rejected", m, true, why);
+      rt.destroy();
+      return scenarioPlayerSlim(opt, player, prefix, false, 0, &p == &probes[0] ? std::string() : p);
+    }
+  }
   STAGE(rt, SC, "slim_load", "yt_load_plain(" + jstr(prefix + ".slim.js") + ")");
   if (!solveStages(rt, SC)) return false;
   m.start(); rt.destroy(); emit(nullptr, SC, "after_destroy", m, true, "");
@@ -421,7 +437,7 @@ static bool scenarioOom(const EngineOptions& opt) {
 int main(int argc, char** argv) {
   std::vector<std::string> a;
   EngineOptions opt;
-  bool live = false; std::string binds = "dQw4w9WgXcQ,jNQXAC9IVRw", pre, tokenFile;
+  bool live = false; int dropBodies = 0; std::string binds = "dQw4w9WgXcQ,jNQXAC9IVRw", pre, tokenFile;
   for (int i = 1; i < argc; i++) {
     std::string s = argv[i];
     if (s == "--heap-mb" && i + 1 < argc) opt.heapLimitBytes = (size_t)atoi(argv[++i]) * 1024 * 1024;
@@ -433,6 +449,7 @@ int main(int argc, char** argv) {
     else if (s == "--bind" && i + 1 < argc) binds = argv[++i];
     else if (s == "--tokens" && i + 1 < argc) tokenFile = argv[++i];
     else if (s == "--live") live = true;
+    else if (s == "--drop" && i + 1 < argc) dropBodies = atoi(argv[++i]);
     else a.push_back(s);
   }
   if (a.empty()) { fprintf(stderr, "usage: see harness/native/main.cpp\n"); return 2; }
@@ -448,8 +465,8 @@ int main(int argc, char** argv) {
     if (ok) { m.start(); ok = rt.boot(opt, CORE); emit(rt.e, "info", "second_runtime_with_shim", m, ok, ok ? "" : rt.err); }
   } else if (sc == "player" && a.size() > 1) ok = scenarioPlayer(opt, a[1], pre.empty() ? "build/work/pre-" + std::string(createEngine()->name()) + ".js" : pre);
   else if (sc == "player-cached" && a.size() > 1) ok = scenarioPlayerCached(opt, a[1]);
-  else if (sc == "player-slim" && a.size() > 1) ok = scenarioPlayerSlim(opt, a[1], pre.empty() ? "build/work/native-slices/player" : pre, false);
-  else if (sc == "player-slim-cached" && a.size() > 1) ok = scenarioPlayerSlim(opt, "", a[1], true);
+  else if (sc == "player-slim" && a.size() > 1) ok = scenarioPlayerSlim(opt, a[1], pre.empty() ? "build/work/native-slices/player" : pre, false, dropBodies);
+  else if (sc == "player-slim-cached" && a.size() > 1) ok = scenarioPlayerSlim(opt, a.size() > 2 ? a[2] : "", a[1], true);
   else if (sc == "solve" && a.size() > 3) ok = scenarioSolve(opt, a[1], pre.empty() ? a[1] + ".pre.js" : pre, a[1] == "-", a[2], a[3]);
   else if (sc == "player-bc" && a.size() > 2) ok = scenarioPlayerBc(opt, a[1], a[2]);
   else if (sc == "bg" && a.size() > 1) ok = scenarioBg(opt, a[1], live, binds, tokenFile);

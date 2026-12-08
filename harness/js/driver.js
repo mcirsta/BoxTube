@@ -32,7 +32,12 @@
     var r = { n: null, sig: null }; g.__pre(r); g.__pre = undefined; solvers = r;
     return { n: typeof solvers.n, sig: typeof solvers.sig };
   };
-  g.yt_solve = function (type, challenge) { return solvers[type](challenge); };
+  g.yt_solve = function (type, challenge) {
+    var r = solvers[type](challenge);
+    // slim player: if a function that was cut got called, the answer cannot be trusted even when player code swallowed the error
+    if (solvers.lazy && solvers.lazy().trimmedCalls) throw new Error("lazy player: a function that was trimmed away got called");
+    return r;
+  };
   g.yt_solve_file = function (inPath, outPath) {                // batch: {"n":[..],"sig":[..]} -> {"n":{in:out},"sig":{in:out}}
     var req = JSON.parse(__host_read(inPath)), res = { n: {}, sig: {} };
     (req.n || []).forEach(function (c) { res.n[c] = solvers.n(c); });

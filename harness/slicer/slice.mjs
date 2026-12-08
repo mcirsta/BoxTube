@@ -137,8 +137,9 @@ function analyse(src, toks, a, b) {
       if (tk[0] === "p") { if (v === "(" || v === "[" || v === "{") depth++; else if (v === ")" || v === "]" || v === "}") depth--; else if (v === "," && depth === 0) expectName = true; else if (v === "=" && depth === 0) hasInit = true; }
       else if (tk[0] === "i" && expectName && depth === 0) { st.vars.push(v); expectName = false; }
     }
-    st.pureDecl = !hasInit;
+    st.pureDecl = !hasInit; st.lex = t0 !== "var";   // let/const: cannot be re-declared by the var header, must stay in place
   } else if (toks[a][0] === "i" && t0 === "function" && isI(a + 1)) { st.kind = "def"; st.def = txt(a + 1); }
+  else if (toks[a][0] === "i" && t0 === "class" && isI(a + 1)) { st.kind = "def"; st.def = txt(a + 1); st.lex = true; }
   else if (toks[a][0] === "i" && !KW.has(t0)) {
     // path: id(.id)*  followed by "="
     const path = [t0]; let k = a + 1;
@@ -187,10 +188,10 @@ export const lazyText = (src, r) => (r.decl ? "function" + src.slice(r.nameEnd, 
 /** Wrapper-local runtime of the lazy player: __M(i) makes a stub, __L compiles body i on first call (direct eval, so
  *  the body sees the wrapper's names). offs = [start,end,...] into store; i < 0 means the body was trimmed away. */
 export function lazyRuntime(offs, store) {
-  return "var __B=[],__N=0,__Z=0,__U=[],__O=[" + offs.join(",") + "],__S=" + JSON.stringify(store) + ";\n" +
-    "var __L=function(i,t,a){var f=__B[i];if(!f){if(i<0||__O[2*i]<0)throw new Error('lazy player: a function that was trimmed away got called');var s=__O[2*i],e=__O[2*i+1];f=__B[i]=eval('('+__S.slice(s,e)+')');__N++;__Z+=e-s;__U.push(i)}return f.apply(t,a)};\n" +
+  return "var __B=[],__N=0,__Z=0,__T=0,__U=[],__O=[" + offs.join(",") + "],__S=" + JSON.stringify(store) + ";\n" +
+    "var __L=function(i,t,a){var f=__B[i];if(!f){if(i<0||__O[2*i]<0){__T++;throw new Error('lazy player: a function that was trimmed away got called')}var s=__O[2*i],e=__O[2*i+1];f=__B[i]=eval('('+__S.slice(s,e)+')');__N++;__Z+=e-s;__U.push(i)}return f.apply(t,a)};\n" +
     "var __M=function(i){return function(){return __L(i,this,arguments)}};\n" +
-    "_result.lazy=function(){return{compiled:__N,compiledBytes:__Z,bodies:__O.length/2,used:__U.slice()}};\n";
+    "_result.lazy=function(){return{compiled:__N,compiledBytes:__Z,bodies:__O.length/2,used:__U.slice(),trimmedCalls:__T}};\n";
 }
 
 /** lazy: { only: Set of lazy-body indices (numbered in statement order, as lazifyPlayer does) that are known to run,
@@ -205,8 +206,8 @@ export function slicePlayer(src, { entries, tail, preamble = "", keepEffects = "
   // (Closure emits  g.k=Foo.prototype; g.k.method=...; ...): its member statements belong to the aliased class.
   const defs = new Map();                    // symbol -> [statement index]
   const addDef = (sym, i) => { let l = defs.get(sym); if (!l) defs.set(sym, (l = [])); l.push(i); };
-  const declared = new Set();
-  S.forEach((st, i) => { if (st.kind === "var") st.vars.forEach((v) => { declared.add(v); if (!st.pureDecl) addDef(v, i); }); else if (st.kind === "def") { addDef(st.def, i); if (!st.def.startsWith("g.")) declared.add(st.def); } });
+  const declared = new Set(), lexical = new Set();   // lexical: declared by let / const / class
+  S.forEach((st, i) => { if (st.kind === "var") st.vars.forEach((v) => { declared.add(v); if (st.lex) lexical.add(v); if (!st.pureDecl || st.lex) addDef(v, i); }); else if (st.kind === "def") { addDef(st.def, i); if (!st.def.startsWith("g.")) { declared.add(st.def); if (st.lex) lexical.add(st.def); } } });
   const aliasSyms = new Set();
   for (const [sym, l] of defs) if (l.length > 3) { const protoRhs = l.filter((i) => { const st = S[i]; return st.rhsFrom && toks[st.b - 1] && txt(st.b - 1) === "prototype"; }).length; if (protoRhs > l.length / 2) aliasSyms.add(sym); }
   // Resolve alias blocks: after  ALIAS = X.prototype , statements  ALIAS.m = ...  are members of X.
@@ -250,11 +251,11 @@ export function slicePlayer(src, { entries, tail, preamble = "", keepEffects = "
     }
   }
   // Emit: declarations for every plain name that is needed, then the kept statements in original order.
-  const names = [...needSym].filter((s) => !s.startsWith("g.") && declared.has(s));
+  const names = [...needSym].filter((s) => !s.startsWith("g.") && declared.has(s) && !lexical.has(s));
   let out = preamble + (gShape ? "var _yt_player={};(function(g){var window=this;\n" : head + "\n") + (names.length ? "var " + names.join(",") + ";\n" : "");
   let keptBytes = 0, keptCount = 0, body = "", hoist = "", store = ""; const offs = [];
   S.forEach((st, i) => {
-    if (!keep[i] || (st.kind === "var" && st.pureDecl)) return;
+    if (!keep[i] || (st.kind === "var" && st.pureDecl && !st.lex)) return;
     let s;
     if (st.lz) {   // lazy mode: function bodies become stubs; bodies that never ran are not stored at all
       let k = -1;

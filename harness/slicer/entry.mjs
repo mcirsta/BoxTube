@@ -1,79 +1,155 @@
 // Finds the player's "make a stream URL object" entry function without a syntax tree, and builds the solver tail.
-// Same idea as the full (AST) solver, done on text and tokens so that it can be ported to a few hundred lines of C:
-//   direct form      NAME=function(a,b,c){...; a.set("alr","yes"); ...}          -> call NAME(url,"s",sig)
-//   dispatcher form  strings come from a table T='..}..'.split("}") and the function is selected by two numbers:
-//                    x[T[h^P]](T[h^A],T[h^B]) with h=b^a   -> find P,A,B that spell set/alr/yes, then a call site
-//                    NAME(a,b,...) with a^b == h           -> call NAME(a,b,url,"s",sig)
+// Same rules as the full (AST) solver, applied to the token stream of the top-level statements so that they port to
+// plain C++ (harness/native/slicer.h, kept in step with this file):
+//
+//   For each top-level function, in file order:
+//   direct form   its body has the statement  x.set("alr","yes");                    -> call NAME(url,"s",sig)
+//   table forms   strings come from a name table T, found in the first 30 statements: '..}..'.split("}") or an array
+//                 of more than 500 strings. The body must contain  new X(a,!0)  and a call  x[T[v^P]](T[v^A],T[v^B])
+//                 whose indices spell set/alr/yes under one key (key = P^set). How the key reaches v decides the call:
+//                   - plain indices, no v                                              -> NAME(url,"s",sig)
+//                   - a call site NAME(a,b,..) / (0,NAME)(a,b,..) with a^b, a+b or a-b == key -> NAME(a,b,url,"s",sig)
+//                   - a call site NAME(key,..)                                         -> NAME(key,url,"s",sig)
+//                   - one of the first 5 statements initialises from a global (var v=G[37]%51070)
+//                                                                                      -> G[37]=<value>; NAME(url,"s",sig)
 import { readFileSync } from "node:fs";
 import { splitStatements } from "./slice.mjs";
 
-const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-
-/** Name of the top-level function that contains offset `at`. */
-function enclosing(src, at) {
-  try {
-    const { toks, stmts } = splitStatements(src);
-    for (const [a, b] of stmts) {
-      if (toks[a][1] > at || toks[b][2] < at) continue;
-      const head = src.slice(toks[a][1], Math.min(toks[a][1] + 120, toks[b][2]));
-      const m = /^function\s+([\w$]+)\s*\(/.exec(head) || /^(?:var\s+)?([\w$.]+)\s*=\s*function\s*\(/.exec(head);
-      if (m) return m[1];
-    }
-  } catch { /* other wrapper shape: fall through to the text scan */ }
-  const before = src.slice(Math.max(0, at - 4000), at);
-  let m, last = null; const re = /function\s+([\w$]+)\s*\(|([\w$.]+)\s*=\s*function\s*\(/g;
-  while ((m = re.exec(before))) last = m[1] || m[2];
-  return last;
-}
-
-/** If offset `at` is at the top level of the body of  function NAME(..){  or  NAME=function(..){ , returns NAME. */
-function functionAround(src, at) {
-  let depth = 0, q = at;
-  for (; q > at - 4000 && q >= 0; q--) { const c = src[q]; if (c === "}") depth++; else if (c === "{") { if (depth === 0) break; depth--; } }
-  if (src[q] !== "{" || src[q - 1] !== ")") return null;
-  let p = q - 1, par = 0;
-  for (; p > q - 400; p--) { const c = src[p]; if (c === ")") par++; else if (c === "(") { par--; if (!par) break; } }
-  const m = /(?:(async\s+)?function\s+([\w$]+)|([\w$.]+)\s*=\s*function)\s*$/.exec(src.slice(Math.max(0, p - 80), p));
-  return m && !m[1] ? m[2] || m[3] : null;
-}
-
-function stringTable(src) {
-  const head = src.slice(0, 400000);
-  const re = /([\w$.]+)=('(?:[^'\\\n]|\\.){2000,}'|"(?:[^"\\\n]|\\.){2000,}")\.split\((["'])(.+?)\3\)/g; let m;
-  while ((m = re.exec(head))) {
-    const list = Function("return " + m[2])().split(m[4]);
-    const s = list.indexOf("set"), a = list.indexOf("alr"), y = list.indexOf("yes");
-    if (s >= 0 && a >= 0 && y >= 0) return { name: m[1], set: s, alr: a, yes: y };
-  }
-  return null;
-}
-
+/** -> { how, name, call, setup }   call is the text up to the first real argument; setup is "" or a statement to run first. */
 export function findEntry(src) {
-  // direct form: the statement  <identifier>.set("alr","yes");  at the top level of a plain (non-async) function
-  const dre = /;[\w$]+\.set\("alr","yes"\);/g; let d;
-  while ((d = dre.exec(src))) { const name = functionAround(src, d.index); if (name) return { how: "direct", name, call: name + "(" }; }
-  const T = stringTable(src);
-  if (!T) throw new Error("entry not found: no literal alr/yes call and no string table with set/alr/yes");
-  const t = esc(T.name);
-  // table index is either a plain number or  <var>^<number>
-  const ix = "(?:([\\w$]+)\\^)?(\\d+)";
-  const re = new RegExp("\\[" + t + "\\[" + ix + "\\]\\]\\(" + t + "\\[" + ix + "\\]," + t + "\\[" + ix + "\\]\\)", "g"); let m;
-  while ((m = re.exec(src))) {
-    const P = +m[2], A = +m[4], B = +m[6], xor = !!(m[1] && m[3] && m[5]);
-    if ((P ^ A) !== (T.set ^ T.alr) || (A ^ B) !== (T.alr ^ T.yes)) continue;
-    const name = enclosing(src, m.index); if (!name) continue;
-    if (!xor) { if (P === T.set) return { how: "table-direct", name, call: name + "(" }; continue; }
-    const key = P ^ T.set;
-    const cs = new RegExp("(?:^|[^\\w$.])" + esc(name) + "\\((\\d+),(\\d+)[,)]", "g"); let c;
-    while ((c = cs.exec(src))) { const a = +c[1], b = +c[2]; if ((a ^ b) === key || a + b === key || a - b === key) return { how: "dispatcher", name, key, call: `${name}(${a}, ${b}, ` }; }
+  const { toks, stmts } = splitStatements(src), N = toks.length;
+  const txt = (k) => src.slice(toks[k][1], toks[k][2]);
+  const is = (k, v) => k >= 0 && k < N && toks[k][0] !== "s" && toks[k][0] !== "t" && toks[k][2] - toks[k][1] === v.length && src.startsWith(v, toks[k][1]);
+  const isId = (k) => k < N && toks[k][0] === "i";
+  const isNum = (k) => k < N && toks[k][0] === "n" && /^\d+$/.test(txt(k));
+  const isStr = (k, v) => k < N && toks[k][0] === "s" && txt(k).slice(1, -1) === v;
+  const closer = (k, open, close, limit) => { let d = 0; for (; k <= limit; k++) { if (is(k, open)) d++; else if (is(k, close) && !--d) return k; } return -1; };
+
+  // ---- name table, in the first 30 statements:  T='a}b}c'.split("}")  or  T=["a","b",...] (more than 500 strings)
+  let T = null;
+  const tableFrom = (eq, list) => {   // eq: index of "=";  the name is the id(.id)* path before it
+    let k = eq - 1; if (!isId(k)) return null; while (is(k - 1, ".") && isId(k - 2)) k -= 2;
+    const s = list.indexOf("set"), a = list.indexOf("alr"), y = list.indexOf("yes");
+    return s >= 0 && a >= 0 && y >= 0 ? { path: Array.from({ length: eq - k }, (_, i) => txt(k + i)), set: s, alr: a, yes: y } : null;
+  };
+  const strVal = (k) => Function("return " + txt(k))();
+  for (const [a, b] of stmts.slice(0, 30)) {
+    for (let k = a; k < b && !T; k++) {
+      if (!is(k, "=")) continue;
+      if (k + 1 < N && toks[k + 1][0] === "s" && is(k + 2, ".") && is(k + 3, "split") && is(k + 4, "(") && k + 5 < N && toks[k + 5][0] === "s" && is(k + 6, ")")) T = tableFrom(k, strVal(k + 1).split(strVal(k + 5)));
+      else if (is(k + 1, "[") && k + 2 < N && toks[k + 2][0] === "s") {
+        const list = []; let j = k + 2;
+        while (j < N && toks[j][0] === "s" && (is(j + 1, ",") || is(j + 1, "]"))) { list.push(j); if (is(j + 1, "]")) break; j += 2; }
+        if (list.length > 500 && is(j + 1, "]")) T = tableFrom(k, list.map(strVal));
+      }
+    }
+    if (T) break;
   }
-  throw new Error("entry not found: string table present but no set(alr,yes) call matched");
+  // T[ <num> | v^<num> | <num>^v ]  starting at token k  -> { val, xor, end } (end: index after "]")
+  const tableIndex = (k) => {
+    for (const p of T.path) { if (!is(k, p)) return null; k++; }
+    if (!is(k, "[")) return null; k++;
+    if (isNum(k) && is(k + 1, "]")) return { val: +txt(k), xor: false, end: k + 2 };
+    if (isId(k) && is(k + 1, "^") && isNum(k + 2) && is(k + 3, "]")) return { val: +txt(k + 2), xor: true, end: k + 4 };
+    if (isNum(k) && is(k + 1, "^") && isId(k + 2) && is(k + 3, "]")) return { val: +txt(k), xor: true, end: k + 4 };
+    return null;
+  };
+
+  // ---- plain functions at top level:  function NAME(..){..}  |  PATH=function(..){..};  |  var A=..,NAME=function(..){..},..;
+  const fns = [];
+  for (const [a, b] of stmts) {
+    if (is(a, "function") && isId(a + 1) && is(a + 2, "(")) { fns.push({ name: txt(a + 1), par: a + 2, b }); continue; }
+    if (is(a, "var")) {
+      for (let k = a + 1, d = 0; k < b; k++) {
+        if (toks[k][0] === "p") { const ch = src[toks[k][1]]; if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") d--; }
+        if (d === 0 && isId(k) && (k === a + 1 || is(k - 1, ",")) && is(k + 1, "=") && is(k + 2, "function") && is(k + 3, "(")) fns.push({ name: txt(k), par: k + 3, b });
+      }
+      continue;
+    }
+    if (isId(a) && !is(a, "async")) { let k = a + 1; while (is(k, ".") && isId(k + 1)) k += 2; if (is(k, "=") && is(k + 1, "function") && is(k + 2, "(")) fns.push({ name: src.slice(toks[a][1], toks[k - 1][2]), par: k + 2, b }); }
+  }
+  for (const { name, par, b } of fns) {
+    const pe = closer(par, "(", ")", b); if (pe < 0 || !is(pe + 1, "{")) continue;
+    const o = pe + 1, c = closer(o, "{", "}", b); if (c < 0) continue;
+
+    // ---- direct form: statement  x.set("alr","yes")  at the top level of the body
+    for (let k = o + 1, d = 0; k < c; k++) {
+      if (toks[k][0] === "p") { const ch = src[toks[k][1]]; if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") d--; }
+      if (d === 0 && isId(k) && (k === o + 1 || is(k - 1, ";") || is(k - 1, "}") || is(k - 1, "{")) && is(k + 1, ".") && isId(k + 2) && is(k + 3, "(") && isStr(k + 4, "alr") && is(k + 5, ",") && isStr(k + 6, "yes") && is(k + 7, ")") && (is(k + 8, ";") || k + 8 === c))
+        return { how: "direct", name, call: name + "(", setup: "" };
+    }
+    if (!T) continue;
+
+    // ---- table forms. The entry builds its URL object with  new X(a,!0)
+    let hasNew = false;
+    for (let k = o + 1; k < c && !hasNew; k++) {
+      if (!is(k, "new")) continue;
+      let p = k + 1; while (p < c && !is(p, "(") && (isId(p) || is(p, "."))) p++;
+      if (!is(p, "(")) continue;
+      const e = closer(p, "(", ")", c); if (e < 0) continue;
+      for (let j = p + 1, d = 0; j < e; j++) {
+        if (toks[j][0] === "p") { const ch = src[toks[j][1]]; if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") d--; }
+        if (d === 0 && is(j, ",")) { hasNew = (is(j + 1, "!") && is(j + 2, "0") || is(j + 1, "true")) && (is(j + 3, ",") || j + 3 === e || (is(j + 1, "true") && (is(j + 2, ",") || j + 2 === e))); break; }
+      }
+    }
+    if (!hasNew) continue;
+    // first call  x[T[P]](T[A],T[B]..)  whose indices spell set/alr/yes
+    let hit = null;
+    for (let k = o + 1; k < c && !hit; k++) {
+      if (!is(k, "[")) continue;
+      const p = tableIndex(k + 1); if (!p || !is(p.end, "]") || !is(p.end + 1, "(")) continue;
+      const x = tableIndex(p.end + 2); if (!x || !is(x.end, ",")) continue;
+      const y = tableIndex(x.end + 1); if (!y || !(is(y.end, ")") || is(y.end, ","))) continue;
+      if ((p.val ^ x.val) === (T.set ^ T.alr) && (x.val ^ y.val) === (T.alr ^ T.yes)) hit = { key: p.val ^ T.set, direct: !p.xor && !x.xor && !y.xor };
+    }
+    if (!hit) continue;
+    if (hit.direct) return { how: "table-direct", name, call: name + "(", setup: "" };
+    const key = hit.key, last = name.slice(name.lastIndexOf(".") + 1);
+    // call sites anywhere:  NAME(a,b,..)  x.NAME(a,b,..)  (0,x.NAME)(a,b,..)
+    for (let k = 0; k < N; k++) {
+      if (!isId(k) || !is(k, last)) continue;
+      const p = is(k + 1, "(") ? k + 2 : is(k + 1, ")") && is(k + 2, "(") ? k + 3 : -1;
+      if (p < 0 || !isNum(p)) continue;
+      const x = +txt(p);
+      if (is(p + 1, ",") && isNum(p + 2) && (is(p + 3, ",") || is(p + 3, ")"))) { const y = +txt(p + 2); if ((x ^ y) === key || x + y === key || x - y === key) return { how: "dispatcher", name, key, call: `${name}(${x}, ${y}, `, setup: "" }; }
+      if (x === key && (is(p + 1, ",") || is(p + 1, ")"))) return { how: "dispatcher-1", name, key, call: `${name}(${x}, `, setup: "" };
+    }
+    // the key comes from a global read in one of the first 5 statements:  var v=G[37]%51070;  or  v=G.x^12;
+    for (let s0 = o + 1, n = 0; s0 < c && n < 5; n++) {
+      let e = s0, d = 0;   // end of this statement: ";" at depth 0
+      for (; e < c; e++) { if (toks[e][0] === "p") { const ch = src[toks[e][1]]; if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") d--; else if (ch === ";" && d === 0) break; } }
+      // initialiser: after the first "=" (for var: of the first declarator that has one), up to "," or the end
+      let q = -1; d = 0;
+      for (let k = s0; k < e; k++) { if (toks[k][0] === "p") { const ch = src[toks[k][1]]; if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") d--; } if (d === 0 && is(k, "=")) { q = k + 1; break; } }
+      if (q > 0 && (is(s0, "var") || isId(s0))) {
+        let r = q; d = 0;
+        for (; r < e; r++) { if (toks[r][0] === "p") { const ch = src[toks[r][1]]; if (ch === "(" || ch === "[" || ch === "{") d++; else if (ch === ")" || ch === "]" || ch === "}") d--; else if (ch === "," && d === 0) break; } }
+        // member expression: id followed by .id / [..] accessors (at least one)
+        const member = (k, end) => { if (!isId(k)) return -1; let j = k + 1, acc = 0; while (j < end) { if (is(j, ".") && isId(j + 1)) { j += 2; acc++; } else if (is(j, "[")) { const cl = closer(j, "[", "]", end - 1); if (cl < 0) return -1; j = cl + 1; acc++; } else break; } return acc ? j : -1; };
+        const text = (k, j) => { let o2 = ""; for (let i = k; i < j; i++) o2 += txt(i); return o2; };
+        let m = member(q, r), setup = null;
+        if (m === r) setup = `${text(q, m)} = ${key}`;
+        else if (m > 0 && m + 2 === r && toks[m][0] === "p" && isNum(m + 1)) setup = formula(text(q, m), txt(m), +txt(m + 1), key, true);
+        else if (isNum(q) && toks[q + 1] && toks[q + 1][0] === "p" && member(q + 2, r) === r) setup = formula(text(q + 2, r), txt(q + 1), +txt(q), key, false);
+        if (setup) return { how: "global-key", name, key, call: name + "(", setup };
+      }
+      s0 = e + 1;
+    }
+  }
+  throw new Error(T ? "entry not found: name table present but no usable set(alr,yes) function" : "entry not found: no literal alr/yes statement and no name table with set/alr/yes");
+}
+
+// value the global must have so that  <global> op u  (or  u op <global>) evaluates to key
+function formula(member, op, u, key, memberLeft) {
+  const v = op === "%" ? (u > key ? key : key + u) : op === "^" ? key ^ u : op === "+" ? key - u : op === "-" ? (memberLeft ? key + u : u - key) : op === "&" || op === "|" ? key : null;
+  return v === null ? null : `${member} = ${v}`;
 }
 
 // Preamble (environment stubs) and solver tail are fixed text taken from the full solver's output; only the entry
-// call differs between players.  solver-template.json is written by make-template.mjs.
+// call (and an optional setup statement before it) differs between players.  solver-template.json is written by
+// make-template.mjs.
 let TPL = null;
-export function solverText(call) {
+export function solverText(call, setup = "") {
   TPL ||= JSON.parse(readFileSync(new URL("./solver-template.json", import.meta.url), "utf8"));
-  return { preamble: TPL.preamble, tail: TPL.tail.split("@@CALL@@").join(call) };
+  return { preamble: TPL.preamble, tail: TPL.tail.split("const url = @@CALL@@").join((setup ? setup + ";\n" : "") + "const url = " + call) };
 }

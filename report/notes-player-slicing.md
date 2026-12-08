@@ -21,11 +21,15 @@ the expensive one because it builds a syntax tree of the whole player in JavaScr
 No syntax tree anywhere. One linear token scan (identifiers, numbers, strings, templates, regex literals,
 punctuation) splits the player's wrapper function into its top-level statements. Three things are built on that:
 
-1. **Entry detection** (`entry.mjs`). Finds the function the solver calls, the same way the AST solver does but on
-   text: either the statement `x.set("alr","yes");` at the top level of a plain function (`main`, `es6`, `tv`,
-   `tv_es6`), or, for `tcl`, the string table (`'..}..'.split("}")`), the call `x[T[h^P]](T[h^A],T[h^B])` whose
-   indices spell set/alr/yes, and a call site `NAME(a,b,` with `a^b == h`. The solver's preamble and tail are fixed
-   text (`solver-template.json`, 978 + 1781 bytes); only the entry call differs between players.
+1. **Entry detection** (`entry.mjs`). Finds the function the solver calls with the same rules as the AST solver,
+   applied to token sequences (so line breaks inside the code do not matter). For each top-level function in file
+   order: the statement `x.set("alr","yes");` in its body (`main`, `es6`, `tv`, `tv_es6`); or, for the `*tcl`
+   variants, a name table (`'..}..'.split("}")` or an array of more than 500 strings), `new X(a,!0)` in the body
+   and a call `x[T[v^P]](T[v^A],T[v^B])` whose indices spell set/alr/yes under one key. The key reaches the
+   function in one of three ways, each seen in real players: a call site `NAME(a,b,..)` or `(0,NAME)(a,b,..)`
+   with `a^b`, `a+b` or `a-b` equal to the key; a call site `NAME(key,..)`; or a global read at the top of the
+   function (`var v=G[37]%51070`), which is then set before the call. The solver's preamble and tail are fixed
+   text (`solver-template.json`, 978 + 1781 bytes); only the entry call and that optional assignment differ.
 2. **Lazy player** (`lazy.mjs`). Every top-level `X=function(..){..}` / `function X(..){..}` of 80 bytes or more is
    replaced by a stub `X=__M(i)`; the body is compiled with a direct `eval` inside the wrapper on first call.
    Nothing is removed, so nothing can be missing. Running one `n` and one signature challenge records which bodies
@@ -55,7 +59,7 @@ Preamble, tail and entry call come from `entry.mjs`; the AST solver is used only
 | 3661b2b3-tcl | 6640 | 123 | 61,666 | 150,597 | yes | yes |
 | 3661b2b3-es6 | 3211 | 67 | 26,398 | 34,929 | yes | yes |
 | 3661b2b3-tv | 5249 | 57 | 10,836 | 35,462 | yes | yes |
-| 3661b2b3-tv_es6 | 2831 | 40 | 7,839 | 30,032 | yes | yes |
+| 3661b2b3-tv_es6 | 2831 | 40 | 7,839 | 182,248 | yes | yes |
 
 Entry detection agrees with the AST solver on all ten (`node harness/slicer/make-template.mjs`). No function outside
 the recorded set was called by any of the 36 further challenges ("ran" stays the same after all of them).
@@ -110,16 +114,16 @@ tree are loaded in either.
 
 | player | entry | scan ms | lazy emit ms | lazy load ms | record ms | slim emit ms | first run total ms | first run peak MB | lazy file vs prototype | slim file vs prototype | cached: boot+load ms | cached: first n ms | cached: peak MB | ok |
 |---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
-| 05692067-es6 | jw( (direct) | 77.3 | 15.2 | 347.9 | 9.1 | 69.5 | 564.8 | 48.3 | identical | identical | 10.1 | 4.8 | 2.2 | yes |
-| 05692067-main | aQ( (direct) | 82.3 | 23.6 | 252.2 | 8.7 | 80.7 | 489.7 | 43.8 | identical | identical | 10.1 | 4.8 | 2.1 | yes |
-| 05692067-tcl | tj(57 | 95.8 | 24.8 | 253.1 | 21.8 | 83.8 | 527.8 | 48.3 | identical | identical | 23.1 | 11.4 | 4.1 | yes |
-| 05692067-tv | QQ( (direct) | 77.1 | 19.8 | 244.7 | 4.9 | 65.3 | 450.8 | 42.3 | identical | identical | 11.9 | 2.5 | 2.0 | yes |
-| 05692067-tv_es6 | AV( (direct) | 57.9 | 14.7 | 337.9 | 5.6 | 62.2 | 520.7 | 44.7 | identical | identical | 10.9 | 2.5 | 1.9 | yes |
-| 3661b2b3-es6 | Vl( (direct) | 68.6 | 15.5 | 350.1 | 10.7 | 69.8 | 566.3 | 48.5 | identical | identical | 9.8 | 5.8 | 2.9 | yes |
-| 3661b2b3-main | iQ( (direct) | 81.8 | 24.2 | 252.3 | 10.7 | 81.8 | 493.0 | 43.4 | identical | identical | 10.1 | 5.9 | 3.0 | yes |
-| 3661b2b3-tcl | Qb(61 | 95.7 | 25.0 | 252.9 | 20.4 | 84.3 | 523.2 | 47.7 | identical | identical | 19.1 | 10.7 | 3.6 | yes |
-| 3661b2b3-tv | PQ( (direct) | 66.8 | 19.7 | 246.3 | 6.2 | 65.7 | 443.6 | 41.9 | identical | identical | 12.4 | 3.5 | 3.0 | yes |
-| 3661b2b3-tv_es6 | yV( (direct) | 57.8 | 14.8 | 338.9 | 6.1 | 60.6 | 520.5 | 45.0 | identical | identical | 11.3 | 3.5 | 2.8 | yes |
+| 05692067-es6 | jw( (direct) | 72.0 | 14.6 | 360.6 | 9.9 | 72.4 | 578.1 | 48.2 | identical | identical | 11.1 | 4.8 | 2.1 | yes |
+| 05692067-main | aQ( (direct) | 101.2 | 24.7 | 248.3 | 10.5 | 82.6 | 510.0 | 44.3 | identical | identical | 10.0 | 5.5 | 2.2 | yes |
+| 05692067-tcl | tj(57 | 121.1 | 25.8 | 259.8 | 23.9 | 87.2 | 562.0 | 48.3 | identical | identical | 24.0 | 11.6 | 4.1 | yes |
+| 05692067-tv | QQ( (direct) | 79.6 | 21.4 | 254.7 | 4.9 | 68.3 | 469.1 | 42.1 | identical | identical | 11.8 | 2.5 | 2.0 | yes |
+| 05692067-tv_es6 | AV( (direct) | 68.7 | 17.1 | 347.6 | 5.1 | 62.7 | 547.1 | 44.9 | identical | identical | 10.9 | 2.5 | 2.0 | yes |
+| 3661b2b3-es6 | Vl( (direct) | 72.9 | 14.6 | 357.5 | 12.4 | 72.0 | 577.6 | 48.5 | identical | identical | 12.0 | 5.6 | 3.0 | yes |
+| 3661b2b3-main | iQ( (direct) | 105.0 | 25.3 | 248.8 | 12.2 | 83.3 | 516.5 | 44.7 | identical | identical | 10.2 | 5.9 | 3.1 | yes |
+| 3661b2b3-tcl | Qb(61 | 119.6 | 26.3 | 258.9 | 20.3 | 88.5 | 558.2 | 48.0 | identical | identical | 19.7 | 11.9 | 3.5 | yes |
+| 3661b2b3-tv | PQ( (direct) | 79.9 | 20.0 | 262.8 | 5.9 | 69.3 | 478.7 | 42.3 | identical | identical | 13.4 | 3.5 | 2.9 | yes |
+| 3661b2b3-tv_es6 | yV( (direct) | 68.0 | 16.2 | 347.2 | 7.1 | 65.1 | 545.0 | 45.3 | identical | identical | 42.1 | 3.7 | 5.1 | yes |
 
 For comparison, the path used until now, same machine, same engine, `tcl` player: AST preprocess 12.4 s (7.9 s on
 `main` in an earlier, quieter run) with a 146 MB peak, then 0.45-0.57 s and 59-73 MB on every later start.
@@ -130,15 +134,18 @@ Where the first-run memory goes: about 20 MB is the token array and analysis hel
 (about 25 MB) loads the lazy file. Dropping the scanner before the engine starts and scanning again afterwards
 would trade roughly 80 ms for roughly 15 MB; not done.
 
-Safety net: a slim file never returns a wrong answer by omission - a function that was cut throws
-`lazy player: a function that was trimmed away got called`, at which point the device falls back to the lazy file
-(which contains everything) and records again. That fallback is described, not implemented, in the harness.
+Safety net [M]: a function that was cut throws `lazy player: a function that was trimmed away got called` and also
+sets a counter that `yt_solve` checks after every solve, so an answer is discarded even if player code caught the
+error. `player-slim-cached <prefix> <player.js>` then rejects the slim file and runs the first-run flow again with
+the failing challenge added to the recording. Tested by writing slim files with the last 1, 3, 20 and 200 recorded
+bodies left out (`player-slim ... --drop <n>`): each was rejected on the first solve (or at load) and rebuilt, and
+the answers after the rebuild were the reference ones.
 
 ## All engines with the slim flow [M]
 
 `node harness/slicer/native-check.mjs --exe build/harness/bt-<engine>.exe` on all ten fixture players per engine build
 (harnesses rebuilt with `scripts/build-all-harness-win.cmd`; rows in `results/2026-12-08/player-slim-engines.jsonl`).
-Medians are over the ten players, maxima are the worst player (always a `tcl` or `es6` variant). "Later start"
+Medians are over the ten players, maxima are the worst player (the one with the largest slim file). "Later start"
 includes creating the engine and loading the shim (no solver bundle). Working set is used for memory because
 JavaScriptCore commits a few hundred MB of address space it never touches, which makes private bytes misleading
 for it; both are shown for later starts. BotGuard is the existing offline fixture run (`bg fixtures/2026-12-06`),
@@ -148,26 +155,26 @@ i686:
 
 | engine | first run ms, median (max) | first run peak working set MB | later start: boot + slim load ms, median (max) | first `n` ms | warm `n` ms each | later start peak working set MB | later start peak private MB | BotGuard offline run ms | players ok, files identical |
 |---|---|---|---|---|---|---|---|---|---|
-| QuickJS-NG | 515 (560) | 52.1 | 11.4 (23.6) | 4.8 | 2.23 | 8.2 | 4 | 193 | 10/10, 10/10 |
-| Escargot | 665 (923) | 56.9 | 12.6 (29.5) | 7 | 1.34 | 11.9 | 6.5 | - | 10/10, 10/10 |
-| Escargot (munmap) | 678 (925) | 51.8 | 12.8 (29.8) | 7.3 | 1.48 | 11.9 | 6.4 | 190 | 10/10, 10/10 |
-| JavaScriptCore C-loop | 362 (430) | 75.1 | 16.8 (28.3) | 6.3 | 0.68 | 27.1 | 36.3 | 226 | 10/10, 10/10 |
+| QuickJS-NG | 547 (578) | 52.3 | 11.8 (42.1) | 5.5 | 2.37 | 9.3 | 5.1 | 193 | 10/10, 10/10 |
+| Escargot | 720 (973) | 57 | 14.3 (39.4) | 7.4 | 1.41 | 11.9 | 6.5 | - | 10/10, 10/10 |
+| Escargot (munmap) | 734 (986) | 51.4 | 13.9 (40.8) | 7.4 | 1.52 | 12 | 6.6 | 190 | 10/10, 10/10 |
+| JavaScriptCore C-loop | 378 (473) | 75.2 | 17.2 (33.4) | 6.4 | 0.72 | 27.2 | 36.5 | 226 | 10/10, 10/10 |
 
 x86-64:
 
 | engine | first run ms, median (max) | first run peak working set MB | later start: boot + slim load ms, median (max) | first `n` ms | warm `n` ms each | later start peak working set MB | later start peak private MB | BotGuard offline run ms | players ok, files identical |
 |---|---|---|---|---|---|---|---|---|---|
-| QuickJS-NG | 509 (556) | 53.3 | 10.5 (22.9) | 4.8 | 2.20 | 8.1 | 4.3 | 170 | 10/10, 10/10 |
-| Escargot | 771 (1218) | 65.7 | 12.1 (28.1) | 6.4 | 1.19 | 15.9 | 11 | 196 | 10/10, 10/10 |
-| JavaScriptCore JIT | 347 (400) | 122.8 | 23.1 (34.6) | 7.3 | 0.35 | 49 | 278.6 | 156 | 10/10, 10/10 |
-| JavaScriptCore baseline JIT | 337 (420) | 121.9 | 22.7 (34.6) | 7.3 | 0.35 | 38.1 | 127.4 | 156 | 10/10, 10/10 |
-| JavaScriptCore JIT slim | 337 (416) | 125.1 | 22.7 (34.6) | 7.4 | 0.37 | 42.9 | 133.2 | - | 10/10, 10/10 |
-| JavaScriptCore JIT mimalloc | 343 (406) | 125.6 | 22.8 (34.4) | 7.3 | 0.35 | 47 | 131.6 | - | 10/10, 10/10 |
-| JavaScriptCore no JIT | 353 (412) | 68.5 | 17.4 (28.6) | 6.4 | 0.57 | 27.6 | 275.3 | 194 | 10/10, 10/10 |
+| QuickJS-NG | 531 (559) | 53.2 | 10.8 (37.5) | 4.8 | 2.30 | 9.2 | 5.3 | 170 | 10/10, 10/10 |
+| Escargot | 809 (1271) | 64.9 | 11.8 (38) | 6.1 | 1.32 | 15.9 | 11 | 196 | 10/10, 10/10 |
+| JavaScriptCore JIT | 351 (423) | 122.1 | 23.2 (41.3) | 7.5 | 0.37 | 48.8 | 278.5 | 156 | 10/10, 10/10 |
+| JavaScriptCore baseline JIT | 345 (430) | 122.4 | 23.5 (41.9) | 7.4 | 0.38 | 37.8 | 125 | 156 | 10/10, 10/10 |
+| JavaScriptCore JIT slim | 351 (433) | 127.7 | 24.1 (42.3) | 7.2 | 0.38 | 43.4 | 139 | - | 10/10, 10/10 |
+| JavaScriptCore JIT mimalloc | 349 (435) | 124.3 | 25 (42) | 7.3 | 0.38 | 47.4 | 135.3 | - | 10/10, 10/10 |
+| JavaScriptCore no JIT | 358 (448) | 67 | 17.3 (35) | 6.5 | 0.60 | 27.6 | 275.3 | 194 | 10/10, 10/10 |
 
 Reading:
 
-- The slim flow removes most of the difference between engines. Later starts are 10-23 ms on every build, where the
+- The slim flow removes most of the difference between engines. Later starts are 11-25 ms on every build for the median player (up to 42 ms for the largest slim file), where the
   cached full player took 0.2-1.3 s depending on engine.
 - **i686 (balance)**: QuickJS-NG. Fastest later start, 8 MB working set against 12 MB (Escargot) and 27 MB
   (JavaScriptCore C-loop), first run in the middle (0.52 s against 0.36 s and 0.67 s). JavaScriptCore's C-loop is
@@ -181,14 +188,103 @@ Reading:
 - The JIT tiers above baseline buy nothing here: baseline-only, slim and full JIT builds are within noise of each
   other on every column.
 
+## Older player versions [M] [L]
+
+Would the slicer have survived YouTube's past changes? `node harness/slicer/history-check.mjs --wide a8a2a618` downloads
+(logged out, static files) the eight player versions in the reference solver's own test list - 2026-11-20 to
+2026-12-03, all it keeps - and compares the native flow's answers with the expected values published there. Nothing
+from our AST path is involved. Five variants per version, plus twelve more variants for one version.
+
+Result after the fixes below: **52 of 52 files solved with the reference's answers**
+(`results/2026-12-08/player-slim-history.jsonl`).
+
+The first run of this check, with the slicer as it stood after the two fixture versions, solved 41 of 52. What
+broke, all within two weeks of players:
+
+| what changed in the player | versions affected | part that needed a change |
+|---|---|---|
+| name table written as an array instead of a split string | 1 of 8 (all its `*tcl` variants) | entry detection |
+| dispatcher called as `(0,NAME)(a,b,..)` instead of `NAME(a,b,..)` | 1 of 8 (`tcl`) | entry detection |
+| key taken from a global instead of the arguments | 1 of 8 (`es6_tcl`, `tv_es6_tcl`) | entry detection, solver tail |
+| line break in the middle of the matched expression | 1 of 8 (`embed_tcl`) | entry detection (now on tokens, not text) |
+| entry function declared inside a multi-variable `var` | 1 of 8 (`tv_tcl`) | entry detection |
+| a needed `class X{}` declaration dropped from the slim file | 4 of 8 (`tv_es6`) | slim cut (our bug, not a YouTube change) |
+
+Reading: the scan, the stubs and the recording never needed a change; `main`, `es6` and `tv` worked on every
+version from the start. The entry detection is the fragile part and it is fragile in exactly the way the reference
+solver is: every rule above already existed there, added by its maintainers as players changed, and we now carry
+the same rules on tokens. Expect to follow the reference solver's entry rules whenever it changes them - a small,
+well-defined piece (`findEntry`, about 100 lines) - rather than the whole slicer. A failed detection is loud
+(`entry not found`), never a wrong answer.
+
+Slim file sizes vary more than the two fixture versions suggested: 27-180 KB for most files, but 0.3-1.1 MB for
+some `tv`/`es6` `tcl` variants, where the functions sit inside one huge `var` statement or in classes that the
+cut keeps whole. They are correct, just less trimmed; splitting such statements is not done.
+
+| player | date | variant | entry | first run ms | slim bytes | n = reference | sig = reference |
+|---|---|---|---|---|---|---|---|---|
+| 28c28ac0 | 2026-11-20 | main | qQ( (direct) | 498 | 43148 | yes | yes |
+| 28c28ac0 | 2026-11-20 | tcl | Mb(36 | 537 | 152940 | yes | yes |
+| 28c28ac0 | 2026-11-20 | es6 | uA( (direct) | 566 | 45695 | yes | yes |
+| 28c28ac0 | 2026-11-20 | tv | lS( (direct) | 452 | 32235 | yes | yes |
+| 28c28ac0 | 2026-11-20 | tv_es6 | MW( (direct) | 519 | 152283 | yes | yes |
+| b485e332 | 2026-11-22 | main | $o( (direct) | 484 | 35152 | yes | yes |
+| b485e332 | 2026-11-22 | tcl | g.Jf(72 | 535 | 159801 | yes | yes |
+| b485e332 | 2026-11-22 | es6 | ZH( (direct) | 567 | 48848 | yes | yes |
+| b485e332 | 2026-11-22 | tv | lS( (direct) | 440 | 30677 | yes | yes |
+| b485e332 | 2026-11-22 | tv_es6 | LW( (direct) | 519 | 90665 | yes | yes |
+| 92eef845 | 2026-11-23 | main | wC( (direct) | 488 | 38989 | yes | yes |
+| 92eef845 | 2026-11-23 | tcl | ao(24 | 552 | 134704 | yes | yes |
+| 92eef845 | 2026-11-23 | es6 | jI( (direct) | 575 | 43381 | yes | yes |
+| 92eef845 | 2026-11-23 | tv | hS( (direct) | 447 | 29358 | yes | yes |
+| 92eef845 | 2026-11-23 | tv_es6 | HW( (direct) | 519 | 49627 | yes | yes |
+| 509ace55 | 2026-11-29 | main | cJ( (direct) | 498 | 36466 | yes | yes |
+| 509ace55 | 2026-11-29 | tcl | jH(22 | 557 | 146900 | yes | yes |
+| 509ace55 | 2026-11-29 | es6 | jo( (direct) | 571 | 47199 | yes | yes |
+| 509ace55 | 2026-11-29 | tv | UQ( (direct) | 471 | 38715 | yes | yes |
+| 509ace55 | 2026-11-29 | tv_es6 | DV( (direct) | 538 | 36448 | yes | yes |
+| 13da8ba2 | 2026-11-30 | main | Fa( (direct) | 492 | 35550 | yes | yes |
+| 13da8ba2 | 2026-11-30 | tcl | DM(29 | 554 | 130071 | yes | yes |
+| 13da8ba2 | 2026-11-30 | es6 | Qt( (direct) | 569 | 33631 | yes | yes |
+| 13da8ba2 | 2026-11-30 | tv | UQ( (direct) | 463 | 47719 | yes | yes |
+| 13da8ba2 | 2026-11-30 | tv_es6 | GV( (direct) | 538 | 106318 | yes | yes |
+| 6509f6ab | 2026-12-01 | main | gQ( (direct) | 509 | 35252 | yes | yes |
+| 6509f6ab | 2026-12-01 | tcl | kp(38 | 567 | 147306 | yes | yes |
+| 6509f6ab | 2026-12-01 | es6 | vI( (direct) | 577 | 33558 | yes | yes |
+| 6509f6ab | 2026-12-01 | tv | RQ( (direct) | 461 | 36721 | yes | yes |
+| 6509f6ab | 2026-12-01 | tv_es6 | BV( (direct) | 533 | 121137 | yes | yes |
+| a8a2a618 | 2026-12-02 | main | jx( (direct) | 491 | 42325 | yes | yes |
+| a8a2a618 | 2026-12-02 | tcl | yq(5 | 560 | 176539 | yes | yes |
+| a8a2a618 | 2026-12-02 | es6 | LI( (direct) | 583 | 50105 | yes | yes |
+| a8a2a618 | 2026-12-02 | tv | QQ( (direct) | 459 | 55985 | yes | yes |
+| a8a2a618 | 2026-12-02 | tv_es6 | CV( (direct) | 544 | 271974 | yes | yes |
+| a8a2a618 | 2026-12-02 | tcc | jx( (direct) | 490 | 42325 | yes | yes |
+| a8a2a618 | 2026-12-02 | tce | jx( (direct) | 492 | 42325 | yes | yes |
+| a8a2a618 | 2026-12-02 | es6_tcc | LI( (direct) | 580 | 50105 | yes | yes |
+| a8a2a618 | 2026-12-02 | es6_tcl | tv( (global-key) | 635 | 312581 | yes | yes |
+| a8a2a618 | 2026-12-02 | tv_tcl | mm(57 | 540 | 729589 | yes | yes |
+| a8a2a618 | 2026-12-02 | tv_es6_tcl | gj( (global-key) | 635 | 1071538 | yes | yes |
+| a8a2a618 | 2026-12-02 | phone | Je( (direct) | 324 | 39964 | yes | yes |
+| a8a2a618 | 2026-12-02 | phone_tcl | oc(32 | 366 | 157970 | yes | yes |
+| a8a2a618 | 2026-12-02 | plasma_es6 | vg( (direct) | 354 | 30929 | yes | yes |
+| a8a2a618 | 2026-12-02 | embed | pn( (direct) | 346 | 36207 | yes | yes |
+| a8a2a618 | 2026-12-02 | embed_tcl | Og(9 | 411 | 146242 | yes | yes |
+| a8a2a618 | 2026-12-02 | house | EL( (direct) | 352 | 36417 | yes | yes |
+| 3661b2b3 | 2026-12-03 | main | iQ( (direct) | 515 | 38709 | yes | yes |
+| 3661b2b3 | 2026-12-03 | tcl | Qb(61 | 556 | 150627 | yes | yes |
+| 3661b2b3 | 2026-12-03 | es6 | Vl( (direct) | 573 | 34959 | yes | yes |
+| 3661b2b3 | 2026-12-03 | tv | PQ( (direct) | 465 | 35492 | yes | yes |
+| 3661b2b3 | 2026-12-03 | tv_es6 | yV( (direct) | 543 | 182278 | yes | yes |
+
 ## Limits and open items
 
 - [N] ARM32 numbers. Everything above is this x86 PC. The scan is plain byte loops and hash tables, so it should
   scale with CPU speed like any native code; the lazy load scales like the engine's parser.
-- [I] Entry detection copies the AST solver's current heuristics. When YouTube changes the player shape both need
-  updating; the text version is as brittle as the tree version, not more robust.
+- Entry detection follows the AST solver's rules and has to follow their future changes (section above).
+- [N] Players older than 2026-11-20 were not tested; the reference list does not keep them.
 - The recorded set comes from one `n` and one signature. 36 further challenges hit nothing new on any player, but
-  an input-dependent branch into an unrecorded function is possible in principle; the fallback above covers it.
+  an input-dependent branch into an unrecorded function is possible in principle; the rejection and rebuild above
+  covers it.
 - Stubs report `length` 0 and a different `toString()`. No player code that the solver reaches depends on either
   (answers are equal), but it is a behavioural difference.
 - Functions shorter than 80 bytes, arrow functions, async and generator functions and classes are left as they are
