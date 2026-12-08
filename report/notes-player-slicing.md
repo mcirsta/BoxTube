@@ -482,7 +482,7 @@ the media server then answers 403 to a correctly solved URL. The same URL is acc
 |---|---|
 | 0.6 - 2.5 s | 0 of 7 |
 | 3.0 - 3.2 s | 5 of 9 |
-| 4.0 - 10 s | 13 of 13 |
+| 4.0 - 10 s | 12 of 12 |
 | refused at 1.1 - 1.2 s, same URL again 3 s later | 2 of 2 |
 
 The full solver never showed this because it needed about 10 s per player. Consequence for the client: do not
