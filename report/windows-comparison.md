@@ -182,3 +182,9 @@ Conclusion for the decision: JSC with a JIT is viable where 250–320 MB peak in
 | overlap peak resident | 137 MB | 160 MB |
 
 Dropping DFG saves about 4.5 MB of binary and ~10 MB resident and costs ~0.6 s on the cold step; it does not change the conclusion. Build notes: three small upstream build fixes were needed for the no-FTL / no-DFG configurations (`patches/jsc/0005`); the start-up commit needed mimalloc plus a libpas patch (`0004`); root-only ICU data means every locale formats as root/en-US (one Intl smoke check fails by design). See `report/notes-jsc.md` §10.
+
+## 9. Decision (2026-12-08)
+
+**Engine: QuickJS-NG, on every target, together with our own token-scan player slicer** (`harness/native/slicer.h`, `report/notes-player-slicing.md`). Reasons: smallest binary (about 1 MB), lowest memory (8 MB working set on later starts), fastest later start on both i686 and x86-64, real heap limit and interrupt, plain C. JavaScriptCore stays an option only where the platform ships it.
+
+Known gap, measured the same day (`results/2026-12-08/player-slim-history.jsonl`, `harness/slicer/history-check.mjs`): on the eight player versions of 2026-11-20 to 2026-12-03 checked against the reference solver's published answers, the slicer solves 41 of 52 files. `main`, `es6`, `tv` and the `tcc`/`tce`/`phone`/`embed`/`house` variants: all correct. Failures: `tcl` entry detection on 2 of 8 versions (all `*_tcl` variants of those versions), and the slim file of `tv_es6` on 4 of 8 versions (a name the slim cut dropped; fails loudly at load, never a wrong answer). Both are open.
