@@ -134,10 +134,55 @@ Safety net: a slim file never returns a wrong answer by omission - a function th
 `lazy player: a function that was trimmed away got called`, at which point the device falls back to the lazy file
 (which contains everything) and records again. That fallback is described, not implemented, in the harness.
 
+## All engines with the slim flow [M]
+
+`node harness/slicer/native-check.mjs --exe build/harness/bt-<engine>.exe` on all ten fixture players per engine build
+(harnesses rebuilt with `scripts/build-all-harness-win.cmd`; rows in `results/2026-12-08/player-slim-engines.jsonl`).
+Medians are over the ten players, maxima are the worst player (always a `tcl` or `es6` variant). "Later start"
+includes creating the engine and loading the shim (no solver bundle). Working set is used for memory because
+JavaScriptCore commits a few hundred MB of address space it never touches, which makes private bytes misleading
+for it; both are shown for later starts. BotGuard is the existing offline fixture run (`bg fixtures/2026-12-06`),
+whole process, of which about 100 ms is timer waits the challenge imposes on every engine.
+
+i686:
+
+| engine | first run ms, median (max) | first run peak working set MB | later start: boot + slim load ms, median (max) | first `n` ms | warm `n` ms each | later start peak working set MB | later start peak private MB | BotGuard offline run ms | players ok, files identical |
+|---|---|---|---|---|---|---|---|---|---|
+| QuickJS-NG | 515 (560) | 52.1 | 11.4 (23.6) | 4.8 | 2.23 | 8.2 | 4 | 193 | 10/10, 10/10 |
+| Escargot | 665 (923) | 56.9 | 12.6 (29.5) | 7 | 1.34 | 11.9 | 6.5 | - | 10/10, 10/10 |
+| Escargot (munmap) | 678 (925) | 51.8 | 12.8 (29.8) | 7.3 | 1.48 | 11.9 | 6.4 | 190 | 10/10, 10/10 |
+| JavaScriptCore C-loop | 362 (430) | 75.1 | 16.8 (28.3) | 6.3 | 0.68 | 27.1 | 36.3 | 226 | 10/10, 10/10 |
+
+x86-64:
+
+| engine | first run ms, median (max) | first run peak working set MB | later start: boot + slim load ms, median (max) | first `n` ms | warm `n` ms each | later start peak working set MB | later start peak private MB | BotGuard offline run ms | players ok, files identical |
+|---|---|---|---|---|---|---|---|---|---|
+| QuickJS-NG | 509 (556) | 53.3 | 10.5 (22.9) | 4.8 | 2.20 | 8.1 | 4.3 | 170 | 10/10, 10/10 |
+| Escargot | 771 (1218) | 65.7 | 12.1 (28.1) | 6.4 | 1.19 | 15.9 | 11 | 196 | 10/10, 10/10 |
+| JavaScriptCore JIT | 347 (400) | 122.8 | 23.1 (34.6) | 7.3 | 0.35 | 49 | 278.6 | 156 | 10/10, 10/10 |
+| JavaScriptCore baseline JIT | 337 (420) | 121.9 | 22.7 (34.6) | 7.3 | 0.35 | 38.1 | 127.4 | 156 | 10/10, 10/10 |
+| JavaScriptCore JIT slim | 337 (416) | 125.1 | 22.7 (34.6) | 7.4 | 0.37 | 42.9 | 133.2 | - | 10/10, 10/10 |
+| JavaScriptCore JIT mimalloc | 343 (406) | 125.6 | 22.8 (34.4) | 7.3 | 0.35 | 47 | 131.6 | - | 10/10, 10/10 |
+| JavaScriptCore no JIT | 353 (412) | 68.5 | 17.4 (28.6) | 6.4 | 0.57 | 27.6 | 275.3 | 194 | 10/10, 10/10 |
+
+Reading:
+
+- The slim flow removes most of the difference between engines. Later starts are 10-23 ms on every build, where the
+  cached full player took 0.2-1.3 s depending on engine.
+- **i686 (balance)**: QuickJS-NG. Fastest later start, 8 MB working set against 12 MB (Escargot) and 27 MB
+  (JavaScriptCore C-loop), first run in the middle (0.52 s against 0.36 s and 0.67 s). JavaScriptCore's C-loop is
+  quicker on the first run and on repeated solves but costs three times the memory at rest and 75 MB at its peak.
+- **x86-64 (time first)**: there is no longer a clear time winner. JavaScriptCore with JIT wins the once-per-player
+  first run (0.34 s against 0.51 s), repeated solves (0.35 ms against 2.2 ms each) and BotGuard by about 15 ms;
+  QuickJS-NG wins every later start (10.5 ms against 23 ms, because its runtime is created faster). For a session
+  that starts the engine, loads the slim player, solves a handful of challenges and runs BotGuard once, the two are
+  within a few milliseconds of each other; JavaScriptCore pulls ahead only past roughly eight solves per start.
+  It pays for that with 40-125 MB working set against 8-53 MB and a 16-31 MB larger binary.
+- The JIT tiers above baseline buy nothing here: baseline-only, slim and full JIT builds are within noise of each
+  other on every column.
+
 ## Limits and open items
 
-- [N] Only QuickJS-NG was run through the native `player-slim` scenario. The slim files themselves were loaded in
-  Escargot and JavaScriptCore (table above); the native scan does not depend on the engine.
 - [N] ARM32 numbers. Everything above is this x86 PC. The scan is plain byte loops and hash tables, so it should
   scale with CPU speed like any native code; the lazy load scales like the engine's parser.
 - [I] Entry detection copies the AST solver's current heuristics. When YouTube changes the player shape both need
