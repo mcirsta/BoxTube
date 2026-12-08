@@ -24,6 +24,10 @@
     solvers = ytsolver.getFromPrepared(__host_read(preprocessedPath));
     return { n: typeof solvers.n, sig: typeof solvers.sig };
   };
+  g.yt_load_plain = function (path) {                            // same as yt_load, without the solver bundle (slim / lazy players)
+    var r = { n: null, sig: null }; Function("_result", __host_read(path))(r); solvers = r;
+    return { n: typeof solvers.n, sig: typeof solvers.sig };
+  };
   g.yt_adopt = function () {                                     // bytecode-cache path: __pre was defined by a cached blob
     var r = { n: null, sig: null }; g.__pre(r); g.__pre = undefined; solvers = r;
     return { n: typeof solvers.n, sig: typeof solvers.sig };

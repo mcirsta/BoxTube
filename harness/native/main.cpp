@@ -4,6 +4,8 @@
 //   info                               engine/version, idle memory after init
 //   player <player.js> [--pre file]    cold: boot, preprocess, load, solve n+sig (known inputs)
 //   player-cached <pre.js>             cache hit: boot core only, load preprocessed, solve
+//   player-slim <player.js> [--pre <prefix>]   native slicer: scan, lazy load, record, slim; writes <prefix>.{lazy,slim}.js
+//   player-slim-cached <prefix>        load <prefix>.slim.js from an earlier player-slim run, solve
 //   bg <dir> [--live] [--bind id,...]  BotGuard: load VM, init challenge, snapshot, (live) integrity + mint
 //   att <dir> [--bind id,...]          WEB integrity flow: page challenge, snapshot, att/log, mint
 //   cycle <player.js> <dir> <N>        lifecycle: N x (create runtime, player work, BotGuard snapshot, destroy)
@@ -13,6 +15,7 @@
 // Every stage prints one JSON object per line: wall/cpu ms, working set, private bytes, engine heap.
 #include "engine.h"
 #include "platform.h"
+#include "slicer.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -165,6 +168,42 @@ static bool scenarioPlayer(const EngineOptions& opt, const std::string& player, 
   m.start(); rt.e->collectGarbage(); emit(rt.e, "player", "after_gc", m, true, "");
   m.start(); rt.run("yt_unload()", last); rt.e->collectGarbage(); emit(rt.e, "player", "after_unload_gc", m, true, "");
   m.start(); rt.destroy(); emit(nullptr, "player", "after_destroy", m, true, "");
+  return true;
+}
+
+// Device-only path (report/notes-player-slicing.md): native token scan -> lazy player -> record one n and one
+// signature -> slim player; then a fresh engine loads the slim file. No solver bundle, no syntax tree.
+// With slimOnly the first half is skipped and <prefix>.slim.js from an earlier run is loaded (the cached case).
+static bool scenarioPlayerSlim(const EngineOptions& opt, const std::string& player, const std::string& prefix, bool slimOnly) {
+  const char* SC = "player-slim";
+  std::string last; Meter m;
+  if (!slimOnly) {
+    std::string src, err; m.start();
+    bool ok = host_read(player, src);
+    emit(nullptr, SC, "read", m, ok, ok ? std::to_string(src.size()) + " bytes" : "cannot read " + player);
+    if (!ok) return false;
+    Slicer sl; m.start(); ok = sl.scan(src, err);
+    emit(nullptr, SC, "scan", m, ok, ok ? "entry " + sl.entryCall + " (" + sl.entryHow + "), " + std::to_string(sl.tokenCount) + " tokens, " + std::to_string(sl.statementCount) + " statements, " + std::to_string(sl.lazyBodies) + " bodies" : err);
+    if (!ok) return false;
+    m.start(); { std::string lazy = sl.lazy(); ok = host_write(prefix + ".lazy.js", lazy); emit(nullptr, SC, "lazy_emit", m, ok, std::to_string(lazy.size()) + " bytes"); }
+    if (!ok) return false;
+    std::vector<int> used;
+    { Runtime rt; m.start(); ok = rt.boot(opt, CORE);
+      emit(rt.e, SC, "boot", m, ok, ok ? rt.e->version() : rt.err);
+      if (!ok) return false;
+      STAGE(rt, SC, "lazy_load", "yt_load_plain(" + jstr(prefix + ".lazy.js") + ")");
+      STAGE(rt, SC, "record", std::string("(yt_solve('n','rYKKd90cGmViBQaX'),yt_solve('sig',") + SIG_IN_EXPR + "),yt_lazy().used.join(','))");
+      for (size_t i = 0; i < last.size();) { size_t j = last.find(',', i); if (j == std::string::npos) j = last.size(); used.push_back(atoi(last.substr(i, j - i).c_str())); i = j + 1; }
+      m.start(); rt.destroy(); emit(nullptr, SC, "lazy_destroy", m, true, std::to_string(used.size()) + " bodies ran"); }
+    m.start(); { std::string slim = sl.slim(used); ok = host_write(prefix + ".slim.js", slim); emit(nullptr, SC, "slim_emit", m, ok, std::to_string(slim.size()) + " bytes"); }
+    if (!ok) return false;
+  }
+  Runtime rt; m.start(); bool ok = rt.boot(opt, CORE);
+  emit(rt.e, SC, slimOnly ? "boot" : "boot_slim", m, ok, ok ? rt.e->version() : rt.err);
+  if (!ok) return false;
+  STAGE(rt, SC, "slim_load", "yt_load_plain(" + jstr(prefix + ".slim.js") + ")");
+  if (!solveStages(rt, SC)) return false;
+  m.start(); rt.destroy(); emit(nullptr, SC, "after_destroy", m, true, "");
   return true;
 }
 
@@ -409,6 +448,8 @@ int main(int argc, char** argv) {
     if (ok) { m.start(); ok = rt.boot(opt, CORE); emit(rt.e, "info", "second_runtime_with_shim", m, ok, ok ? "" : rt.err); }
   } else if (sc == "player" && a.size() > 1) ok = scenarioPlayer(opt, a[1], pre.empty() ? "build/work/pre-" + std::string(createEngine()->name()) + ".js" : pre);
   else if (sc == "player-cached" && a.size() > 1) ok = scenarioPlayerCached(opt, a[1]);
+  else if (sc == "player-slim" && a.size() > 1) ok = scenarioPlayerSlim(opt, a[1], pre.empty() ? "build/work/native-slices/player" : pre, false);
+  else if (sc == "player-slim-cached" && a.size() > 1) ok = scenarioPlayerSlim(opt, "", a[1], true);
   else if (sc == "solve" && a.size() > 3) ok = scenarioSolve(opt, a[1], pre.empty() ? a[1] + ".pre.js" : pre, a[1] == "-", a[2], a[3]);
   else if (sc == "player-bc" && a.size() > 2) ok = scenarioPlayerBc(opt, a[1], a[2]);
   else if (sc == "bg" && a.size() > 1) ok = scenarioBg(opt, a[1], live, binds, tokenFile);

@@ -24,5 +24,10 @@ for (const f of readdirSync(dir).filter((x) => x.endsWith(".full.pre.js"))) {
   tpl ||= cur;
 }
 writeFileSync(new URL("./solver-template.json", import.meta.url), JSON.stringify(tpl, null, 1) + "\n");
+// the same text for the native port (harness/native/slicer.h); ordinary escaped literals, so line endings of the
+// checked-out file cannot change the text
+const cstr = (x) => x.split("\n").map((l, i, a) => "  " + JSON.stringify(l + (i < a.length - 1 ? "\n" : ""))).join("\n");
+writeFileSync(new URL("../native/solver_template.inc", import.meta.url), "// Written by harness/slicer/make-template.mjs from the full solver's output. Do not edit.\n" +
+  "static const char* const SOLVER_PREAMBLE =\n" + cstr(tpl.preamble) + ";\nstatic const char* const SOLVER_TAIL =\n" + cstr(tpl.tail) + ";\n");
 console.log(`preamble ${tpl.preamble.length} bytes, tail ${tpl.tail.length} bytes; problems: ${bad}`);
 process.exit(bad ? 1 : 0);

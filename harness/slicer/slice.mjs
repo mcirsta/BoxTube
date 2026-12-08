@@ -7,8 +7,8 @@
 //
 // API:  slicePlayer(playerSource, { entries: ["iQ"], tail: "<solver tail using the entries>", preamble })
 //         -> { code, stats }
-// The entry name and the solver tail come from the full solver for now (see slice-check.mjs); finding the entry
-// without a syntax tree is a separate piece of work.
+// Entry name and solver tail: entry.mjs (token level). slice-check.mjs still takes them from the full solver.
+// Native port of all of this: harness/native/slicer.h (kept byte-identical, see native-check.mjs).
 
 const KW = new Set("break case catch class const continue debugger default delete do else export extends finally for function if import in instanceof let new return super switch this throw try typeof var void while with yield await async of static get set null true false undefined NaN Infinity arguments".split(" "));
 const RE_PREV_KW = new Set("return typeof instanceof in of new delete void throw case do else yield await".split(" "));

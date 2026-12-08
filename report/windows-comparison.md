@@ -126,7 +126,7 @@ Independently, playback is achievable without a PO token through clients that ha
 - **Next experiment with the largest payoff?** The PO-token gap is closed on Windows (§4). Next: the ARM32 QEMU user-mode run of QuickJS-NG and Escargot to replace the memory/time estimates with measurements.
 
 ## 7. Open items
-- Player cost: a token-scan slicer (no syntax tree) cuts the player to a 28-175 KB file that loads in 3-17 ms at under 6 MB peak on QuickJS-NG i686, same answers as the full solver on all ten fixture players; see `report/notes-player-slicing.md`. The scan itself still runs in Node; native port and its cost not measured yet.
+- Player cost: a token-scan slicer (no syntax tree) cuts the player to a 28-175 KB file that loads in 3-17 ms at under 6 MB peak on QuickJS-NG i686, same answers as the full solver on all ten fixture players; see `report/notes-player-slicing.md`. Native C++ port in the harness (`player-slim`): first sight of a player 0.44-0.56 s at 42-48 MB peak (was 8-12 s, 125-146 MB), later starts 10-24 ms at 2-4 MB (was 0.45-0.57 s, 59-73 MB); output byte-identical to the prototype. ARM32 not measured.
 
 - PO token: two failed checks remain unidentified (zero margin before refusal); on TV the `att/get`/`att/log` flow was not needed and not tried, and tolerance of "pending" beyond a minute is unmeasured; summer-time zone names untested on QuickJS-NG (its Windows build reports the same UTC offset in January and July).
 - JSC: bytecode cache is not reachable from the C API (needs a C++ host using internals) [S]; x64 C-loop not run through the harness; ICU data trimming not attempted.

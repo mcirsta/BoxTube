@@ -96,24 +96,54 @@ Other 32-bit engines, player 05692067 (`main` / `tcl` / `tv`), slim file versus 
 Hermes could only use this with a different stub mechanism (it cannot compile a body in the wrapper's scope). Not
 pursued.
 
-## What a device would do [I]
+## Native port: the whole flow on the device side [M]
 
-First time a player version is seen (once per player update, result cached on disk):
-1. native token scan of the player -> entry call + lazy file,
-2. load the lazy file, solve one `n` and one signature (measured above: 220-335 ms, 26-33 MB peak on this PC),
-3. native emit of the slim file from the recorded set; store it.
+`harness/native/slicer.h` is a C++ port of the scan, the entry detection and both emitters (about 400 lines, adds
+127 KB to the i686 harness exe). Harness scenario `player-slim <player.js>` runs what a device would run the first
+time it sees a player version; `player-slim-cached <prefix>` is every later start. No solver bundle and no syntax
+tree are loaded in either.
 
-Every later start: load the slim file (3-17 ms, under 6 MB here).
+1. read the player, native token scan (entry call, statements, function bodies),
+2. emit the lazy file, boot the engine, load it, solve one `n` and one signature, read back which bodies ran,
+3. emit the slim file and store it,
+4. (later starts) boot, load the slim file, solve.
+
+`node harness/slicer/native-check.mjs` (QuickJS-NG, i686; raw rows in `results/2026-12-08/player-slim-native.jsonl`).
+"vs prototype" compares the files the native code wrote with the JavaScript prototype's, byte for byte.
+"first run total" is steps 1-3 including file reads and engine boot; peaks are private bytes of the whole process.
+
+| player | entry | scan ms | lazy emit ms | lazy load ms | record ms | slim emit ms | first run total ms | first run peak MB | lazy file vs prototype | slim file vs prototype | cached: boot+load ms | cached: first n ms | cached: peak MB | ok |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| 05692067-es6 | jw( (direct) | 77.3 | 15.2 | 347.9 | 9.1 | 69.5 | 564.8 | 48.3 | identical | identical | 10.1 | 4.8 | 2.2 | yes |
+| 05692067-main | aQ( (direct) | 82.3 | 23.6 | 252.2 | 8.7 | 80.7 | 489.7 | 43.8 | identical | identical | 10.1 | 4.8 | 2.1 | yes |
+| 05692067-tcl | tj(57 | 95.8 | 24.8 | 253.1 | 21.8 | 83.8 | 527.8 | 48.3 | identical | identical | 23.1 | 11.4 | 4.1 | yes |
+| 05692067-tv | QQ( (direct) | 77.1 | 19.8 | 244.7 | 4.9 | 65.3 | 450.8 | 42.3 | identical | identical | 11.9 | 2.5 | 2.0 | yes |
+| 05692067-tv_es6 | AV( (direct) | 57.9 | 14.7 | 337.9 | 5.6 | 62.2 | 520.7 | 44.7 | identical | identical | 10.9 | 2.5 | 1.9 | yes |
+| 3661b2b3-es6 | Vl( (direct) | 68.6 | 15.5 | 350.1 | 10.7 | 69.8 | 566.3 | 48.5 | identical | identical | 9.8 | 5.8 | 2.9 | yes |
+| 3661b2b3-main | iQ( (direct) | 81.8 | 24.2 | 252.3 | 10.7 | 81.8 | 493.0 | 43.4 | identical | identical | 10.1 | 5.9 | 3.0 | yes |
+| 3661b2b3-tcl | Qb(61 | 95.7 | 25.0 | 252.9 | 20.4 | 84.3 | 523.2 | 47.7 | identical | identical | 19.1 | 10.7 | 3.6 | yes |
+| 3661b2b3-tv | PQ( (direct) | 66.8 | 19.7 | 246.3 | 6.2 | 65.7 | 443.6 | 41.9 | identical | identical | 12.4 | 3.5 | 3.0 | yes |
+| 3661b2b3-tv_es6 | yV( (direct) | 57.8 | 14.8 | 338.9 | 6.1 | 60.6 | 520.5 | 45.0 | identical | identical | 11.3 | 3.5 | 2.8 | yes |
+
+For comparison, the path used until now, same machine, same engine, `tcl` player: AST preprocess 12.4 s (7.9 s on
+`main` in an earlier, quieter run) with a 146 MB peak, then 0.45-0.57 s and 59-73 MB on every later start.
+
+Where the first-run time goes: about half is the engine parsing the lazy file's skeleton (stubs plus the statements
+that are not functions; more on `es6` players because classes stay eager), a third is the two native passes.
+Where the first-run memory goes: about 20 MB is the token array and analysis held by the scanner while the engine
+(about 25 MB) loads the lazy file. Dropping the scanner before the engine starts and scanning again afterwards
+would trade roughly 80 ms for roughly 15 MB; not done.
 
 Safety net: a slim file never returns a wrong answer by omission - a function that was cut throws
 `lazy player: a function that was trimmed away got called`, at which point the device falls back to the lazy file
-(which contains everything) and re-records.
+(which contains everything) and records again. That fallback is described, not implemented, in the harness.
 
 ## Limits and open items
 
-- [N] The scan runs in Node here. Its native cost (time and memory on i686, later ARM32) is not measured yet; the
-  native port is the next step.
-- [N] ARM32 numbers. Everything above is this x86 PC.
+- [N] Only QuickJS-NG was run through the native `player-slim` scenario. The slim files themselves were loaded in
+  Escargot and JavaScriptCore (table above); the native scan does not depend on the engine.
+- [N] ARM32 numbers. Everything above is this x86 PC. The scan is plain byte loops and hash tables, so it should
+  scale with CPU speed like any native code; the lazy load scales like the engine's parser.
 - [I] Entry detection copies the AST solver's current heuristics. When YouTube changes the player shape both need
   updating; the text version is as brittle as the tree version, not more robust.
 - The recorded set comes from one `n` and one signature. 36 further challenges hit nothing new on any player, but
