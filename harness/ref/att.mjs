@@ -18,7 +18,7 @@ const arg = (k, d) => { const i = args.indexOf("--" + k); return i >= 0 ? args[i
 const flag = (k) => args.includes("--" + k);
 const extras = args.flatMap((a, i) => (a === "--extra" ? [args[i + 1]] : []));
 const video = arg("video", "aqz-KE-bpKQ"), waitMs = +arg("wait", "0"), runs = +arg("n", "1");
-export const UA_WEB = process.env.BT_UA || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
+export const UA_WEB = process.env.BT_UA || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 
 export function parsePage(page) {
   const cfg = {};

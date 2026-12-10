@@ -73,9 +73,24 @@
   }
   patchDate(Date);
   function tag(o, name) { if (typeof Symbol === "function" && Symbol.toStringTag) Object.defineProperty(o, Symbol.toStringTag, { value: name, configurable: true }); return o; }
+  // the shim's own child list of a node (an Array); text nodes are plain objects
+  function kids(n) { var r = S(n); return r ? r.st.children || [] : n.children || []; }
+  // What a property hands out for an internal Array where Chrome has a list object (childNodes, children, scripts):
+  // the program tells arrays from objects when it asks for a property's type.
+  var listViews = typeof WeakMap === "function" ? new WeakMap() : null, listProto = {};
+  listProto.item = function (i) { return this[i] === undefined ? null : this[i]; };
+  ["forEach", "indexOf", "slice", "map", "filter", "some", "every", "push", "splice"].forEach(function (m) { Object.defineProperty(listProto, m, { value: function () { return Array.prototype[m].apply(this, arguments); }, enumerable: false, configurable: true, writable: true }); });
+  function listView(a) {
+    var v = listViews && listViews.get(a), i;
+    if (!v) { v = Object.create(listProto); Object.defineProperty(v, "length", { value: 0, writable: true, enumerable: false, configurable: true }); if (listViews) listViews.set(a, v); }
+    for (i = a.length; i < v.length; i++) delete v[i];
+    for (i = 0; i < a.length; i++) v[i] = a[i];
+    v.length = a.length; return v;
+  }
+  function attrOut(self, cls, k, v) { return IF && v !== null && typeof v === "object" && Array.isArray(v) && ifTypeOf(cls, k) === "o" ? listView(v) : v; }
   function defAttr(p, cls, k, dflt) {
     Object.defineProperty(p, k, { enumerable: true, configurable: true,
-      get: nat(function () { var r = S(this); if (!r || r.b[cls] !== true) throw illegal(); return k in r.st ? r.st[k] : dflt; }, "get " + k),
+      get: nat(function () { var r = S(this); if (!r || r.b[cls] !== true) throw illegal(); return k in r.st ? attrOut(this, cls, k, r.st[k]) : dflt === null && IF ? ifDefault(ifTypeOf(cls, k), this, k) : dflt; }, "get " + k),
       set: nat(function (v) { var r = S(this); if (!r || r.b[cls] !== true) throw illegal(); r.st[k] = v; }, "set " + k) });
   }
   function defMethod(p, cls, k, impl) { p[k] = nat(function () { if (!branded(this, cls)) throw illegal(); return impl.apply(this, arguments); }, k); }
@@ -99,6 +114,7 @@
         }
         var C = nat(function () { throw new TypeError("Illegal constructor"); }, cls);
         C.prototype = p; p.constructor = C; tag(p, cls); g[cls] = g[cls] || C; protos[cls] = p;
+        if (ifReady) { try { iface(cls); } catch (e) { __touch("iface align failed " + cls); } }
       }
       parent = protos[cls];
     }
@@ -110,7 +126,10 @@
 
   // ---- CSSStyleDeclaration ----
   var styleProto = {};
-  DATA.css.forEach(function (k) { styleProto[k] = ""; });
+  // Chrome's own names of an element's style when dom-ifaces.js has them (jsdom's list is older and shorter)
+  var cssIF = g.__DOM_IFACES && typeof g.__DOM_IFACES.css === "string" && !g.__BT_NO_IFACES ? g.__DOM_IFACES.css.split(",") : null;
+  if (cssIF) cssIF.forEach(function (e) { if (e.charAt(e.length - 2) !== "~") styleProto[e] = ""; });
+  else DATA.css.forEach(function (k) { styleProto[k] = ""; });
   function camel(s) { return String(s).replace(/^-/, "").replace(/-([a-z])/g, function (_, c) { return c.toUpperCase(); }); }
   styleProto.getPropertyValue = function (n) { var v = this[camel(n)]; return typeof v === "string" ? v : ""; };
   styleProto.getPropertyPriority = function () { return ""; };
@@ -160,21 +179,56 @@
   function ifRec(name) {
     var i = ifAt[name]; if (i === undefined) return null;
     var e = IF.d.indexOf("\n", i), f = IF.d.slice(i, e < 0 ? IF.d.length : e).split("|");
+    if (f[1].charAt(0) === "=") return { alias: f[1].slice(1) };     // a second name for another constructor (webkitURL)
     return { x: f[1], t: f[2] === "" ? name : f[2] === "-" ? null : f[2], s: f[3] ? f[3].split(",") : [], p: f[4] ? f[4].split(",") : [] };
   }
   // true when the top window holds a real constructor under this name (a lazy entry is not one; reading it would build it)
   function ifHas(name) { var d = Object.getOwnPropertyDescriptor(g, name); return !!d && typeof d.value === "function"; }
-  function ifName(m) { var q = m.indexOf("="); return q < 0 ? m.slice(1) : m.slice(1, q); }
+  function ifName(m) { var q = m.indexOf("="); if (q >= 0) return m.slice(1, q); return m.charAt(m.length - 2) === "~" ? m.slice(1, -2) : m.slice(1); }
+  // The program asks for the type of a few properties per challenge (an <img>, a style, a mouse event, window, screen,
+  // history; different ones each time) and folds the answers into the key its own bytecode is decrypted with. One
+  // wrong type and it stops before its checks: no integrity token (about 1 challenge in 12 before this, measured
+  // 2026-12-10). So a member the shim has no implementation for answers with a value of the type Chrome has there.
+  var ifObjs = typeof WeakMap === "function" ? new WeakMap() : null, ifTypes = Object.create(null), ifReady = false;
+  // type code of an accessor's value on a fresh instance ("0" = null), looked up on the interface and its parents
+  function ifTypeOf(cls, k) {
+    for (var c = cls, r; c && (r = ifAt && ifRec(c)) && !r.alias; c = r.x) {
+      var t = ifTypes[c];
+      if (!t) { t = ifTypes[c] = Object.create(null); for (var i = 0; i < r.p.length; i++) { var m = r.p[i], ch = m.charAt(0); if (ch === "g" || ch === "a") t[ifName(m)] = m.charAt(m.length - 2) === "~" ? m.charAt(m.length - 1) : "0"; } }
+      if (k in t) return t[k];
+    }
+    return "0";
+  }
+  // A hand-built object (screen, history, location, performance, the window itself): every member Chrome's interfaces
+  // have and it lacks is added to the object with a value of Chrome's type.
+  function ifComplete(o, chain) {
+    for (var c = 0; c < chain.length; c++) {
+      var r = ifRec(chain[c]); if (!r || r.alias) continue;
+      for (var i = 0; i < r.p.length; i++) {
+        var m = r.p[i], kind = m.charAt(0), n = ifName(m), q = m.indexOf("=");
+        if (n === "constructor" || n in o) continue;
+        var v = kind === "f" ? nat(function () {}, n) : kind === "v" ? (q < 0 ? null : JSON.parse(m.slice(q + 1))) : ifDefault(m.charAt(m.length - 2) === "~" ? m.charAt(m.length - 1) : "0", o, n);
+        try { Object.defineProperty(o, n, { value: v, writable: true, configurable: true, enumerable: kind !== "f" }); } catch (e) {}
+      }
+    }
+  }
+  function ifDefault(code, self, n) {
+    if (code === "s") return ""; if (code === "n") return 0; if (code === "b") return false; if (code === "u") return undefined;
+    if (code !== "o" && code !== "a") return null;
+    var m = ifObjs && self !== null && typeof self === "object" ? ifObjs.get(self) : null;
+    if (!m) { m = {}; if (ifObjs && self !== null && typeof self === "object") ifObjs.set(self, m); }
+    return m[n] || (m[n] = code === "a" ? [] : {});
+  }
   function ifIsBuiltin(name) { return ifRealm ? ifRealm[name] === true : ES_BUILTIN.test(name); }
   // One member the shim has no implementation for. On the prototype itself (or no receiver) it throws like a WebIDL
   // member; on an instance it does nothing. mode: 0 new interface, 1 interface the shim implements, 2 static.
   function ifMember(o, cls, m, mode) {
-    var kind = m.charAt(0), n = ifName(m), q = m.indexOf("=");
+    var kind = m.charAt(0), n = ifName(m), q = m.indexOf("="), code = q < 0 && m.charAt(m.length - 2) === "~" ? m.charAt(m.length - 1) : "0";
     function check(self) { if (mode !== 2 && (self === o || self === null || self === undefined)) throw illegal(); __touch("stub " + cls + "." + n); }
     if (kind === "v") Object.defineProperty(o, n, q < 0 ? { value: null, writable: true, enumerable: false, configurable: true } : { value: JSON.parse(m.slice(q + 1)), writable: false, enumerable: true, configurable: false });
     else if (kind === "f") Object.defineProperty(o, n, { value: nat(function () { check(this); }, n), writable: true, enumerable: true, configurable: true });
     else Object.defineProperty(o, n, { enumerable: true, configurable: true,
-      get: nat(function () { check(this); return null; }, "get " + n),
+      get: nat(function () { check(this); return ifDefault(code, this, n); }, "get " + n),
       // a class the shim implements may assign the name on its instances (this.encoding = ...): keep that working
       set: kind === "a" ? nat(function () { check(this); }, "set " + n) : mode === 1 ? nat(function (v) { check(this); Object.defineProperty(this, n, { value: v, writable: true, enumerable: true, configurable: true }); }, "set " + n) : undefined });
   }
@@ -185,6 +239,15 @@
     else Object.defineProperty(p, n, { enumerable: true, configurable: true,
       get: nat(function () { if (this === p || this === null || this === undefined) throw illegal(); return Reflect.get(up, n, this); }, "get " + n),
       set: nat(function (v) { if (this === p || this === null || this === undefined) throw illegal(); Reflect.set(up, n, v, this); }, "set " + n) });
+  }
+  // One member on a parent interface, two behaviours: instances of cls use mine, all others the parent's.
+  function ifBoth(cls, mine, theirs, n) {
+    function pick(self) { return branded(self, cls) ? mine : theirs; }
+    if (typeof mine.value === "function" && typeof theirs.value === "function") return { value: nat(function () { return pick(this).value.apply(this, arguments); }, n), writable: true, enumerable: theirs.enumerable, configurable: true };
+    if (!mine.get || !theirs.get) return theirs;
+    return { enumerable: theirs.enumerable, configurable: true,
+      get: nat(function () { return pick(this).get.call(this); }, "get " + n),
+      set: mine.set || theirs.set ? nat(function (v) { var d = pick(this); if (d.set) d.set.call(this, v); }, "set " + n) : undefined };
   }
   function ifStatics(C, cls, rec) { for (var i = 0; i < rec.s.length; i++) { if (!hasOwn.call(C, ifName(rec.s[i]))) { try { ifMember(C, cls, rec.s[i], 2); } catch (e) {} } } }
   // Gives an existing prototype Chrome's own names in Chrome's order. builtin: an engine built-in of the second realm.
@@ -212,6 +275,10 @@
         // a name that only jsdom's surface (dom-data.js) has, such as ontouchstart or audioTracks: Chrome has none
         if (!found && DATA.classes[cls] && hasOwn.call(DATA.classes[cls], n)) continue;
       }
+      if (target !== p && hasOwn.call(target, n)) {          // the parent already answers for every subclass: this class keeps its own behaviour
+        try { Object.defineProperty(target, n, ifBoth(cls, have[n], Object.getOwnPropertyDescriptor(target, n), n)); } catch (e) {}
+        continue;
+      }
       try { Object.defineProperty(target, n, have[n]); } catch (e) { Object.defineProperty(p, n, have[n]); }
     }
     if (!builtin && rec.t && typeof Symbol === "function" && Symbol.toStringTag && !hasOwn.call(p, Symbol.toStringTag)) tag(p, rec.t);
@@ -220,6 +287,7 @@
   function iface(name) {
     if (ifMade[name]) return ifMade[name];
     var rec = ifRec(name), C;
+    if (rec && rec.alias) return (ifMade[name] = iface(rec.alias));
     if (ifHas(name)) {
       C = ifMade[name] = g[name];
       if (rec && !ifIsBuiltin(name)) ifAlign(name, rec, C, false);
@@ -245,7 +313,7 @@
     if (!ifRealm && real) { ifRealm = Object.create(null); Object.getOwnPropertyNames(cw).forEach(function (k) { ifRealm[k] = true; }); }
     ifNames.forEach(function (nm) {
       if (hasOwn.call(cw, nm)) {
-        if (real && !g.__BT_NO_IFACE_BUILTINS && typeof cw[nm] === "function") { try { ifAlign(nm, ifRec(nm), cw[nm], true); } catch (e) { __touch("iface align failed " + nm); } }
+        if (real && !g.__BT_NO_IFACE_BUILTINS && typeof cw[nm] === "function" && !ifRec(nm).alias) { try { ifAlign(nm, ifRec(nm), cw[nm], true); } catch (e) { __touch("iface align failed " + nm); } }
         else if (!real && !ifIsBuiltin(nm)) iface(nm);
         return;
       }
@@ -260,7 +328,24 @@
       set: function (v) { Object.defineProperty(w, nm, { value: v, writable: true, configurable: true, enumerable: false }); } });
   }
   // The top window has the same constructors (measured: one byte better on some challenges than the iframe alone).
-  function ifTop() { ifIndex(); ifNames.forEach(function (nm) { if (!hasOwn.call(g, nm)) ifLazy(g, nm); }); }
+  function ifTop() {
+    ifIndex(); ifNames.forEach(function (nm) { if (!hasOwn.call(g, nm)) ifLazy(g, nm); });
+    // classes the shim built while loading get Chrome's names now, not only when an iframe is created: the program
+    // also asks about fresh elements, events and the document of the top window
+    Object.keys(protos).forEach(function (cls) { try { iface(cls); } catch (e) { __touch("iface align failed " + cls); } });
+    ifReady = true;
+    ifComplete(g, ["Window", "EventTarget"]);
+    if (g.screen && typeof g.screen === "object") ifComplete(g.screen, ["Screen", "EventTarget"]);
+    if (g.history && typeof g.history === "object") ifComplete(g.history, ["History"]);
+    if (g.location && typeof g.location === "object") { ifComplete(g.location, ["Location"]); ["assign", "reload", "replace"].forEach(function (n) { if (!(n in g.location)) g.location[n] = nat(function () {}, n); }); }
+    if (g.performance && typeof g.performance === "object") ifComplete(g.performance, ["Performance", "EventTarget"]);
+    // every other own property Chrome's window has (onclick, scrollX, CSS, ...), with a value of Chrome's type
+    if (typeof IF.win === "string") IF.win.split(",").forEach(function (e) {
+      var t = e.charAt(e.length - 2) === "~" ? e.charAt(e.length - 1) : "f", nm = t === "f" && e.charAt(e.length - 2) !== "~" ? e : e.slice(0, -2);
+      if (nm in g || t === "u" || t === "X") return;
+      Object.defineProperty(g, nm, { value: t === "f" ? nat(function () {}, nm) : t === "o" ? {} : ifDefault(t, null, nm), writable: true, configurable: true, enumerable: t !== "f" });
+    });
+  }
   function connect(n, on) {
     n.isConnected = on;
     if (n.tagName === "IFRAME") {
@@ -281,19 +366,19 @@
         setv(n, "HTMLIFrameElement", "contentWindow", P("iframe.contentWindow", cw)); setv(n, "HTMLIFrameElement", "contentDocument", doc);
       } else if (!on) { setv(n, "HTMLIFrameElement", "contentWindow", null); setv(n, "HTMLIFrameElement", "contentDocument", null); }
     }
-    for (var i = 0; i < n.children.length; i++) connect(n.children[i], on);
+    for (var k = kids(n), i = 0; i < k.length; i++) connect(k[i], on);
   }
   def("Node", "appendChild", function (c) {
     __touch("Node.appendChild"); if (c.parentNode) c.parentNode.removeChild(c);
-    this.children.push(c); c.parentNode = this; c.parentElement = this.nodeType === 1 ? this : null; connect(c, this.isConnected || this === doc); return c;
+    kids(this).push(c); c.parentNode = this; c.parentElement = this.nodeType === 1 ? this : null; connect(c, this.isConnected || this === doc); return c;
   });
   def("Node", "removeChild", function (c) {
-    __touch("Node.removeChild"); var i = this.children.indexOf(c); if (i < 0) throw new Error("NotFoundError");
-    this.children.splice(i, 1); c.parentNode = null; c.parentElement = null; connect(c, false); return c;
+    __touch("Node.removeChild"); var i = kids(this).indexOf(c); if (i < 0) throw new Error("NotFoundError");
+    kids(this).splice(i, 1); c.parentNode = null; c.parentElement = null; connect(c, false); return c;
   });
   def("Node", "insertBefore", function (c) { return this.appendChild(c); });
   def("Node", "contains", function (c) { for (; c; c = c.parentNode) if (c === this) return true; return false; });
-  def("Node", "hasChildNodes", function () { return this.children.length > 0; });
+  def("Node", "hasChildNodes", function () { return kids(this).length > 0; });
   def("Node", "normalize", function () {});
   def("Node", "cloneNode", function () { return makeElement(this.tagName); });
   def("Node", "getRootNode", function () { var n = this; while (n.parentNode) n = n.parentNode; return n; });
@@ -314,7 +399,7 @@
   def("Element", "querySelector", function () { return null; });
   def("Element", "querySelectorAll", function () { return []; });
   def("Element", "remove", function () { if (this.parentNode) this.parentNode.removeChild(this); });
-  function byTag(root, T, out) { for (var i = 0; i < root.children.length; i++) { var c = root.children[i]; if (T === "*" || c.tagName === T) out.push(c); byTag(c, T, out); } return out; }
+  function byTag(root, T, out) { for (var k = kids(root), i = 0; i < k.length; i++) { var c = k[i]; if (T === "*" || c.tagName === T) out.push(c); byTag(c, T, out); } return out; }
   def("Element", "getElementsByTagName", function (t) { return byTag(this, String(t).toUpperCase(), []); });
   def("Element", "getElementsByClassName", function () { return []; });
   // Listeners are real: the program sets a.onclick and calls a.click(), and expects the handler to run with a
@@ -382,6 +467,11 @@
   // ---- document ----
   var docChain = ["HTMLDocument"].concat(DATA.documentChain), doc = instance(docChain), docKids = [];
   function dset(k, v) { setv(doc, k in protos.Node ? "Node" : "Document", k, v); }
+  dset("textContent", null);
+  [["Node", "firstChild", "childNodes", 0], ["Node", "lastChild", "childNodes", 1], ["Element", "firstElementChild", "children", 0], ["Element", "lastElementChild", "children", 1], ["Document", "firstElementChild", "children", 0], ["Document", "lastElementChild", "children", 1]].forEach(function (d) {
+    if (!protos[d[0]]) return;
+    Object.defineProperty(protos[d[0]], d[1], { enumerable: true, configurable: true, get: nat(function () { var r = S(this); if (!r) throw illegal(); var k = r.st[d[2]]; return k && k.length ? k[d[3] ? k.length - 1 : 0] : null; }, "get " + d[1]) });
+  });
   dset("nodeType", 9); dset("nodeName", "#document"); dset("children", docKids); dset("childNodes", docKids); dset("parentNode", null);
   dset("ownerDocument", null); dset("isConnected", true); dset("readyState", "complete");
   // The page presents itself as a background tab: document.hidden = true, visibilityState "hidden", no focus, and
@@ -413,7 +503,7 @@
   // the att/log request: a mismatch downgrades the integrity token (measured 2026-12-08). The host must send this
   // exact string as User-Agent; it can override it by defining __BT_UA before this file is loaded.
   // It must be the Chrome version dom-ifaces.js was taken from: the service checks the interface lists against it.
-  var UA = g.__BT_UA || (IF && IF.ua) || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
+  var UA = g.__BT_UA || (IF && IF.ua) || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
   // Chrome's fixed PDF plugin list (5 plugins, 2 MIME types since Chrome 94); an empty list is a classic bot marker.
   var plugins = tag([], "PluginArray"), mimeTypes = tag([], "MimeTypeArray");
   ["application/pdf", "text/pdf"].forEach(function (t) { var m = tag({ type: t, suffixes: "pdf", description: "Portable Document Format" }, "MimeType"); mimeTypes.push(m); mimeTypes[t] = m; });
@@ -422,6 +512,9 @@
   mimeTypes.forEach(function (m) { m.enabledPlugin = plugins[0]; });
   plugins.item = function (i) { return this[i] || null; }; plugins.namedItem = function (n) { return this[n] || null; }; plugins.refresh = function () {};
   mimeTypes.item = function (i) { return this[i] || null; }; mimeTypes.namedItem = function (n) { return this[n] || null; };
+  // PluginArray and MimeTypeArray are list objects, not Arrays (the program tells the two apart)
+  function unArray(a, name) { var o = tag({}, name); Object.keys(a).forEach(function (k) { o[k] = a[k]; }); Object.defineProperty(o, "length", { value: a.length, writable: false, enumerable: false, configurable: true }); return o; }
+  plugins = unArray(plugins, "PluginArray"); mimeTypes = unArray(mimeTypes, "MimeTypeArray");
   var navExtra = { userAgent: UA, appVersion: UA.replace(/^Mozilla./, ""), platform: "Win32", vendor: "Google Inc.", webdriver: false, maxTouchPoints: 0,
     doNotTrack: null, deviceMemory: 8, hardwareConcurrency: 8, pdfViewerEnabled: true, languages: ["en-US", "en"], language: "en-US", plugins: plugins, mimeTypes: mimeTypes };
   Object.keys(navExtra).forEach(function (k) { defAttr(protos.Navigator, "Navigator", k, navExtra[k]); });

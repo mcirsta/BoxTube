@@ -4,13 +4,17 @@
 // every exception thrown inside the BotGuard VM. Compare with `node att.mjs --trace` to see what our shim does
 // differently from a browser.
 // Usage: node chrome-oracle.mjs [--video ID] [--pre file.js] [--chrome path] [--headful] [--no-trace]
+//   --replay dir   run a challenge saved by att-offline.mjs --capture instead of the page's own (with --optrace: compare
+//           build/work/optrace-chrome.json with the shim's trace of the same program); nothing is sent to att/log
+//   --regtrace  with --optrace: also log every VM register write ("mix ... -> r<reg> = value") into the op trace
+//   --pctrace   with --optrace: also log every VM instruction as pc:opcode to build/work/pctrace-chrome.txt
 //   --pre   script evaluated in the page before the interpreter is loaded (degrade the browser toward the shim)
 import { spawn } from "node:child_process";
 import { readFileSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { ROOT } from "./net.mjs";
 import { writeFileSync } from "node:fs";
-import { HELPER, breakpointsFor } from "./optrace-common.mjs";
+import { HELPER, breakpointsFor, pcBreakpoint, writeBreakpoint } from "./optrace-common.mjs";
 
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf("--" + k); return i >= 0 ? args[i + 1] : d; };
@@ -73,7 +77,12 @@ try {
   })()`);
   if (!parsed.hasAtt) throw new Error("no page challenge: " + JSON.stringify(parsed));
   const iu = parsed.iu.startsWith("//") ? "https:" + parsed.iu : parsed.iu;
-  const interp = await (await fetch(iu, { headers: { "user-agent": ua } })).text();
+  let interp;
+  if (arg("replay")) {   // a challenge saved by att-offline.mjs --capture: same program as the shim ran, no att/log afterwards
+    const rd = join(ROOT, arg("replay")), sc = JSON.parse(readFileSync(join(rd, "botguard-challenge.json"), "utf8")), sm = JSON.parse(readFileSync(join(rd, "meta.json"), "utf8"));
+    interp = readFileSync(join(rd, "botguard-interpreter.js"), "utf8");
+    await ev(`__o.att = { bgChallenge: { program: ${JSON.stringify(sc.program)}, globalName: ${JSON.stringify(sc.globalName)} }, challenge: ${JSON.stringify(sm.challenge)} }; true`);
+  } else interp = await (await fetch(iu, { headers: { "user-agent": ua } })).text();
   await ev(`window.yt = window.yt || {}; yt.config_ = Object.assign(yt.config_ || {}, { EVENT_ID: ${flag("no-event-id") ? '""' : "__o.cfg.EVENT_ID"} }); true`);
   for (const p of pres) await ev(p + "\n;true");
   if (arg("eval")) { console.log(JSON.stringify(await ev(readFileSync(arg("eval"), "utf8"), true))); done(0); await sleep(5000); }
@@ -115,8 +124,10 @@ try {
       (async () => {
         try {
           const sid = m.params.data && m.params.data.scriptId;
-          if (m.params.reason === "instrumentation" && sid && !m.params.data.url) {
+          if (m.params.reason === "instrumentation" && sid && (!m.params.data.url || flag("pctrace") || flag("regtrace"))) {
             const r = await P("Debugger.getScriptSource", { scriptId: sid });
+            if (flag("regtrace")) { const wb = writeBreakpoint(r.scriptSource); if (wb) { try { await P("Debugger.setBreakpoint", { location: { scriptId: sid, lineNumber: wb.lineNumber, columnNumber: wb.columnNumber }, condition: wb.condition }); nBp++; } catch (e) {} } }
+            if (flag("pctrace")) { const pb = pcBreakpoint(r.scriptSource, flag("pckey")); if (pb) { try { await P("Debugger.setBreakpoint", { location: { scriptId: sid, lineNumber: pb.lineNumber, columnNumber: pb.columnNumber }, condition: pb.condition }); nBp++; } catch (e) {} } }
             for (const bp of breakpointsFor(r.scriptSource)) { try { await P("Debugger.setBreakpoint", { location: { scriptId: sid, lineNumber: 0, columnNumber: bp.column }, condition: bp.condition }); nBp++; } catch (e) {} }
           }
         } catch (e) {}
@@ -137,6 +148,8 @@ try {
   if (!flag("no-trace")) await P("Debugger.setPauseOnExceptions", { state: "none" });
   if (!snap) throw new Error("no snapshot");
   if (flag("optrace")) { const log = JSON.parse(await ev("__TRLOG()")); writeFileSync(join(ROOT, "build", "work", "optrace-chrome.json"), JSON.stringify(log)); console.log(JSON.stringify({ optrace: log.length, breakpoints: nBp })); await P("Debugger.disable"); }
+  if (flag("pctrace")) writeFileSync(join(ROOT, "build", "work", "pctrace-chrome.txt"), await ev("__TRPCLOG()"));
+  if (arg("replay")) { console.log(JSON.stringify({ replay: arg("replay"), snapshotChars: snap.length })); done(0); await sleep(5000); }
   const out = await ev(`(async function () {
     var c = __o.cfg, r = await fetch("/youtubei/v1/att/log?prettyPrint=false", { method: "POST", credentials: "same-origin",
       headers: { "content-type": "application/json", "x-youtube-client-name": "1", "x-youtube-client-version": c.INNERTUBE_CLIENT_VERSION, "x-goog-eom-visitor-id": c.VISITOR_DATA, "x-youtube-bootstrap-logged-in": "false" },

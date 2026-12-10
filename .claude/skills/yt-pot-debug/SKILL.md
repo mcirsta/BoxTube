@@ -50,14 +50,18 @@ a minute, so a broken token shows up later than on WEB. Check:
 The base64url-decoded length of the integrity token is the server's verdict on the snapshot.
 
 - 60 bytes: clean Chrome. Each failed check adds 2 bytes (3 for a few, e.g. no `window.chrome`); at most three
-  checks are shown; a missing `EVENT_ID` is a separate +2; an interface-fingerprint mismatch adds a single byte.
+  checks are shown; a missing `EVENT_ID` is a separate +2; a wrong or missing interface list among the nine the
+  challenge picks adds 3 (4 or 6 on some challenges).
 - Media servers honoured tokens minted from 60-64 bytes and refused 66+ (measured with degraded real Chrome and
-  with our engines). Since 2026-12-10 our engines grade 60-63 on ordinary challenges (64 before: the interface
-  lists, see section 4). One or two bytes on some challenges are still unexplained.
-- No token at all: hard failure (e.g. `about:blank` location) or the occasional bad run (about 1 in 6).
-- Some challenges grade 64-66 on every engine, V8 included, whatever the shim does. That is the challenge, not a
-  regression. The grade of one challenge is repeatable, and att/log accepts the same challenge again: compare shim
-  variants on the SAME challenge with `node harness/ref/att-ab.mjs --set "" --set "exp.js" [--exe harness.exe]`.
+  with our engines). Since 2026-12-10 (Chrome 159 data with value types) our engines grade 60: 43 of 44 fresh
+  challenges, one 65 of unknown cause, the same on every engine. Real Chrome 159 graded 60 on 8 of 8.
+- No token at all: the program stopped early because a property had the wrong type in the shim (it folds a few
+  typeof answers into its bytecode key), or a hard failure such as an `about:blank` location. It was about one
+  challenge in twelve before the type table; 0 of 44 after.
+- 61, 63-66 or missing tokens coming back means the shim no longer answers like its Chrome: use the
+  `yt-chrome-surface` skill (capture, regenerate, offline self-tests, tracing against real Chrome).
+- The grade of one challenge is repeatable, and att/log accepts the same challenge again: compare shim variants
+  on the SAME challenge with `node harness/ref/att-ab.mjs --set "" --set "exp.js" [--exe harness.exe]`.
 
 A token-shaped string proves nothing, and neither does timedtext accepting it. Only the SABR probe counts:
 `StreamProtectionStatus` 1 OK, 2 pending, 3 required, on a video where enforcement is on (`aqz-KE-bpKQ` was).
@@ -66,7 +70,7 @@ Always run the controls (no token, random, corrupted) in the same session; `acce
 ## 3. Quick health check
 
 ```
-node harness/ref/att.mjs --n 4                                   # V8 + shim: expect mostly 64
+node harness/ref/att.mjs --n 4                                   # V8 + shim: expect 60
 node harness/ref/att.mjs --n 4 --exe build/harness/bt-quickjs-ng-x86.exe
 node harness/ref/chrome-oracle.mjs                               # real Chrome: expect 60 (headless: 62)
 node harness/ref/accept.mjs --exe build/harness/bt-quickjs-ng-x86.exe --client web --out results/<date>/acceptance-engines.jsonl

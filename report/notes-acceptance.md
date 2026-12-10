@@ -408,3 +408,78 @@ grade 65–66 or return no token, as before; the rule "more than 64 bytes → ta
 stays. One day, one IP, one video, logged out.
 
 Raw grades: `results/2026-12-10/iface-ab.jsonl`, `iface-engines.jsonl`, `acceptance-engines.jsonl`.
+
+## 12. The remaining bytes and the missing tokens: aliases and value types; Chrome 159 (2026-12-10) [live]
+
+After §11 two things were open: some challenges graded 61–66 instead of 60, and some returned no token. Both are
+explained and fixed in the shim, and the shim was moved to Chrome 159, which was installed today.
+
+**Result.** Fresh challenges in the V8 reference, logged out, one video:
+
+| Shim | Challenges | 60 | 61 | 63–66 | no token |
+|---|---|---|---|---|---|
+| §11 state, Chrome 158 data | 60 graded | 28 | 25 | 7 | (some; two samplers ran at once, not counted) |
+| + aliases, Chrome 159 data | 20 | 14 | 4 | 0 | 2 |
+| + value types | 20 | 18 | 1 | 0 | 1 |
+| + arrays told from list objects | 44 | 43 | 0 | 1 (a 65) | 0 |
+
+Real Chrome 159 (headful): 60 on 8 of 8 challenges, and 60 on 9 of 9 with WebGL removed, the navigator extras
+removed, or both. So every grade above 60 was the shim's doing, not the challenge's, except possibly the single 65.
+
+**Chrome update.** 158 → 159 changed 16 interfaces, added 4 (WebTransportDatagramsWritable, WebTransportReceiveStream,
+WebTransportSendGroup, WebTransportSendStream) and removed 1 (ProtectedAudience). The shim with 158 data and a 158
+User-Agent graded the same as with 159 data and a 159 User-Agent (159: 60, 60, 61, 63, 61, 61, 60, 61, 61 and one
+missing token, before the fixes below). The update made no measurable difference; both versions are accepted today.
+The shim now carries 159 data and a 159 User-Agent everywhere.
+
+**What is judged per interface.** Per challenge the program samples ten interfaces from the iframe window plus four
+constant ones. Only the first of the ten is picked with Math.random; the other nine are fixed by the challenge and
+judged. On one challenge (base 61): disturbing the name order of any of the nine gave 64 (WebGL2RenderingContext,
+sampled twice: 66); disturbing the random one or the four constant ones changed nothing; two disturbed still gave 64,
+so it is one flag. Moving or dropping a name costs the flag; an extra name at the end, the constructor's length, name
+or statics, enumerability, toStringTag, the prototype chain and the top window did not.
+
+**63/64: aliases.** In every 63/64 trace one judged slot had no getOwnPropertyNames call: the program asked for a
+name the shim's window did not have. The capture had skipped constructors under a second name. Chrome has 11
+(webkitURL, webkitRTCPeerConnection, webkitMediaStream, WebKitMutationObserver, WebKitCSSMatrix, FeaturePolicy and
+five webkitSpeech names); they are now the same function under both names.
+
+**No token and 61: value types.** About one challenge in twelve (2 of 24 saved, then 1 of 40 more) made the program
+stop early in the shim; this repeats offline and the same challenges run to the end in real Chrome. Tracing register
+writes of the same challenge in both showed why: the program evals a few expressions per challenge (an `<img>`, a
+`<div>`'s style, a mouse event, window, screen, history), reads one property of each, takes its type (typeof, with
+"null" for null and "array" for an Array) and folds the answers into the key that decrypts its own bytecode. One
+wrong type and the bytecode decodes wrongly. Found cases: `document.createElement('img').attributes` was null in the
+shim (an object in Chrome); `childNodes` was an Array (a NodeList in Chrome). The same answers also reach the
+server: with the types right, the 61 grades disappeared.
+
+The capture now records the type of every accessor's value on fresh instances (1,336 members of 164 interfaces), the
+top window's 1,246 own names with types and the 750 own names of an element's style. The shim answers unimplemented
+members with a value of Chrome's type, gives the window and the style Chrome's names, and hands out list objects
+where Chrome has NodeList, HTMLCollection, PluginArray or MimeTypeArray.
+
+**Checks.**
+
+| Check | Result |
+|---|---|
+| `type-check.mjs`: type of every property of 17 expressions, shim against Chrome 159 | 5,814 of 5,822 the same (366 wrong before); the 8 left are neighbours of body/html (object in Chrome, null in the shim) and `document.passive_signin` |
+| `att-offline.mjs`: saved challenges that run to the end, with and without a second realm | 64 of 64 (22 of 24 before) |
+| Same challenge on V8, QuickJS-NG x86/x64, Escargot x86/x64, JSC cloop x86 | 6 challenges, all 60 on all six |
+| Same challenge on V8 and JSC JIT x64 | 4 challenges, all 60 |
+| Media servers, WEB token from QuickJS-NG x86 (grade 60) | OK; no token, random and corrupted tokens were not |
+| Media servers, TV token from QuickJS-NG x86 | OK; the controls were not |
+
+Cost on QuickJS-NG i686 in the accepted WEB run: challenge init 360 ms, peak 7.9 MiB (366 ms and 7.9 MiB in the
+same probe before the change). `dom-ifaces.js` grew from 176 KB to 210 KB.
+
+**Open.** One challenge in 44 graded 65, on V8 and on JavaScriptCore alike; cause unknown, and the challenge was not
+kept. Eight property types still differ (above). The rule "more than 64 bytes or no token → take a fresh challenge"
+stays as a safety net. One day, one IP, one video, logged out; live acceptance was probed on QuickJS-NG x86 only.
+
+The first seven rows of `types-engines-ab.jsonl` show grade 0 for JSC JIT x64: the wrong DLL directory was on PATH
+and the program never started. The last four rows are the valid ones.
+
+Tools: `harness/ref/att-sample.mjs`, `att-perturb.mjs`, `att-offline.mjs`, `type-check.mjs`;
+`chrome-oracle.mjs --replay/--regtrace/--pctrace`. Procedure: skill `yt-chrome-surface`.
+Raw rows: `results/2026-12-10/iface-sample*.jsonl`, `iface-perturb.jsonl`, `chrome159-degrade.jsonl`,
+`types-engines-ab.jsonl`, `acceptance-engines.jsonl`.
