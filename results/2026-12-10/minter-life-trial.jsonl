@@ -1,0 +1,3 @@
+{"when":"2026-12-10T17:47:33.795Z","stage":"t0","ok":true,"video":"aqz-KE-bpKQ","other":"jNQXAC9IVRw","grades":[60],"itBytes":60,"ttlSecs":43200,"mintRefreshThreshold":100,"potChars":116}
+{"when":"2026-12-10T17:47:33.952Z","stage":"restart_mint","ok":true,"potChars":116,"note":null}
+{"when":"2026-12-10T17:47:49.375Z","stage":"probe","ageMin":0,"mintErr":null,"err":null,"fresh_grade":60,"no_token":"ATTESTATION_PENDING,ATTESTATION_PENDING,ATTESTATION_PENDING,ATTESTATION_PENDING,ATTESTATION_REQUIRED","fresh":"OK,OK","t0":"OK,OK","now":"OK,OK","other_video_token":"ATTESTATION_PENDING,ATTESTATION_PENDING,ATTESTATION_PENDING","restart":"OK,OK","corrupted":"ATTESTATION_PENDING,ATTESTATION_PENDING,ATTESTATION_PENDING,ATTESTATION_PENDING,ATTESTATION_REQUIRED"}

@@ -75,12 +75,12 @@ export async function attMint({ video, pg, dir, dom = ["dom-data.js", "dom-iface
   const snap = (await rt.run(`att_snapshot(${JSON.stringify(JSON.stringify({ e: "ENGAGEMENT_TYPE_INTEGRITY_GENERATION", c: pg.att.challenge }))})`)).value;
   if (trace) trace.stop();
   const r = await fetch("https://www.youtube.com/youtubei/v1/att/log?prettyPrint=false", { method: "POST", body: rq.pre + JSON.stringify(snap) + rq.post, headers: { ...rq.headers, "user-agent": UA_WEB } });
-  const it = (await r.json()).integrityToken?.integrityToken;
-  const info = { itBytes: it ? Buffer.from(it.replace(/-/g, "+").replace(/_/g, "/").replace(/[.]/g, "="), "base64").length : 0, eventId, snapshotChars: snap.length, snapshotIsError: !snap.startsWith("$"), http: r.status, integrityChars: it ? it.length : 0, browserGrade: !!it && it.length === 80 };
+  const ij = (await r.json()).integrityToken || {}, it = ij.integrityToken;
+  const info = { ttlSecs: ij.estimatedTtlSecs ?? null, mintRefreshThreshold: ij.mintRefreshThreshold ?? null, itBytes: it ? Buffer.from(it.replace(/-/g, "+").replace(/_/g, "/").replace(/[.]/g, "="), "base64").length : 0, eventId, snapshotChars: snap.length, snapshotIsError: !snap.startsWith("$"), http: r.status, integrityChars: it ? it.length : 0, browserGrade: !!it && it.length === 80 };
   if (!it) return { info, token: null, rt };
   await rt.run(`att_minter(${JSON.stringify(it)})`);
   const token = (await rt.run(`att_mint(${JSON.stringify(video)})`)).value;
-  return { info: { ...info, potChars: token.length }, token, rt };
+  return { info: { ...info, potChars: token.length }, token, rt, it };
 }
 
 /** Exception tracer: every throw (caught or not) while active, with the three innermost frames. */
