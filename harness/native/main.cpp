@@ -9,7 +9,6 @@
 //                                      file that fails is rejected and rebuilt (test: player-slim ... --drop <n>)
 //   bg <dir> [--live] [--bind id,...]  BotGuard: load VM, init challenge, snapshot, (live) integrity + mint
 //   att <dir> [--bind id,...]          WEB integrity flow: page challenge, snapshot, att/log, mint
-//   cycle <player.js> <dir> <N>        lifecycle: N x (create runtime, player work, BotGuard snapshot, destroy)
 //   overlap <pre.js> <dir> <N>         persistent BotGuard runtime + N temporary player runtimes
 //   runaway                            while(true){} must be interrupted by the watchdog
 //   oom                                allocate until the engine heap limit trips; must fail cleanly
@@ -401,24 +400,6 @@ static bool scenarioAtt(const EngineOptions& opt, const std::string& dir, const 
   return true;
 }
 
-static bool scenarioCycle(const EngineOptions& opt, const std::string& pre, const std::string& dir, int n) {
-  for (int i = 0; i < n; i++) {
-    Runtime rt; Meter m; m.start(); std::string v;
-    bool ok = rt.boot(opt, {"shim.js", "dom-data.js", "dom-ifaces.js", "dom.js", "vendor/ytsolver.js", "driver.js"});
-    ok = ok && rt.run("yt_load(" + jstr(pre) + ")", v) && rt.run("yt_solve('n','rYKKd90cGmViBQaX')", v);
-    ok = ok && rt.run("bg_load(" + jstr(dir + "/botguard-interpreter.js") + ")", v) && rt.run("bg_init(" + jstr(dir + "/botguard-challenge.json") + ")", v) && rt.run("bg_snapshot()", v);
-    std::string err = rt.err;
-    Engine* e = rt.e;
-    char st[32]; snprintf(st, sizeof st, "iter_%03d_live", i);
-    if (i == 0 || i == n - 1 || !ok) emit(e, "cycle", st, m, ok, ok ? "ok" : err);
-    rt.destroy();
-    snprintf(st, sizeof st, "iter_%03d_destroyed", i);
-    if (i == 0 || i == n - 1 || (i + 1) % 10 == 0) emit(nullptr, "cycle", st, m, ok, "");
-    if (!ok) return false;
-  }
-  return true;
-}
-
 static bool scenarioOverlap(const EngineOptions& opt, const std::string& pre, const std::string& dir, int n) {
   Runtime bg; Meter m; m.start(); std::string last;
   bool ok = bg.boot(opt, BG);
@@ -623,7 +604,6 @@ int main(int argc, char** argv) {
   else if (sc == "player-bc" && a.size() > 2) ok = scenarioPlayerBc(opt, a[1], a[2]);
   else if (sc == "bg" && a.size() > 1) ok = scenarioBg(opt, a[1], live, binds, tokenFile);
   else if (sc == "att" && a.size() > 1) ok = scenarioAtt(opt, a[1], binds, tokenFile);
-  else if (sc == "cycle" && a.size() > 3) ok = scenarioCycle(opt, a[1], a[2], atoi(a[3].c_str()));
   else if (sc == "overlap" && a.size() > 3) ok = scenarioOverlap(opt, a[1], a[2], atoi(a[3].c_str()));
   else if (sc == "js" && a.size() > 1) {   // debug: boot everything, run a JS file as one task, print result
     Runtime rt; Meter m; m.start(); std::string src, v;

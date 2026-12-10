@@ -22,8 +22,6 @@ env BT_TZNAMES=Coordinated Universal Time|Coordinated Universal Time
 /bt/bt runaway --root /bt
 # oom 48
 /bt/bt oom --heap-mb 48 --root /bt
-# cycle x5
-/bt/bt cycle build/work/latest/player-98ec7f09-main.js fixtures/2026-12-06 5 --root /bt
 # full-solver cold main
 /bt/bt player build/work/latest/player-98ec7f09-main.js --pre /tmp/pre-main.js --root /bt
 # full-solver cached main

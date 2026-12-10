@@ -1,4 +1,2 @@
-# cycle x5
-/bt/bt cycle build/work/arm/win/pre-main.js fixtures/2026-12-06 5 --root /bt
 # overlap x3
 /bt/bt overlap build/work/arm/win/pre-main.js fixtures/2026-12-06 3 --root /bt

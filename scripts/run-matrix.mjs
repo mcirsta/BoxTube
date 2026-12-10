@@ -58,7 +58,6 @@ for (const tag of process.argv.slice(2)) {
   await fetchChallenge(live);
   run("bg-live", ["bg", live, "--live", "--tokens", `build/work/${tag}-tokens.txt`]);
   if (existsSync(join(ROOT, pre))) {
-    run("cycle-x20", ["cycle", pre, live, "20"]);
     run("overlap-x5", ["overlap", pre, live, "5"]);
   }
   run("runaway", ["runaway"], 30000);

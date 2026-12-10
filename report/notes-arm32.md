@@ -41,10 +41,11 @@ The HTTPS request of the att/log step is made by the host through files (`script
 `BT_HTTP_RELAY`); the ARM program computes everything else. In the offline guest the server's recorded answer
 is replayed (`BT_HTTP_REPLAY`).
 
-The legacy `cycle` scenario (full solver and DOM shim in one runtime) fails on ARM **and on Windows** with
-"Illegal constructor at URL": since the interface work of today the shim defines `URL` as a non-constructible
-stub, which the full solver trips over. It does not affect the slim flow or the token flow, which run in
-separate runtimes. Not fixed here.
+The `cycle` scenario (full solver and DOM shim in one runtime, a design since replaced by the slim flow and
+separate runtimes) failed on ARM **and on Windows** with "Illegal constructor at URL": since the interface work
+of today the shim defines `URL` as a non-constructible stub, which the full solver trips over. The scenario was
+retired on 2026-12-10 rather than fixed; `overlap` covers the lifecycle of the current design. The cause remains:
+code that shares a runtime with the DOM shim cannot use `new URL(...)`.
 
 ## Memory in the 256 MB guest [M]
 
@@ -119,4 +120,4 @@ ARM launcher's arguments by mistake.
 - Real hardware and iOS: allocator, memory limits the system enforces on an app, time per instruction. [N]
 - One 63 on ARM where V8 graded 60 (1 of 12 challenges).
 - Escargot and JavaScriptCore on ARM32. [N]
-- The `cycle` scenario regression (both platforms).
+- The shim's `URL` is not constructible (found through the retired `cycle` scenario).
