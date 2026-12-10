@@ -491,6 +491,38 @@ send the first media request before about 4 s after the player response, and tre
 that are a reason to demote the version. What the server actually waits for is not known; the rule is measured on
 one day, one IP, one video, logged out.
 
+## Update 2026-12-10: players that came out after the code was written [M] [L]
+
+Nothing in the slicer was changed for this. Two days after the last code change YouTube served two new player
+versions: `98ec7f09` (timestamp 20794) and `b6fad11a` (20795, seen on one WEB session). The reference solver had
+no new commits (still `5af8de3`, 2026-12-05), so it has no answers for them; the comparison is against our full
+(AST) solver.
+
+| test on 98ec7f09, all 34 build variants the reference's path list knows | result |
+|---|---|
+| Prototype: lazy, trimmed and slim files give the full solver's answers on 37 challenges | 34 of 34 |
+| Native (QuickJS-NG i686): flow passes, files byte-identical to the prototype | 34 of 34 |
+| Same with the strict rules off (`--no-strict`) | 34 of 34 |
+| Strict answer passes the behaviour check; loose search alone finds the same entry; wrong candidates accepted | 34 of 34; 34 of 34; 0 of 244 |
+| Entry form: 26 plain variants / 8 `tcl` variants | direct in all 26 / keyed or global key in all 8 |
+| Slim size: plain variants / `tcl` variants | 30-115 KB / 133 KB - 1.1 MB |
+| First run, median / max; later start, median | 479 ms / 743 ms; 10.5 ms |
+
+Live, logged out, one video, through the player cache, first media request 4.5 s after the player response
+(`results/2026-12-10/latest-live.jsonl`):
+
+| client | player / sts sent | player response | media request |
+|---|---|---|---|
+| `web` | `main` of b6fad11a / 20795 (built) | OK | 206 (unsolved n: 403, unsolved sig: 403) |
+| `tv_samsung` | `main` of 98ec7f09 / 20794 (built) | OK, 27 formats | 206 (403 / 403) |
+| `tv_simply` | `tv` of 98ec7f09 / 20794 (built) | OK, 27 formats | 206 (403 / 403) |
+| `web` | `main` of 28c28ac0 / 20777, now 20 days old | OK | 206 (403 / 403) |
+| `tv_samsung` | `main` of 28c28ac0 / 20777, now 20 days old | OK, 27 formats | 206 (403 / 403) |
+
+Rows: `results/2026-12-10/latest-native-strict.jsonl`, `latest-native-loose.jsonl`, `latest-entry-check.jsonl`.
+The player files themselves are not in the repository (`build/work/latest/`); they can be fetched again from
+`https://www.youtube.com/s/player/98ec7f09/<path>` while YouTube keeps them.
+
 ## Limits and open items
 
 - [N] ARM32 numbers. Everything above is this x86 PC. The scan is plain byte loops and hash tables, so it should
