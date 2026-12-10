@@ -483,3 +483,63 @@ Tools: `harness/ref/att-sample.mjs`, `att-perturb.mjs`, `att-offline.mjs`, `type
 `chrome-oracle.mjs --replay/--regtrace/--pctrace`. Procedure: skill `yt-chrome-surface`.
 Raw rows: `results/2026-12-10/iface-sample*.jsonl`, `iface-perturb.jsonl`, `chrome159-degrade.jsonl`,
 `types-engines-ab.jsonl`, `acceptance-engines.jsonl`.
+
+## 13. The last odd grades: a layout test, and built-ins on engines other than V8 (2026-12-10) [live]
+
+Starting point: about one challenge in fifty graded 61 or 65 in the V8 reference, and the ARM build once graded 63
+where V8 got 60. The challenges had not been kept. Two new instruments made them catchable:
+
+- `harness/ref/att-pair.mjs`: real Chrome (headful, off-screen) and the shim attest the **same** page challenge in
+  the **same** session (`chrome-oracle.mjs --save` hands over ytcfg, cookies and User-Agent). A challenge Chrome
+  itself grades above 60 is the challenge's doing.
+- `att-ab.mjs --keep dir`: challenges on which engines disagree are saved with their session for replays.
+
+**Cause 1, grade 61 on every engine: a layout test.** Some challenges build a tree of nested `<span>`s (inline,
+`margin:8px`, one "X" each), insert it before `document.body`'s first child and read `offsetLeft` of five of them
+through `children`. Traced on one caught challenge (Chrome 60, shim 61 twice): Chrome answered 8, 75, 178, 105, 127;
+the shim answered 0 five times, and built another tree, because `insertBefore` ignored its reference node and
+`children` also listed text nodes. Fixed in `harness/js/dom.js`: `insertBefore` honours the reference node,
+`children` holds elements only, and inline spans get Chrome's layout (measured with
+`harness/js/experiments/oracle/measure-spans.js`: start after the left margin, "X" is 6.2708 px wide in the watch
+page's 10px font, `offsetLeft`/`offsetWidth` rounded, `offsetTop` 0, `offsetHeight` 12, `clientWidth` 0). The
+shim then gives the same five numbers on that challenge, and the challenge re-graded 60.
+Offline check: `node harness/ref/layout-check.mjs` (116 values, 0 different).
+
+**Cause 2, grade 63 on QuickJS-NG only: language built-ins.** The interfaces the program samples include language
+built-ins (String, DataView, Uint8ClampedArray, Iterator, ...). It lists a sampled prototype's own property names
+and uses the name at a challenge-fixed position, so the order has to be Chrome's. V8 has Chrome's order by itself,
+which is why the V8 reference never showed it. QuickJS-NG differed on 18 prototypes (all typed arrays and Array:
+order; Function, Error, ArrayBuffer, Iterator: extra names of its own; its built-in DOMException: order) and on the
+static names of 8 constructors; Escargot differed on a similar set. On 24 fresh challenges QuickJS-NG graded 63 on
+4 where V8 graded 60; the three kept ones sampled Uint8ClampedArray/RegExp/Iterator, Uint8ClampedArray/DataView and
+String/DataView/DOMException. It is not specific to ARM. The earlier statement in the skill `yt-pot-debug` that
+"property order of built-in prototypes" does not matter was wrong for sampled built-ins.
+Fixed in `dom.js` (`ifAlignBuiltin`): engine-only names are removed, configurable members are re-defined in
+Chrome's order, and where a non-configurable property is in the way (`BYTES_PER_ELEMENT`, `prototype`,
+DOMException's constants) the order is recorded and `Object.getOwnPropertyNames` / `Reflect.ownKeys` answer with
+it. On V8 nothing is recorded and the two functions stay untouched.
+Offline check: `node harness/ref/iface-check.mjs --exe <harness>` now gives the same result as V8 (954 same, the 8
+known differences) on QuickJS-NG x86/x64, Escargot x86 and the ARMv7 build.
+
+| Check | Result |
+|---|---|
+| Pairs Chrome / shim (V8), before the layout fix | 48 of 50 at 60/60; one 61/61 (Chrome too); one 60/61 (the layout test) |
+| The caught 60/61 challenge, re-graded with the fix | 60 |
+| Pairs Chrome / shim (V8), after the layout fix | 60 of 60 at 60/60 |
+| V8 vs QuickJS-NG x86, before the built-in fix | 20 of 24 equal; 4 with 60 vs 63 |
+| Three kept 63 challenges on QuickJS-NG x86, re-graded with the fix | 60, 60, 60 (one of them five times: 60 each; previous shim five times: 63 each) |
+| V8, QuickJS-NG x86, x64, Escargot x86, ARMv7 on shared challenges, all fixes | 20 of 20 at 60 on all five |
+| Media servers, token minted by QuickJS-NG x86 and by the ARMv7 build | OK; no token and a corrupted token were not |
+
+Cost on QuickJS-NG i686 (median of five runs on one challenge, previous shim → fixed): boot 35.9 → 38.8 ms,
+challenge init 365 → 365 ms, peak private memory 7.7 → 8.1 MB.
+
+**Still open.** The single 65 (V8 and JavaScriptCore, section 12) did not come back in 110 pairs and 60 engine rows
+and stays unexplained. One challenge in 110 graded 61 in real Chrome too. The eight type differences of section 12
+(children and siblings of `body`/`html`, `document.passive_signin`) are left: they reflect the watch page's own
+content, and none of the traced challenges asked about them. JavaScriptCore was not re-run after these fixes. Two of
+the four first kept challenges were deleted by a mistake in a shell loop before they were replayed. One day, one IP,
+one video, logged out.
+
+Raw rows: `results/2026-12-10/att-pair.jsonl`, `att-pair-fixed.jsonl`, `builtin-engines-ab.jsonl` (its first 30 rows were
+transcribed from console output), `acceptance-engines.jsonl`, `acceptance-arm32.jsonl`.

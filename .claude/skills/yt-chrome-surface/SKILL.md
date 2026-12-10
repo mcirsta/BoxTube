@@ -31,6 +31,14 @@ Reading grades (V8 reference or any engine, they agree):
 - 61: 25 of 60 challenges before the fixes, 4 of 20 with the aliases added, 1 of 20 with the type table, 0 of 44
   once arrays were told apart from list objects. A returning 61 means a type or a name is wrong somewhere; run §3.
 - 63, 64, 66: an interface list or alias is wrong or missing. Run §3, then `att-perturb.mjs` (§4).
+- 63 on a native engine while V8 grades the same challenge 60: a sampled language built-in (String, a typed
+  array, Iterator, the engine's own DOMException, ...) lists its property names in another order than Chrome, or has
+  names of its own. V8 cannot show this. Run `node harness/ref/iface-check.mjs --exe <harness>`; the result must
+  equal the V8 run. The fix lives in `ifAlignBuiltin` / `ifOrderNote` in `harness/js/dom.js`. Expect this after
+  an engine upgrade (new built-in members) as well as after a Chrome upgrade.
+- 61 where real Chrome grades the same challenge 60 (`att-pair.mjs`): a challenge-specific test the shim answers
+  differently. Found so far: the layout test (nested inline spans, `insertBefore`, `children`, `offsetLeft`);
+  `node harness/ref/layout-check.mjs` covers it. About one challenge in a hundred grades 61 in Chrome itself.
 - 65: seen once in 44 after the fixes, on V8 and JavaScriptCore alike; cause unknown.
 - No token: a type probe answered wrongly (§4, "stopped early"), or the request failed.
 - Media servers accepted 60-64 and refused 66+ (2026-12-08). The client rule stays: over 64 bytes or no token →
@@ -141,3 +149,20 @@ interpreter and the breakpoints find nothing, update the patterns in `harness/re
   hand out list objects. Use `kids(node)`.
 - A grade from a single challenge proves little: about one challenge in fifty still grades 65, and before the
   fixes one in five graded 64-68.
+
+## 7. Catching a rare grade (added 2026-12-10)
+
+A grade that shows up once in fifty challenges cannot be studied unless the challenge is kept:
+
+```
+node harness/ref/att-pair.mjs --n 50 --out results/<date>/att-pair.jsonl        # Chrome and shim, same challenge and session
+node harness/ref/att-ab.mjs --n 24 --set "" --exe build/harness/bt-quickjs-ng-x86.exe --keep build/work/kept   # engines; disagreements are kept
+```
+
+A pair's data stays in `build/work/pair/p<id>`; a kept engine disagreement in the `--keep` directory. Copy one to
+`<store>/c001` (add `meta.json` with video, eventId, challenge, ua for a pair) and use `att-offline.mjs --store
+<store> --probes --logs <dir>` and `chrome-oracle.mjs --replay <store>/c001 --optrace --regtrace` to compare the two
+traces of the same program. Compare by value, not by register number, and against a second, ordinary challenge so
+that the differences every challenge has (visible page, real frames, screen size) drop out. A kept challenge can be
+re-graded live for at least an hour: `bt-<engine>.exe att <dir> --bind <video> --root .`. Copy kept challenges
+before experimenting; do not let a script delete inside the keep directory.

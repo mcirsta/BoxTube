@@ -1,0 +1,66 @@
+{"batch":"layout fix only, 5 runs","note":"transcribed from console output","engines":["v8","quickjs-ng-x86","quickjs-ng-x64","escargot-x86","armv7 (relay not running: 0 = no run)"],"row":{"page":0,"grades":[60,60,60,60,0]}}
+{"batch":"layout fix only, 5 runs","note":"transcribed from console output","engines":["v8","quickjs-ng-x86","quickjs-ng-x64","escargot-x86","armv7 (relay not running: 0 = no run)"],"row":{"page":1,"grades":[60,60,60,60,0]}}
+{"batch":"layout fix only, 5 runs","note":"transcribed from console output","engines":["v8","quickjs-ng-x86","quickjs-ng-x64","escargot-x86","armv7 (relay not running: 0 = no run)"],"row":{"page":2,"grades":[60,63,63,60,0]}}
+{"batch":"layout fix only, 5 runs","note":"transcribed from console output","engines":["v8","quickjs-ng-x86","quickjs-ng-x64","escargot-x86","armv7 (relay not running: 0 = no run)"],"row":{"page":3,"grades":[60,60,60,60,0]}}
+{"batch":"layout fix only, 5 runs","note":"transcribed from console output","engines":["v8","quickjs-ng-x86","quickjs-ng-x64","escargot-x86","armv7 (relay not running: 0 = no run)"],"row":{"page":4,"grades":[60,60,60,60,0]}}
+{"batch":"layout fix only, 5 runs","note":"transcribed from console output","engines":["v8","quickjs-ng-x86","quickjs-ng-x64","escargot-x86","armv7 (relay not running: 0 = no run)"],"row":{"page":5,"grades":[60,60,60,60,0]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":0,"grades":[60,63]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":1,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":2,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":3,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":4,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":5,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":6,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":7,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":8,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":9,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":10,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":11,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":12,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":13,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":14,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":15,"grades":[60,63]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":16,"grades":[60,63]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":17,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":18,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":19,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":20,"grades":[60,63]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":21,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":22,"grades":[60,60]}}
+{"batch":"layout fix only, V8 vs quickjs-ng-x86","note":"transcribed from console output; rows 0, 15, 16, 20 were printed, the other 20 were filtered as [60,60]","engines":["v8","quickjs-ng-x86"],"row":{"page":23,"grades":[60,60]}}
+{"batch":"before DOMException fix","row":{"page":0,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":1,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":2,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":3,"grades":[60,63,63,60,63],"kept":"build/work/kept2/k938661952"}}
+{"batch":"before DOMException fix","row":{"page":4,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":5,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":6,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":7,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":8,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":9,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":10,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":11,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":12,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":13,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":14,"grades":[60,60,60,60,60]}}
+{"batch":"before DOMException fix","row":{"page":15,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":0,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":1,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":2,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":3,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":4,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":5,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":6,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":7,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":8,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":9,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":10,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":11,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":12,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":13,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":14,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":15,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":16,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":17,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":18,"grades":[60,60,60,60,60]}}
+{"batch":"all fixes","row":{"page":19,"grades":[60,60,60,60,60]}}

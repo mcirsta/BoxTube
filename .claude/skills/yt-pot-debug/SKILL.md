@@ -128,7 +128,7 @@ then `node harness/ref/gen-dom-ifaces.mjs`, then set the same Chrome version in 
 A User-Agent of one Chrome with the lists of another fails again. If grades return to 64 everywhere, suspect this
 first: Chrome moved on and the service stopped accepting the old version's lists.
 
-What was shown not to matter: engine error-message wording (the program evals seven snippets, see
+What was shown not to matter (except: the property order of language built-ins DOES matter when the program samples one, see skill `yt-chrome-surface`): engine error-message wording (the program evals seven snippets, see
 `experiments/errs.js`, yet QuickJS-NG, Escargot and JSC pass with their own wording); property order of built-in
 prototypes; missing `Intl`/`WebAssembly`; `Error.stack` format; and in Chrome, removing
 `navigator.connection/mediaDevices/keyboard/gpu/userActivation/permissions`, canvas, `performance.memory`,

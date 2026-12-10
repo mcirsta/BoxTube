@@ -87,7 +87,13 @@
     for (i = 0; i < a.length; i++) v[i] = a[i];
     v.length = a.length; return v;
   }
-  function attrOut(self, cls, k, v) { return IF && v !== null && typeof v === "object" && Array.isArray(v) && ifTypeOf(cls, k) === "o" ? listView(v) : v; }
+  var elemLists = typeof WeakMap === "function" ? new WeakMap() : null;
+  function elemsOf(a) {   // the element children of an internal child array, as one stable array per source
+    var e = elemLists && elemLists.get(a), i; if (!e) { e = []; if (elemLists) elemLists.set(a, e); }
+    e.length = 0; for (i = 0; i < a.length; i++) if (a[i] && a[i].nodeType === 1) e.push(a[i]);
+    return e;
+  }
+  function attrOut(self, cls, k, v) { if (k === "children" && Array.isArray(v)) v = elemsOf(v); return IF && v !== null && typeof v === "object" && Array.isArray(v) && ifTypeOf(cls, k) === "o" ? listView(v) : v; }
   function defAttr(p, cls, k, dflt) {
     Object.defineProperty(p, k, { enumerable: true, configurable: true,
       get: nat(function () { var r = S(this); if (!r || r.b[cls] !== true) throw illegal(); return k in r.st ? attrOut(this, cls, k, r.st[k]) : dflt === null && IF ? ifDefault(ifTypeOf(cls, k), this, k) : dflt; }, "get " + k),
@@ -250,8 +256,54 @@
       set: mine.set || theirs.set ? nat(function (v) { var d = pick(this); if (d.set) d.set.call(this, v); }, "set " + n) : undefined };
   }
   function ifStatics(C, cls, rec) { for (var i = 0; i < rec.s.length; i++) { if (!hasOwn.call(C, ifName(rec.s[i]))) { try { ifMember(C, cls, rec.s[i], 2); } catch (e) {} } } }
+  // Language built-ins of the second realm (Array, Uint8Array, Error, ...): the program lists the own property names
+  // of the interfaces it samples, and these are among them. V8 answers like Chrome by itself; other engines define
+  // the same members in another order and add a few of their own (QuickJS-NG: Function.prototype.fileName,
+  // Error.prototype.stack, ...), which costs one check on each challenge that samples such a built-in (grade 63).
+  // Each object gets Chrome's names in Chrome's order: engine-only names are removed, configurable ones are
+  // re-defined in order, and where a non-configurable property is in the way (BYTES_PER_ELEMENT, prototype) the
+  // order is recorded and Object.getOwnPropertyNames / Reflect.ownKeys answer with it.
+  var ifOrder = typeof WeakMap === "function" ? new WeakMap() : null, ifOrderUsed = false, ifWrappedIn = typeof WeakMap === "function" ? new WeakMap() : null, ifRealms = [];
+  function ifOrderNote(o, exp) { if (!ifOrder) return; ifOrder.set(o, exp); ifOrderUsed = true; ifWrapNames(g); ifRealms.forEach(ifWrapNames); }
+  function ifOrderOwn(o, want, recs, cls, mode) {
+    var names = Object.getOwnPropertyNames(o), have = Object.create(null), wanted = Object.create(null), i, n;
+    for (i = 0; i < names.length; i++) have[names[i]] = Object.getOwnPropertyDescriptor(o, names[i]);
+    for (i = 0; i < want.length; i++) wanted[want[i]] = true;
+    for (i = 0; i < names.length; i++) { n = names[i]; if (!wanted[n] && have[n].configurable) { try { delete o[n]; } catch (e) {} } }
+    for (i = 0; i < want.length; i++) {
+      n = want[i];
+      if (have[n]) { if (have[n].configurable) { try { delete o[n]; Object.defineProperty(o, n, have[n]); } catch (e) {} } }
+      else if (recs[i]) { try { ifMember(o, cls, recs[i], mode); } catch (e) {} }
+    }
+    var now = Object.getOwnPropertyNames(o), exp = want.filter(function (x) { return hasOwn.call(o, x); });
+    if (now.join("\u0001") !== exp.join("\u0001")) ifOrderNote(o, exp);
+  }
+  function ifAlignBuiltin(cls, rec, C) {
+    var p = C.prototype;
+    if (p && (typeof p === "object" || typeof p === "function")) ifOrderOwn(p, rec.p.map(ifName), rec.p, cls, 1);
+    ifOrderOwn(C, ["length", "name", "prototype"].concat(rec.s.map(ifName)), [null, null, null].concat(rec.s), cls, 2);
+  }
+  function ifOrdered(list, o) {
+    var w = o !== null && (typeof o === "object" || typeof o === "function") ? ifOrder.get(o) : undefined, have, out, i;
+    if (!w) return list;
+    have = Object.create(null); out = [];
+    for (i = 0; i < list.length; i++) if (typeof list[i] === "string") have[list[i]] = true;
+    for (i = 0; i < w.length; i++) if (have[w[i]]) out.push(w[i]);
+    for (i = 0; i < list.length; i++) if (typeof list[i] !== "string") out.push(list[i]);
+    return out;
+  }
+  // The two functions that list own names, in one realm, answering with the recorded order. Method shorthand: like
+  // the built-ins they stand in for, they have no prototype property and cannot be constructed.
+  function ifWrapNames(w) {
+    var O = w.Object, R = w.Reflect, names, keys;
+    if (!ifOrder || !O || ifWrappedIn.get(O)) return; ifWrappedIn.set(O, true);
+    names = O.getOwnPropertyNames; keys = R && R.ownKeys;
+    Object.defineProperty(O, "getOwnPropertyNames", { value: nat(({ getOwnPropertyNames(o) { return ifOrdered(names(o), o); } }).getOwnPropertyNames, "getOwnPropertyNames"), writable: true, enumerable: false, configurable: true });
+    if (keys) Object.defineProperty(R, "ownKeys", { value: nat(({ ownKeys(o) { return ifOrdered(keys(o), o); } }).ownKeys, "ownKeys"), writable: true, enumerable: false, configurable: true });
+  }
   // Gives an existing prototype Chrome's own names in Chrome's order. builtin: an engine built-in of the second realm.
   function ifAlign(cls, rec, C, builtin) {
+    if (builtin && !g.__BT_OLD_BUILTIN_ALIGN) return ifAlignBuiltin(cls, rec, C);
     var p = C.prototype; if (!p || (typeof p !== "object" && typeof p !== "function")) return;
     if (!builtin && rec.x) iface(rec.x);                      // parents first: members may move up to them
     var names = Object.getOwnPropertyNames(p), have = {}, want = {}, movable = true, i, n;
@@ -282,6 +334,12 @@
       try { Object.defineProperty(target, n, have[n]); } catch (e) { Object.defineProperty(p, n, have[n]); }
     }
     if (!builtin && rec.t && typeof Symbol === "function" && Symbol.toStringTag && !hasOwn.call(p, Symbol.toStringTag)) tag(p, rec.t);
+    // A class the engine brings itself (QuickJS-NG: DOMException) whose constants cannot be moved: Chrome's names
+    // first and in Chrome's order, then whatever else it has, answered through the name-list functions.
+    var now = Object.getOwnPropertyNames(p), first = [], rest = [];
+    for (i = 0; i < rec.p.length; i++) if (hasOwn.call(p, ifName(rec.p[i]))) first.push(ifName(rec.p[i]));
+    for (i = 0; i < now.length; i++) if (want[now[i]] !== true) rest.push(now[i]);
+    if (now.join("\u0001") !== first.concat(rest).join("\u0001")) ifOrderNote(p, first.concat(rest));
     ifStatics(C, cls, rec);
   }
   function iface(name) {
@@ -320,6 +378,7 @@
       if (ifHas(nm)) { Object.defineProperty(cw, nm, { value: iface(nm), writable: true, configurable: true, enumerable: false }); return; }
       ifLazy(cw, nm);
     });
+    if (real) { ifRealms.push(cw); if (ifOrderUsed) { ifWrapNames(cw); ifWrapNames(g); } }
   }
   // An interface nobody has asked for yet: built on first read, then an ordinary data property like in a browser.
   function ifLazy(w, nm) {
@@ -376,7 +435,12 @@
     __touch("Node.removeChild"); var i = kids(this).indexOf(c); if (i < 0) throw new Error("NotFoundError");
     kids(this).splice(i, 1); c.parentNode = null; c.parentElement = null; connect(c, false); return c;
   });
-  def("Node", "insertBefore", function (c) { return this.appendChild(c); });
+  def("Node", "insertBefore", function (c, ref) {
+    if (ref === null || ref === undefined) return this.appendChild(c);
+    __touch("Node.insertBefore"); if (kids(this).indexOf(ref) < 0) throw new Error("NotFoundError");
+    if (c.parentNode) c.parentNode.removeChild(c);
+    kids(this).splice(kids(this).indexOf(ref), 0, c); c.parentNode = this; c.parentElement = this.nodeType === 1 ? this : null; connect(c, this.isConnected || this === doc); return c;
+  });
   def("Node", "contains", function (c) { for (; c; c = c.parentNode) if (c === this) return true; return false; });
   def("Node", "hasChildNodes", function () { return kids(this).length > 0; });
   def("Node", "normalize", function () {});
@@ -451,8 +515,35 @@
   function px(v) { var m = /^(-?[0-9.]+)px$/.exec(String(v || "")); return m ? parseFloat(m[1]) : NaN; }
   function boxHeight(el) { if (!el.isConnected || !String(el.textContent || "")) return 0; var lh = px(el.style.lineHeight), fs = px(el.style.fontSize); return Math.round(lh === lh ? lh : (fs === fs ? fs : 16) * 1.2); }
   function boxWidth(el) { if (!el.isConnected) return 0; var w = String(el.style.width || ""), fs = px(el.style.fontSize), m; if (px(w) === px(w)) return Math.round(px(w)); if ((m = /^([0-9.]+)ch$/.exec(w))) return Math.round(parseFloat(m[1]) * (fs === fs ? fs : 16) * 0.55); return 0; }
-  ["offsetHeight", "clientHeight", "scrollHeight"].forEach(function (k) { Object.defineProperty(protos.HTMLElement, k, { get: nat(function () { if (!branded(this, "HTMLElement")) throw illegal(); return boxHeight(this); }, "get " + k), enumerable: true, configurable: true }); });
-  ["offsetWidth", "clientWidth", "scrollWidth"].forEach(function (k) { Object.defineProperty(protos.HTMLElement, k, { get: nat(function () { if (!branded(this, "HTMLElement")) throw illegal(); return boxWidth(this); }, "get " + k), enumerable: true, configurable: true }); });
+  // Inline layout, as measured in Chrome 159 on the watch page (harness/js/experiments/oracle/measure-spans.js): a
+  // display:inline element starts after its left margin, text advances by its width, a child's box ends before its
+  // right margin; offsetLeft / offsetWidth are the rounded position / width, offsetTop 0, offsetHeight 12 (10px font),
+  // clientWidth / scrollWidth 0. Only the outermost inline element at the start of its line is modelled.
+  var CHAR_W = { X: 6.270833492279053, m: 8.770833969116211, " ": 2.5 };
+  function textW(t) { var w = 0, i; t = String(t || ""); for (i = 0; i < t.length; i++) w += CHAR_W[t.charAt(i)] || 5.65; return w; }
+  function inlineOf(n) {
+    if (!n || n.nodeType !== 1 || typeof n.getAttribute !== "function") return null;
+    var st = String(n.getAttribute("style") || ""), m;
+    if (!/(^|;)\s*display\s*:\s*inline\s*(!important)?\s*(;|$)/.test(st)) return null;
+    m = /(^|;)\s*margin\s*:\s*([0-9.]+)px/.exec(st);
+    return { margin: m ? parseFloat(m[2]) : 0 };
+  }
+  function inlineBox(el) {
+    if (!el.isConnected || !inlineOf(el)) return null;
+    var top = el, pos = 0, found = null;
+    while (inlineOf(top.parentNode)) top = top.parentNode;
+    (function walk(n) {
+      var inf = inlineOf(n) || { margin: 0 }, k = kids(n), i, L;
+      pos += inf.margin; L = pos;
+      for (i = 0; i < k.length; i++) { if (k[i].nodeType === 3) pos += textW(k[i].data); else if (k[i].nodeType === 1) walk(k[i]); }
+      if (n === el) found = { left: L, width: pos - L };
+      pos += inf.margin;
+    })(top);
+    return found;
+  }
+  ["offsetLeft", "offsetTop"].forEach(function (k) { Object.defineProperty(protos.HTMLElement, k, { get: nat(function () { if (!branded(this, "HTMLElement")) throw illegal(); var b = k === "offsetLeft" && inlineBox(this); return b ? Math.round(b.left) : 0; }, "get " + k), enumerable: true, configurable: true }); });
+  ["offsetHeight", "clientHeight", "scrollHeight"].forEach(function (k) { Object.defineProperty(protos.HTMLElement, k, { get: nat(function () { if (!branded(this, "HTMLElement")) throw illegal(); if (inlineBox(this)) return k === "offsetHeight" ? 12 : 0; return boxHeight(this); }, "get " + k), enumerable: true, configurable: true }); });
+  ["offsetWidth", "clientWidth", "scrollWidth"].forEach(function (k) { Object.defineProperty(protos.HTMLElement, k, { get: nat(function () { if (!branded(this, "HTMLElement")) throw illegal(); var b = inlineBox(this); if (b) return k === "offsetWidth" ? Math.round(b.width) : 0; return boxWidth(this); }, "get " + k), enumerable: true, configurable: true }); });
 
   // ---- events ----
   var evProto = protoFor(DATA.eventChain);
@@ -470,7 +561,7 @@
   dset("textContent", null);
   [["Node", "firstChild", "childNodes", 0], ["Node", "lastChild", "childNodes", 1], ["Element", "firstElementChild", "children", 0], ["Element", "lastElementChild", "children", 1], ["Document", "firstElementChild", "children", 0], ["Document", "lastElementChild", "children", 1]].forEach(function (d) {
     if (!protos[d[0]]) return;
-    Object.defineProperty(protos[d[0]], d[1], { enumerable: true, configurable: true, get: nat(function () { var r = S(this); if (!r) throw illegal(); var k = r.st[d[2]]; return k && k.length ? k[d[3] ? k.length - 1 : 0] : null; }, "get " + d[1]) });
+    Object.defineProperty(protos[d[0]], d[1], { enumerable: true, configurable: true, get: nat(function () { var r = S(this); if (!r) throw illegal(); var k = r.st[d[2]]; if (k && d[2] === "children") k = elemsOf(k); return k && k.length ? k[d[3] ? k.length - 1 : 0] : null; }, "get " + d[1]) });
   });
   dset("nodeType", 9); dset("nodeName", "#document"); dset("children", docKids); dset("childNodes", docKids); dset("parentNode", null);
   dset("ownerDocument", null); dset("isConnected", true); dset("readyState", "complete");

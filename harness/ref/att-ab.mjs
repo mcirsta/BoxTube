@@ -2,9 +2,10 @@
 // experiments loaded. Removes the per-challenge noise of att.mjs --n (the grade depends on the challenge).
 // Usage: node harness/ref/att-ab.mjs [--n pages] [--video ID] --set "a.js,b.js" --set "" ... [--exe harness.exe ...]
 //   --set   one run in the V8 reference with these experiment files ("" = plain shim)
+//   --keep  directory: challenges on which the runs disagree are saved there (page.json, meta.json, att files)
 //   --exe   one run in a native engine harness on the same challenge (repeatable; "wsl:armv7" = the ARM build under QEMU); env BT_EXE_ENV="K=V" is passed on
 import { spawnSync } from "node:child_process";
-import { attMint, attPrepare, watchPage } from "./att.mjs";
+import { attMint, attPrepare, watchPage, UA_WEB } from "./att.mjs";
 import { harnessCmd } from "./net.mjs";
 const args = process.argv.slice(2);
 const arg = (k, d) => { const i = args.indexOf("--" + k); return i >= 0 ? args[i + 1] : d; };
@@ -26,6 +27,14 @@ for (let p = 0; p < +arg("n", "3"); p++) {
     const st = r.stdout.trim().split(/\r?\n/).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
     row.push(st.find((x) => x.stage === "integrity_token")?.integrity_bytes || 0);
   }
-  console.log(JSON.stringify({ page: p, grades: row }));
+  let kept;
+  if (arg("keep") && new Set(row).size > 1) {   // the runs disagree: keep the challenge and its session for a replay
+    kept = arg("keep") + "/k" + String(Date.now()).slice(-9);
+    const { cpSync, writeFileSync, mkdirSync } = await import("node:fs"), { join } = await import("node:path"), { ROOT } = await import("./net.mjs");
+    mkdirSync(join(ROOT, kept), { recursive: true }); await attPrepare({ video, pg, dir: kept });
+    writeFileSync(join(ROOT, kept, "page.json"), JSON.stringify({ ...pg, ua: UA_WEB }));
+    writeFileSync(join(ROOT, kept, "meta.json"), JSON.stringify({ video, eventId: pg.cfg.EVENT_ID || "", challenge: pg.att.challenge, ua: UA_WEB, at: new Date().toISOString() }));
+  }
+  console.log(JSON.stringify({ page: p, grades: row, kept }));
 }
 process.exit(0);

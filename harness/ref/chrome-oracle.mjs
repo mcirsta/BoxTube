@@ -8,6 +8,7 @@
 //           build/work/optrace-chrome.json with the shim's trace of the same program); nothing is sent to att/log
 //   --regtrace  with --optrace: also log every VM register write ("mix ... -> r<reg> = value") into the op trace
 //   --pctrace   with --optrace: also log every VM instruction as pc:opcode to build/work/pctrace-chrome.txt
+//   --save dir  write the page's challenge, ytcfg and cookies to <dir>/page.json (input of att-pair.mjs)
 //   --pre   script evaluated in the page before the interpreter is loaded (degrade the browser toward the shim)
 import { spawn } from "node:child_process";
 import { readFileSync, mkdirSync, rmSync } from "node:fs";
@@ -76,6 +77,11 @@ try {
              iu: att && att.bgChallenge.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue, webdriver: navigator.webdriver, hidden: document.hidden };
   })()`);
   if (!parsed.hasAtt) throw new Error("no page challenge: " + JSON.stringify(parsed));
+  if (arg("save")) {   // the page's challenge and session, so the shim can be graded on the very same challenge (att-pair.mjs)
+    const ck = (await P("Network.getCookies", { urls: ["https://www.youtube.com/"] })).cookies.map((c) => c.name + "=" + c.value).join("; ");
+    mkdirSync(join(ROOT, arg("save")), { recursive: true });
+    writeFileSync(join(ROOT, arg("save"), "page.json"), JSON.stringify({ ...JSON.parse(await ev("JSON.stringify(__o)")), cookie: ck, ua }));
+  }
   const iu = parsed.iu.startsWith("//") ? "https:" + parsed.iu : parsed.iu;
   let interp;
   if (arg("replay")) {   // a challenge saved by att-offline.mjs --capture: same program as the shim ran, no att/log afterwards
