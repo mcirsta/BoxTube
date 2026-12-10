@@ -1,0 +1,30 @@
+# info
+/bt/bt info --root /bt
+# slim-first main
+/bt/bt player-slim build/work/latest/player-98ec7f09-main.js --pre /tmp/main --root /bt
+# slim-cached main
+/bt/bt player-slim-cached /tmp/main --root /bt
+# slim-first tv
+/bt/bt player-slim build/work/latest/player-98ec7f09-tv.js --pre /tmp/tv --root /bt
+# slim-cached tv
+/bt/bt player-slim-cached /tmp/tv --root /bt
+# slim-first tcl
+/bt/bt player-slim build/work/latest/player-98ec7f09-tcl.js --pre /tmp/tcl --root /bt
+# slim-cached tcl
+/bt/bt player-slim-cached /tmp/tcl --root /bt
+# att replay
+env BT_HTTP_REPLAY=/bt/build/work/arm/att
+env BT_TZNAMES=Coordinated Universal Time|Coordinated Universal Time
+/bt/bt att build/work/arm/att --bind aqz-KE-bpKQ --tokens /tmp/tokens.txt --root /bt
+# bg offline snapshot
+/bt/bt bg fixtures/2026-12-06 --root /bt
+# runaway
+/bt/bt runaway --root /bt
+# oom 48
+/bt/bt oom --heap-mb 48 --root /bt
+# cycle x5
+/bt/bt cycle build/work/latest/player-98ec7f09-main.js fixtures/2026-12-06 5 --root /bt
+# full-solver cold main
+/bt/bt player build/work/latest/player-98ec7f09-main.js --pre /tmp/pre-main.js --root /bt
+# full-solver cached main
+/bt/bt player-cached /tmp/pre-main.js --root /bt

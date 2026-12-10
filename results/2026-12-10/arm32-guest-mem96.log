@@ -1,0 +1,37 @@
+@@boot
+@@mem start MemTotal=71316 MemFree=35064 MemAvailable=33768
+@@# slim-first main
+{"engine":"none","arch":"linux-armv7","label":"","scenario":"player-slim","stage":"read","ok":true,"wall_ms":658.14,"cpu_ms":655.34,"ws_kb":4020,"private_kb":3196,"peak_ws_kb":10148,"peak_private_kb":3196,"heap_used_kb":-1,"heap_cap_kb":-1,"value":"3151359 bytes"}
+{"engine":"none","arch":"linux-armv7","label":"","scenario":"player-slim","stage":"scan","ok":true,"wall_ms":5076.90,"cpu_ms":5015.13,"ws_kb":20912,"private_kb":20088,"peak_ws_kb":36008,"peak_private_kb":20088,"heap_used_kb":-1,"heap_cap_kb":-1,"value":"entry KA( (direct), 1364820 tokens, 15533 statements, 6653 bodies, 4 entry candidates"}
+{"engine":"none","arch":"linux-armv7","label":"","scenario":"player-slim","stage":"lazy_emit","ok":true,"wall_ms":1128.69,"cpu_ms":1127.36,"ws_kb":24200,"private_kb":23376,"peak_ws_kb":36008,"peak_private_kb":23376,"heap_used_kb":-1,"heap_cap_kb":-1,"value":"3362169 bytes"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"player-slim","stage":"boot","ok":true,"wall_ms":162.77,"cpu_ms":162.65,"ws_kb":21980,"private_kb":20388,"peak_ws_kb":36008,"peak_private_kb":23376,"heap_used_kb":115,"heap_cap_kb":138,"value":"0.18.0"}
+@@done rc=-1 sig=9 wall_ms=11633.2 user_ms=8579.1 sys_ms=2933.0 maxrss_kb=39292
+@@mem after MemTotal=71316 MemFree=38412 MemAvailable=37116
+@@# slim-cached main
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"player-slim","stage":"boot","ok":true,"wall_ms":59.97,"cpu_ms":59.82,"ws_kb":1980,"private_kb":388,"peak_ws_kb":1980,"peak_private_kb":388,"heap_used_kb":115,"heap_cap_kb":138,"value":"0.18.0"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"player-slim","stage":"slim_load","ok":false,"wall_ms":14.22,"cpu_ms":14.11,"ws_kb":1980,"private_kb":388,"peak_ws_kb":1980,"peak_private_kb":388,"heap_used_kb":115,"heap_cap_kb":138,"value":"cannot read /tmp/main.slim.js\u000a    at __host_read (native)\u000a    at <anonymous> (driver.js:28:69)\u000a    at <anonymous> (task:1:25)\u000a    at <anonymous> (driver.js:11:2..."}
+@@done rc=1 sig=0 wall_ms=105.9 user_ms=63.4 sys_ms=37.6 maxrss_kb=1964
+@@mem after MemTotal=71316 MemFree=38380 MemAvailable=37084
+@@# slim-first tcl
+{"engine":"none","arch":"linux-armv7","label":"","scenario":"player-slim","stage":"read","ok":true,"wall_ms":637.65,"cpu_ms":636.67,"ws_kb":4240,"private_kb":3416,"peak_ws_kb":10276,"peak_private_kb":3416,"heap_used_kb":-1,"heap_cap_kb":-1,"value":"3378529 bytes"}
+@@done rc=-1 sig=9 wall_ms=3289.3 user_ms=2069.7 sys_ms=1208.7 maxrss_kb=38404
+@@mem after MemTotal=71316 MemFree=38432 MemAvailable=37136
+@@# att replay
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"boot","ok":true,"wall_ms":898.60,"cpu_ms":897.25,"ws_kb":3744,"private_kb":2152,"peak_ws_kb":3744,"peak_private_kb":2152,"heap_used_kb":1026,"heap_cap_kb":1701,"value":"0.18.0"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"page","ok":true,"wall_ms":18.92,"cpu_ms":18.89,"ws_kb":3744,"private_kb":2152,"peak_ws_kb":3744,"peak_private_kb":2152,"heap_used_kb":1027,"heap_cap_kb":1702,"value":"ok"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"vm_load","ok":true,"wall_ms":414.20,"cpu_ms":413.76,"ws_kb":4500,"private_kb":2908,"peak_ws_kb":4868,"peak_private_kb":2908,"heap_used_kb":1239,"heap_cap_kb":1948,"value":"ok"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"challenge_init","ok":true,"wall_ms":6849.70,"cpu_ms":6846.93,"ws_kb":6072,"private_kb":4480,"peak_ws_kb":6072,"peak_private_kb":4480,"heap_used_kb":2442,"heap_cap_kb":3923,"value":"ok"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"snapshot","ok":true,"wall_ms":26.21,"cpu_ms":25.50,"ws_kb":6072,"private_kb":4480,"peak_ws_kb":6072,"peak_private_kb":4480,"heap_used_kb":2442,"heap_cap_kb":3923,"value":"$92g5aAxRAAa96ggRnereNmV9uhk7nIunAEABjq4o3yYskHiF4HzXtBT4qIOTY8eL96kkWjXTEBpjxch5cuhEDyxAQAtU-Z7pvZratTt3hCaVABIwBBdXEkY0ngAAEuDOAAADvfQBB-IAWS9QNHmJevi4jZeLrQ2..."}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"integrity_token","ok":true,"wall_ms":22.26,"cpu_ms":22.04,"ws_kb":6072,"private_kb":4480,"peak_ws_kb":6072,"peak_private_kb":4480,"heap_used_kb":2442,"heap_cap_kb":3923,"value":"issued","network":true,"snapshot_chars":1852,"integrity_chars":80,"integrity_bytes":60}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"minter","ok":true,"wall_ms":30.11,"cpu_ms":30.10,"ws_kb":6072,"private_kb":4480,"peak_ws_kb":6072,"peak_private_kb":4480,"heap_used_kb":2443,"heap_cap_kb":3924,"value":"ok"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"mint_first","ok":true,"wall_ms":52.93,"cpu_ms":52.93,"ws_kb":6072,"private_kb":4480,"peak_ws_kb":6072,"peak_private_kb":4480,"heap_used_kb":2445,"heap_cap_kb":3928,"value":"MlO374-zdOjJ6LfT9bISknzL07CepsfGkT42D6a_Y-Gp70WCudE5IRL8tBv1xEEXoCSl2ZWNwBjW5suQXx4UvmX3ijhodondt-Pukx5g_q0w1vKucg=="}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"att","stage":"after_gc","ok":true,"wall_ms":46.11,"cpu_ms":46.10,"ws_kb":6072,"private_kb":4480,"peak_ws_kb":6072,"peak_private_kb":4480,"heap_used_kb":2445,"heap_cap_kb":3925,"value":"{\"Node.appendChild\":6,\"window.addEventListener(test)\":1,\"document.createElement(iframe)\":2,\"document.createElement(img)\":1,\"document.createElement(div)\":4,\"docu..."}
+{"engine":"none","arch":"linux-armv7","label":"","scenario":"att","stage":"after_destroy","ok":true,"wall_ms":60.59,"cpu_ms":60.58,"ws_kb":5288,"private_kb":3696,"peak_ws_kb":5960,"peak_private_kb":4480,"heap_used_kb":-1,"heap_cap_kb":-1,"value":""}
+@@done rc=0 sig=0 wall_ms=8505.6 user_ms=8191.0 sys_ms=300.8 maxrss_kb=5960
+@@mem after MemTotal=71316 MemFree=37316 MemAvailable=36020
+@@# full-solver cold main
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"player","stage":"boot","ok":true,"wall_ms":575.80,"cpu_ms":574.99,"ws_kb":3368,"private_kb":1776,"peak_ws_kb":3628,"peak_private_kb":1776,"heap_used_kb":798,"heap_cap_kb":920,"value":"0.18.0"}
+@@done rc=-1 sig=9 wall_ms=35696.1 user_ms=33874.6 sys_ms=1798.1 maxrss_kb=39332
+@@mem after MemTotal=71316 MemFree=38284 MemAvailable=36988
+@@poweroff
+[   61.927145] reboot: Power down

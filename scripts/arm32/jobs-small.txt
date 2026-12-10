@@ -1,0 +1,12 @@
+# slim-first main
+/bt/bt player-slim build/work/latest/player-98ec7f09-main.js --pre /tmp/main --root /bt
+# slim-cached main
+/bt/bt player-slim-cached /tmp/main --root /bt
+# slim-first tcl
+/bt/bt player-slim build/work/latest/player-98ec7f09-tcl.js --pre /tmp/tcl --root /bt
+# att replay
+env BT_HTTP_REPLAY=/bt/build/work/arm/att
+env BT_TZNAMES=Coordinated Universal Time|Coordinated Universal Time
+/bt/bt att build/work/arm/att --bind aqz-KE-bpKQ --tokens /tmp/tokens.txt --root /bt
+# full-solver cold main
+/bt/bt player build/work/latest/player-98ec7f09-main.js --pre /tmp/pre-main.js --root /bt

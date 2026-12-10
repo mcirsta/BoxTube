@@ -20,15 +20,16 @@ import { execFileSync } from "node:child_process";
 import { writeFileSync, readFileSync, mkdirSync, appendFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { ROOT, fetchChallenge, generateIT } from "./net.mjs";
+import { ROOT, fetchChallenge, generateIT, harnessCmd } from "./net.mjs";
 import { makeRuntime } from "./node-ref.mjs";
 import { sabrProbe, SPS } from "./sabr.mjs";
 import { attMint, attPrepare } from "./att.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
 const exe = arg("exe", "node"), clientKey = arg("client", "mweb"), videoId = arg("video", "dQw4w9WgXcQ"), wantMb = +arg("mb", "6");
+const HX = harnessCmd(exe), EXE_PRE = HX.pre, EXE_ROOT = HX.root;      // --exe wsl:armv7 = the ARM build under QEMU
 const wantItag = +arg("itag", "0"), sabrClientArg = arg("sabr-client", "web"), potVideo = arg("pot-video", "aqz-KE-bpKQ");
-const tag = exe === "node" ? "node-ref" : exe.replace(/^.*[\\/]bt-/, "").replace(/\.exe$/, "");
+const tag = (exe === "node" ? "node-ref" : exe.replace(/^.*[\\/]bt-/, "").replace(/\.exe$/, "")).replace(/^wsl:/, "quickjs-ng-linux-");
 const work = `build/work/accept-${tag}-${clientKey}${arg("variant") ? "-" + arg("variant") : ""}`;
 mkdirSync(join(ROOT, work), { recursive: true });
 
@@ -53,7 +54,7 @@ const CLIENTS = {
 };
 const VARIANTS = { main: "player_ias.vflset/en_US/base.js", tcl: "player_ias_tcl.vflset/en_US/base.js", tv: "tv-player-ias.vflset/tv-player-ias.js" };
 const cacheDir = arg("cache", null);
-const cacheRun = (more) => { let txt; try { txt = execFileSync(exe, ["player-cache", cacheDir, ...more, ...(process.argv.includes("--cache-retry") ? ["--retry"] : []), "--root", ROOT], { encoding: "utf8", maxBuffer: 1 << 26 }); } catch (e) { txt = String(e.stdout || ""); }
+const cacheRun = (more) => { let txt; try { txt = execFileSync(HX.cmd, [...EXE_PRE, "player-cache", cacheDir, ...more, ...(process.argv.includes("--cache-retry") ? ["--retry"] : []), "--root", EXE_ROOT], { encoding: "utf8", maxBuffer: 1 << 26 }); } catch (e) { txt = String(e.stdout || ""); }
   return txt.split("\n").filter((l) => l.startsWith("{")).map((l) => JSON.parse(l)); };
 const C = CLIENTS[clientKey];
 if (arg("variant")) C.variant = arg("variant");   // solve with (and send the sts of) another player build than the client's default
@@ -179,7 +180,7 @@ async function mintViaAttLog(sess, binding, fresh) {
   await attPrepare({ video: binding, pg, dir, eventId });
   const tokRel = `${dir}/tokens.txt`; writeFileSync(join(ROOT, tokRel), "");
   let out = "";
-  try { out = execFileSync(exe, ["att", dir, "--bind", binding, "--tokens", tokRel, "--root", ROOT], { encoding: "utf8", maxBuffer: 1 << 26 }); } catch (e) { out = String(e.stdout || ""); }
+  try { out = execFileSync(HX.cmd, [...EXE_PRE, "att", dir, "--bind", binding, "--tokens", tokRel, "--root", EXE_ROOT], { encoding: "utf8", maxBuffer: 1 << 26 }); } catch (e) { out = String(e.stdout || ""); }
   const stages = out.trim().split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
   const itS = stages.find((s) => s.stage === "integrity_token"), bad = stages.find((s) => !s.ok);
   const token = (readFileSync(join(ROOT, tokRel), "utf8").split("\n").find((l) => l.startsWith(binding + "=")) || "").slice(binding.length + 1).trim() || null;
@@ -290,7 +291,7 @@ try {
   const t0 = Date.now(); const sol = { n: {}, sig: {} };
   result.engineStages = [];
   const stageLines = (o) => o.trim().split("\n").map((l) => { try { const j = JSON.parse(l); return { scenario: j.scenario, stage: j.stage, ok: j.ok, wall_ms: j.wall_ms, peak_private_kb: j.peak_private_kb }; } catch { return l; } });
-  const run = (args) => execFileSync(exe, [...args, "--root", ROOT], { encoding: "utf8", maxBuffer: 1 << 26 });
+  const run = (args) => execFileSync(HX.cmd, [...EXE_PRE, ...args, "--root", EXE_ROOT], { encoding: "utf8", maxBuffer: 1 << 26 });
   for (const [i, job] of jobs.entries()) {
     const cr = i ? chalRel.replace(".json", `-${i}.json`) : chalRel, sr = i ? solRel.replace(".json", `-${i}.json`) : solRel;
     writeFileSync(join(ROOT, cr), JSON.stringify(job.chal));

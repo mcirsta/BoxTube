@@ -37,3 +37,12 @@ export async function generateIT(botguardResponse) {
   let j = []; try { j = JSON.parse(body); } catch {}
   return { status: r.status, integrityToken: j[0] || null, ttl: j[1], refresh: j[2], fallback: j[3] || null, body };
 }
+
+// How to start a harness. A Windows program is started as it is. "wsl:armv7" / "wsl:x64" is the Linux build run
+// inside WSL (ARMv7 under qemu-arm as a Cortex-A8, see scripts/arm32/run.sh); it sees the repository under /mnt.
+export function harnessCmd(exe) {
+  const m = /^wsl:(\w+)$/.exec(exe);
+  if (!m) return { cmd: exe, pre: [], root: ROOT };
+  const root = "/mnt/" + ROOT[0].toLowerCase() + ROOT.slice(2).replace(/\\/g, "/");
+  return { cmd: "wsl.exe", pre: ["-d", process.env.BT_WSL_DISTRO || "archlinux", "--", "env", "BT_ARCH=" + m[1], "bash", root + "/scripts/arm32/run.sh"], root };
+}

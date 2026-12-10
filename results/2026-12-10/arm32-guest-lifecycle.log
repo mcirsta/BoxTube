@@ -1,0 +1,23 @@
+@@boot
+@@mem start MemTotal=233476 MemFree=198804 MemAvailable=196176
+@@# cycle x5
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"cycle","stage":"iter_000_live","ok":false,"wall_ms":2770.24,"cpu_ms":2769.91,"ws_kb":34332,"private_kb":32740,"peak_ws_kb":66740,"peak_private_kb":32740,"heap_used_kb":1896,"heap_cap_kb":2688,"value":"Illegal constructor\u000a    at URL (dom.js:298:52)\u000a    at anonymous (<input>:23:29)\u000a    at Sn (vendor/ytsolver.js:63:2531)\u000a    at <anonymous> (driver.js:24:52)\u000a    ..."}
+{"engine":"none","arch":"linux-armv7","label":"","scenario":"cycle","stage":"iter_000_destroyed","ok":false,"wall_ms":2778.81,"cpu_ms":2778.46,"ws_kb":33648,"private_kb":32056,"peak_ws_kb":66740,"peak_private_kb":32740,"heap_used_kb":-1,"heap_cap_kb":-1,"value":""}
+@@done rc=1 sig=0 wall_ms=2792.1 user_ms=2671.7 sys_ms=120.0 maxrss_kb=66740
+@@mem after MemTotal=233476 MemFree=174472 MemAvailable=171852
+@@# overlap x3
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"bg_boot","ok":true,"wall_ms":163.24,"cpu_ms":163.19,"ws_kb":3740,"private_kb":2148,"peak_ws_kb":3740,"peak_private_kb":2148,"heap_used_kb":1026,"heap_cap_kb":1700,"value":""}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"vm_load","ok":true,"wall_ms":107.06,"cpu_ms":107.04,"ws_kb":4528,"private_kb":2936,"peak_ws_kb":4868,"peak_private_kb":2936,"heap_used_kb":1235,"heap_cap_kb":1945,"value":"ok"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"challenge_init","ok":true,"wall_ms":734.39,"cpu_ms":734.33,"ws_kb":5464,"private_kb":3872,"peak_ws_kb":5464,"peak_private_kb":3872,"heap_used_kb":1905,"heap_cap_kb":3181,"value":"ok"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"snapshot","ok":true,"wall_ms":67.87,"cpu_ms":67.87,"ws_kb":5544,"private_kb":3952,"peak_ws_kb":5544,"peak_private_kb":3952,"heap_used_kb":1953,"heap_cap_kb":3249,"value":"$R9g52LxRAAZe5LmcfuTeOdk8LV-SmYWnAEABjq4o3yAc4z1UKA2OMAMixkg9uv7z7ZYPynDxk12uPT95JsxZU-5IdJoYDG2hxdwoZIAXATwjHZvZibyoGiSQngAAAlPOAAAANPQBB-IAEug863MJYGcYkncGkQt..."}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"player_00_live_with_bg","ok":true,"wall_ms":2656.24,"cpu_ms":2655.47,"ws_kb":36344,"private_kb":34752,"peak_ws_kb":68732,"peak_private_kb":34752,"heap_used_kb":12303,"heap_cap_kb":14409,"value":"_lq9M0m09E3dQR"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"bg_snapshot_after_00","ok":true,"wall_ms":67.91,"cpu_ms":67.90,"ws_kb":35892,"private_kb":34300,"peak_ws_kb":68732,"peak_private_kb":34752,"heap_used_kb":1953,"heap_cap_kb":3249,"value":"ok"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"player_01_live_with_bg","ok":true,"wall_ms":2623.27,"cpu_ms":2623.16,"ws_kb":36488,"private_kb":34896,"peak_ws_kb":68896,"peak_private_kb":34896,"heap_used_kb":12303,"heap_cap_kb":14409,"value":"_lq9M0m09E3dQR"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"bg_snapshot_after_01","ok":true,"wall_ms":67.87,"cpu_ms":67.87,"ws_kb":36036,"private_kb":34444,"peak_ws_kb":68896,"peak_private_kb":34896,"heap_used_kb":1953,"heap_cap_kb":3249,"value":"ok"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"player_02_live_with_bg","ok":true,"wall_ms":2623.00,"cpu_ms":2622.88,"ws_kb":36548,"private_kb":34956,"peak_ws_kb":68956,"peak_private_kb":34956,"heap_used_kb":12303,"heap_cap_kb":14409,"value":"_lq9M0m09E3dQR"}
+{"engine":"quickjs-ng","arch":"linux-armv7","label":"","scenario":"overlap","stage":"bg_snapshot_after_02","ok":true,"wall_ms":67.89,"cpu_ms":67.89,"ws_kb":36096,"private_kb":34504,"peak_ws_kb":68956,"peak_private_kb":34956,"heap_used_kb":1953,"heap_cap_kb":3249,"value":"ok"}
+{"engine":"none","arch":"linux-armv7","label":"","scenario":"overlap","stage":"after_destroy","ok":true,"wall_ms":0.20,"cpu_ms":0.20,"ws_kb":35532,"private_kb":33940,"peak_ws_kb":68956,"peak_private_kb":34956,"heap_used_kb":-1,"heap_cap_kb":-1,"value":""}
+@@done rc=0 sig=0 wall_ms=9312.9 user_ms=9043.6 sys_ms=268.0 maxrss_kb=68956
+@@mem after MemTotal=233476 MemFree=173612 MemAvailable=170992
+@@poweroff
+[   12.676155] reboot: Power down
