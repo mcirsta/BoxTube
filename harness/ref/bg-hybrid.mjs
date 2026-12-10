@@ -16,7 +16,7 @@ if (use.has("realm")) sandbox.__host_new_realm = () => vm.runInNewContext("globa
 const ctx = vm.createContext(sandbox, { microtaskMode: "afterEvaluate" });
 const ev = (s, n = "eval") => vm.runInContext(s, ctx, { filename: n });
 const JS = join(ROOT, "harness", "js");
-for (const f of ["shim.js", "dom-data.js", "dom.js", "driver.js"]) ev(readFileSync(join(JS, f), "utf8"), f);
+for (const f of ["shim.js", "dom-data.js", "dom-ifaces.js", "dom.js", "driver.js"]) ev(readFileSync(join(JS, f), "utf8"), f);
 if (use.has("document")) sandbox.document = dom.window.document;
 if (use.has("navigator")) sandbox.navigator = dom.window.navigator;
 if (use.has("window-props")) for (const k of Object.getOwnPropertyNames(dom.window)) if (!(k in sandbox) && !/^(window|self|globalThis|top|parent|frames)$/.test(k)) { try { sandbox[k] = dom.window[k]; } catch {} }

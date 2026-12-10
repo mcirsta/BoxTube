@@ -38,7 +38,7 @@ mkdirSync(join(ROOT, work), { recursive: true });
 //           tv_simply (FORCE_STS_V8). Sending the 5-digit sts of tv-player-ias.js with the current TVHTML5 7.x
 //           client is what produced UNPLAYABLE "The page needs to be reloaded."
 //   useCfg  send the page's whole INNERTUBE_CONTEXT (as yt-dlp does when it downloads a client config)
-const UA_WEB = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+const UA_WEB = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 const UA_COBALT = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
 const UA_SAFARI = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)";
 const CLIENTS = {
@@ -295,7 +295,7 @@ try {
     const cr = i ? chalRel.replace(".json", `-${i}.json`) : chalRel, sr = i ? solRel.replace(".json", `-${i}.json`) : solRel;
     writeFileSync(join(ROOT, cr), JSON.stringify(job.chal));
     if (exe === "node") {
-      const rt = makeRuntime(["dom-data.js", "dom.js"]);
+      const rt = makeRuntime(["dom-data.js", "dom-ifaces.js", "dom.js"]);
       await rt.run(`yt_preprocess(${JSON.stringify(job.player)}, ${JSON.stringify(job.player + ".pre.js")})`);
       await rt.run(`yt_load(${JSON.stringify(job.player + ".pre.js")})`);
       await rt.run(`yt_solve_file(${JSON.stringify(cr)}, ${JSON.stringify(sr)})`);
@@ -315,7 +315,7 @@ try {
     await fetchChallenge(bgRel);
     try {
       if (exe === "node") {
-        const rt = makeRuntime(["dom-data.js", "dom.js"]);
+        const rt = makeRuntime(["dom-data.js", "dom-ifaces.js", "dom.js"]);
         await rt.run(`bg_load("${bgRel}/botguard-interpreter.js")`); await rt.run(`bg_init("${bgRel}/botguard-challenge.json")`);
         const it = await generateIT((await rt.run("bg_snapshot()")).value);
         if (!it.integrityToken) throw new Error("integrity token refused");

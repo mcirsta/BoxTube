@@ -18,7 +18,8 @@ Raw runs: `results/<date>/acceptance-engines.jsonl`. Node lives in `tools/node` 
    `INNERTUBE_CONTEXT`, `INNERTUBE_CLIENT_VERSION`) and `window.ytAtN({'R': '...'})`, which holds
    `bgChallenge{program, globalName, interpreterUrl}` and the `challenge` string.
 2. Before the interpreter runs, the page state must be in place: `yt.config_.EVENT_ID` from that same page,
-   `document.URL`/`location` = the watch URL, `navigator.userAgent` = the fetch User-Agent.
+   `document.URL`/`location` = the watch URL, `navigator.userAgent` = the fetch User-Agent, and the iframe and top
+   windows expose the constructors of that same Chrome version (`harness/js/dom-ifaces.js`, see section 4).
 3. Load the interpreter, then
    `vm.a(program, setupCb, true, undefined, telemetryCb, [[],[]], "", false, [f2,f1,f1,f2], undefined)`.
 4. Inside `setupCb(snapshotFn)` call
@@ -51,10 +52,12 @@ The base64url-decoded length of the integrity token is the server's verdict on t
 - 60 bytes: clean Chrome. Each failed check adds 2 bytes (3 for a few, e.g. no `window.chrome`); at most three
   checks are shown; a missing `EVENT_ID` is a separate +2; an interface-fingerprint mismatch adds a single byte.
 - Media servers honoured tokens minted from 60-64 bytes and refused 66+ (measured with degraded real Chrome and
-  with our engines). Our engines sit at 64: two unidentified failed checks, zero margin.
+  with our engines). Since 2026-12-10 our engines grade 60-63 on ordinary challenges (64 before: the interface
+  lists, see section 4). One or two bytes on some challenges are still unexplained.
 - No token at all: hard failure (e.g. `about:blank` location) or the occasional bad run (about 1 in 6).
-- About one challenge in five grades 66-68 on every engine, V8 included. That is the challenge, not a regression.
-  Judge a change on four or more fresh challenges.
+- Some challenges grade 64-66 on every engine, V8 included, whatever the shim does. That is the challenge, not a
+  regression. The grade of one challenge is repeatable, and att/log accepts the same challenge again: compare shim
+  variants on the SAME challenge with `node harness/ref/att-ab.mjs --set "" --set "exp.js" [--exe harness.exe]`.
 
 A token-shaped string proves nothing, and neither does timedtext accepting it. Only the SABR probe counts:
 `StreamProtectionStatus` 1 OK, 2 pending, 3 required, on a video where enforcement is on (`aqz-KE-bpKQ` was).
@@ -111,11 +114,22 @@ print as `function get plugins() { [native code] }` and are not own properties o
 agreeing with `location`; `Date.prototype.toString()` ending in the zone's English long name consistent with the
 offset (section 5).
 
+Interface lists (found 2026-12-10, worth 4 bytes): per challenge the program picks about ten random constructors
+from the iframe window plus a few fixed ones and hashes `Object.getOwnPropertyNames(X.prototype)`. The service
+compares with the Chrome version in the User-Agent. `harness/js/dom-ifaces.js` holds all 962 interfaces of one real
+Chrome and its User-Agent; `dom.js` exposes them (built on first read). To move to a newer Chrome:
+`node harness/ref/chrome-oracle.mjs --eval harness/js/experiments/oracle/dump-interfaces.js > build/work/chrome-interfaces.json`,
+then `node harness/ref/gen-dom-ifaces.mjs`, then set the same Chrome version in the User-Agent constants
+(`harness/ref/net.mjs`, `att.mjs`, `accept.mjs`, `node-ref.mjs`, `harness/native/platform_win.cpp`) and rebuild.
+A User-Agent of one Chrome with the lists of another fails again. If grades return to 64 everywhere, suspect this
+first: Chrome moved on and the service stopped accepting the old version's lists.
+
 What was shown not to matter: engine error-message wording (the program evals seven snippets, see
 `experiments/errs.js`, yet QuickJS-NG, Escargot and JSC pass with their own wording); property order of built-in
 prototypes; missing `Intl`/`WebAssembly`; `Error.stack` format; and in Chrome, removing
 `navigator.connection/mediaDevices/keyboard/gpu/userActivation/permissions`, canvas, `performance.memory`,
-script elements, `trustedTypes`, history length, inert `IntersectionObserver`/`Image`.
+script elements, `trustedTypes`, history length, inert `IntersectionObserver`/`Image`; in the shim, a `Notification`
+interface with a working `permissions.query()`, and the order of the second realm's built-in prototypes.
 
 ## 5. Engine and platform checklist (new engine, new OS)
 

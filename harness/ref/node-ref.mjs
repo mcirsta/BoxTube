@@ -58,7 +58,7 @@ const HEADERS = {
   "content-type": "application/json+protobuf",
   "x-goog-api-key": "AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw",
   "x-user-agent": "grpc-web-javascript/0.1",
-  "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+  "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36",
 };
 
 async function main() {
@@ -84,7 +84,7 @@ async function main() {
     const live = args.includes("--live");
     let dir = args.find((a) => a.startsWith("fixtures/")) || "fixtures/2026-12-06";
     if (args.includes("--fresh")) { dir = "build/work/live-ref"; await fetchChallenge(dir); }
-    const rt = makeRuntime(dom === "none" ? [] : dom === "probe" ? ["dom-probe.js"] : dom === "dom" ? ["dom-data.js", "dom.js"] : [dom]);
+    const rt = makeRuntime(dom === "none" ? [] : dom === "probe" ? ["dom-probe.js"] : dom === "dom" ? ["dom-data.js", "dom-ifaces.js", "dom.js"] : [dom]);
     try {
       await stage("load", rt.run(`bg_load("${dir}/botguard-interpreter.js")`));
       await stage("init", rt.run(`bg_init("${dir}/botguard-challenge.json")`));

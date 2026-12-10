@@ -141,7 +141,7 @@ struct Runtime {
 
 static const std::vector<std::string> CORE = {"shim.js", "driver.js"};
 static const std::vector<std::string> PLAYER_COLD = {"shim.js", "vendor/ytsolver.js", "driver.js"};
-static const std::vector<std::string> BG = {"shim.js", "dom-data.js", "dom.js", "driver.js"};
+static const std::vector<std::string> BG = {"shim.js", "dom-data.js", "dom-ifaces.js", "dom.js", "driver.js"};
 static const char* SIG_IN_EXPR = "(function(){var s='';for(var i=0;i<0x6b;i++)s+=String.fromCharCode(i);return s})()";
 static const char* HEX = "(function(s){var o='';for(var i=0;i<s.length;i++){var h=s.charCodeAt(i).toString(16).toUpperCase();o+=h.length<2?'0'+h:h}return o})";
 
@@ -404,7 +404,7 @@ static bool scenarioAtt(const EngineOptions& opt, const std::string& dir, const 
 static bool scenarioCycle(const EngineOptions& opt, const std::string& pre, const std::string& dir, int n) {
   for (int i = 0; i < n; i++) {
     Runtime rt; Meter m; m.start(); std::string v;
-    bool ok = rt.boot(opt, {"shim.js", "dom-data.js", "dom.js", "vendor/ytsolver.js", "driver.js"});
+    bool ok = rt.boot(opt, {"shim.js", "dom-data.js", "dom-ifaces.js", "dom.js", "vendor/ytsolver.js", "driver.js"});
     ok = ok && rt.run("yt_load(" + jstr(pre) + ")", v) && rt.run("yt_solve('n','rYKKd90cGmViBQaX')", v);
     ok = ok && rt.run("bg_load(" + jstr(dir + "/botguard-interpreter.js") + ")", v) && rt.run("bg_init(" + jstr(dir + "/botguard-challenge.json") + ")", v) && rt.run("bg_snapshot()", v);
     std::string err = rt.err;
@@ -627,7 +627,7 @@ int main(int argc, char** argv) {
   else if (sc == "overlap" && a.size() > 3) ok = scenarioOverlap(opt, a[1], a[2], atoi(a[3].c_str()));
   else if (sc == "js" && a.size() > 1) {   // debug: boot everything, run a JS file as one task, print result
     Runtime rt; Meter m; m.start(); std::string src, v;
-    ok = rt.boot(opt, getenv("BT_NODOM") ? PLAYER_COLD : std::vector<std::string>{"shim.js", "dom-data.js", "dom.js", "vendor/ytsolver.js", "driver.js"}) && host_read(a[1], src) && rt.run("(function(){" + src + "})()", v, 600000);
+    ok = rt.boot(opt, getenv("BT_NODOM") ? PLAYER_COLD : std::vector<std::string>{"shim.js", "dom-data.js", "dom-ifaces.js", "dom.js", "vendor/ytsolver.js", "driver.js"}) && host_read(a[1], src) && rt.run("(function(){" + src + "})()", v, 600000);
     emit(rt.e, "js", a[1], m, ok, ok ? v : rt.err);
     puts(ok ? v.c_str() : rt.err.c_str());
   }

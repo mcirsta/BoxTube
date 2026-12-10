@@ -72,7 +72,7 @@ void plat_mkdirs_for(const std::string& filePath) {
 static std::wstring widen(const std::string& s) { return std::wstring(s.begin(), s.end()); }
 bool plat_http_post_json(const std::string& host, const std::string& path, const std::string& body, std::string& out, std::string& err, const std::string& headers) {
   bool ok = false; HINTERNET s = nullptr, c = nullptr, r = nullptr;
-  const wchar_t* UA = L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  const wchar_t* UA = L"Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
   const wchar_t* HDR = L"content-type: application/json+protobuf\r\nx-goog-api-key: AIzaSyDyT5W0Jh49F30Pqqtyfdf7pDLFKLJoAnw\r\nx-user-agent: grpc-web-javascript/0.1\r\n";
   std::wstring hdr = headers.empty() ? std::wstring(HDR) : widen(headers);
   do {

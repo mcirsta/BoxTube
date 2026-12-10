@@ -18,7 +18,9 @@ session.on("Debugger.paused", () => session.post("Debugger.resume"));
 session.post("Debugger.enable");
 const pg = await watchPage("aqz-KE-bpKQ");
 const hf = join(ROOT, "build", "work", "optrace-helper.js"); writeFileSync(hf, HELPER);
-const { info, rt } = await attMint({ video: "aqz-KE-bpKQ", pg, dir: "build/work/att", extraFiles: [hf] });
+const { info, rt } = await attMint({ video: "aqz-KE-bpKQ", pg, dir: "build/work/att", extraFiles: [...process.argv.flatMap((a, i, v) => (a === "--extra" ? [v[i + 1]] : [])), hf] });
 const log = JSON.parse(rt.ev("__TRLOG()"));
 writeFileSync(join(ROOT, "build", "work", "optrace-node.json"), JSON.stringify(log, null, 0));
-console.log(JSON.stringify({ itBytes: info.itBytes, scripts: nScripts, breakpoints: nBp, events: log.length }));
+console.log(JSON.stringify({ itBytes: info.itBytes, scripts: nScripts, breakpoints: nBp, events: log.length,
+  sampled: log.filter((x) => /fn:getOwnPropertyNames \[/.test(x)).map((x) => x.replace(/^.*fn:getOwnPropertyNames \[<?|>?\]$/g, "")),
+  reads: log.filter((x) => /^(get|in) /.test(x) || /fn:(getOwnPropertyDescriptor|enumerateDevices|query|getLayoutMap|requestAdapter|getContext|getExtension|getParameter)/.test(x)).map((x) => x.replace(/^call /, "").slice(0, 70)) }));

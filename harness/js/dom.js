@@ -136,6 +136,131 @@
     return el;
   }
   protoFor(["HTMLElement", "Element", "Node", "EventTarget"]);
+  // ---- interface surface of a real Chrome (dom-ifaces.js) ----
+  // Per challenge the program takes the own property names of the iframe window, picks about ten constructors at
+  // random (plus a few fixed ones: SpeechSynthesis, SpeechSynthesisEvent, Notification, HTMLVideoElement) and lists
+  // the own property names of their prototypes. The service compares what it gets with the Chrome version the
+  // User-Agent claims. A window that has only the shim's own sixty interfaces, or interface lists from another
+  // Chrome version than the User-Agent, fails two checks (integrity token 64 bytes; 60-61 with this block; measured
+  // 2026-12-10 on the same challenges). So the iframe window exposes every constructor of that Chrome:
+  //  - interfaces the shim implements keep their behaviour; their prototypes get Chrome's names in Chrome's order;
+  //  - all others are built on first read from one line of text: a constructor that throws, inert members;
+  //  - the second realm's own built-ins (Map, Date, ...) get Chrome's order and stand-ins for methods the engine lacks.
+  var IF = g.__DOM_IFACES && typeof g.__DOM_IFACES.d === "string" && !g.__BT_NO_IFACES ? g.__DOM_IFACES : null;
+  var ifAt = null, ifNames = [], ifMade = Object.create(null), ifRealm = null, hasOwn = Object.prototype.hasOwnProperty;
+  var ES_BUILTIN = /^(Object|Function|Array|Number|Boolean|String|Symbol|Date|Promise|RegExp|Error|AggregateError|EvalError|RangeError|ReferenceError|SyntaxError|TypeError|URIError|SuppressedError|ArrayBuffer|SharedArrayBuffer|DataView|Map|Set|WeakMap|WeakSet|WeakRef|FinalizationRegistry|Proxy|BigInt|Iterator|DisposableStack|AsyncDisposableStack|[A-Za-z0-9]+Array)$/;
+  function ifIndex() {
+    if (ifAt) return;
+    ifAt = Object.create(null);
+    for (var d = IF.d, i = 0, e; i < d.length; i = e + 1) {
+      e = d.indexOf("\n", i); if (e < 0) e = d.length;
+      var nm = d.slice(i, d.indexOf("|", i)); ifAt[nm] = i; ifNames.push(nm);
+    }
+  }
+  function ifRec(name) {
+    var i = ifAt[name]; if (i === undefined) return null;
+    var e = IF.d.indexOf("\n", i), f = IF.d.slice(i, e < 0 ? IF.d.length : e).split("|");
+    return { x: f[1], t: f[2] === "" ? name : f[2] === "-" ? null : f[2], s: f[3] ? f[3].split(",") : [], p: f[4] ? f[4].split(",") : [] };
+  }
+  // true when the top window holds a real constructor under this name (a lazy entry is not one; reading it would build it)
+  function ifHas(name) { var d = Object.getOwnPropertyDescriptor(g, name); return !!d && typeof d.value === "function"; }
+  function ifName(m) { var q = m.indexOf("="); return q < 0 ? m.slice(1) : m.slice(1, q); }
+  function ifIsBuiltin(name) { return ifRealm ? ifRealm[name] === true : ES_BUILTIN.test(name); }
+  // One member the shim has no implementation for. On the prototype itself (or no receiver) it throws like a WebIDL
+  // member; on an instance it does nothing. mode: 0 new interface, 1 interface the shim implements, 2 static.
+  function ifMember(o, cls, m, mode) {
+    var kind = m.charAt(0), n = ifName(m), q = m.indexOf("=");
+    function check(self) { if (mode !== 2 && (self === o || self === null || self === undefined)) throw illegal(); __touch("stub " + cls + "." + n); }
+    if (kind === "v") Object.defineProperty(o, n, q < 0 ? { value: null, writable: true, enumerable: false, configurable: true } : { value: JSON.parse(m.slice(q + 1)), writable: false, enumerable: true, configurable: false });
+    else if (kind === "f") Object.defineProperty(o, n, { value: nat(function () { check(this); }, n), writable: true, enumerable: true, configurable: true });
+    else Object.defineProperty(o, n, { enumerable: true, configurable: true,
+      get: nat(function () { check(this); return null; }, "get " + n),
+      // a class the shim implements may assign the name on its instances (this.encoding = ...): keep that working
+      set: kind === "a" ? nat(function () { check(this); }, "set " + n) : mode === 1 ? nat(function (v) { check(this); Object.defineProperty(this, n, { value: v, writable: true, enumerable: true, configurable: true }); }, "set " + n) : undefined });
+  }
+  // A name Chrome has here and the shim answers further up the prototype chain: same behaviour, Chrome's place.
+  function ifForward(p, m) {
+    var kind = m.charAt(0), n = ifName(m), up = Object.getPrototypeOf(p);
+    if (kind === "f") Object.defineProperty(p, n, { value: nat(function () { if (this === p || this === null || this === undefined) throw illegal(); return up[n].apply(this, arguments); }, n), writable: true, enumerable: true, configurable: true });
+    else Object.defineProperty(p, n, { enumerable: true, configurable: true,
+      get: nat(function () { if (this === p || this === null || this === undefined) throw illegal(); return Reflect.get(up, n, this); }, "get " + n),
+      set: nat(function (v) { if (this === p || this === null || this === undefined) throw illegal(); Reflect.set(up, n, v, this); }, "set " + n) });
+  }
+  function ifStatics(C, cls, rec) { for (var i = 0; i < rec.s.length; i++) { if (!hasOwn.call(C, ifName(rec.s[i]))) { try { ifMember(C, cls, rec.s[i], 2); } catch (e) {} } } }
+  // Gives an existing prototype Chrome's own names in Chrome's order. builtin: an engine built-in of the second realm.
+  function ifAlign(cls, rec, C, builtin) {
+    var p = C.prototype; if (!p || (typeof p !== "object" && typeof p !== "function")) return;
+    if (!builtin && rec.x) iface(rec.x);                      // parents first: members may move up to them
+    var names = Object.getOwnPropertyNames(p), have = {}, want = {}, movable = true, i, n;
+    for (i = 0; i < names.length; i++) { have[names[i]] = Object.getOwnPropertyDescriptor(p, names[i]); if (!have[names[i]].configurable) movable = false; }
+    if (movable) for (i = 0; i < names.length; i++) delete p[names[i]];
+    for (i = 0; i < rec.p.length; i++) {
+      n = ifName(rec.p[i]); want[n] = true;
+      if (hasOwn.call(have, n)) { if (movable) Object.defineProperty(p, n, have[n]); }
+      else if (!builtin && n in p) ifForward(p, rec.p[i]);
+      else ifMember(p, cls, rec.p[i], 1);
+    }
+    for (i = 0; movable && i < names.length; i++) {           // names only the shim (or this engine) has
+      n = names[i]; if (want[n] === true) continue;
+      var target = p;
+      if (!builtin) {
+        var found = false;
+        for (var a = rec.x, r; a && !found && (r = ifRec(a)); a = r.x) {  // Chrome keeps it on a parent interface: move it there
+          for (var k = 0; k < r.p.length; k++) if (ifName(r.p[k]) === n) { found = true; break; }
+          if (found) { var A = iface(a); if (A && A.prototype) target = A.prototype; }
+        }
+        // a name that only jsdom's surface (dom-data.js) has, such as ontouchstart or audioTracks: Chrome has none
+        if (!found && DATA.classes[cls] && hasOwn.call(DATA.classes[cls], n)) continue;
+      }
+      try { Object.defineProperty(target, n, have[n]); } catch (e) { Object.defineProperty(p, n, have[n]); }
+    }
+    if (!builtin && rec.t && typeof Symbol === "function" && Symbol.toStringTag && !hasOwn.call(p, Symbol.toStringTag)) tag(p, rec.t);
+    ifStatics(C, cls, rec);
+  }
+  function iface(name) {
+    if (ifMade[name]) return ifMade[name];
+    var rec = ifRec(name), C;
+    if (ifHas(name)) {
+      C = ifMade[name] = g[name];
+      if (rec && !ifIsBuiltin(name)) ifAlign(name, rec, C, false);
+      return C;
+    }
+    if (!rec) return null;
+    var parent = rec.x ? iface(rec.x) : null, p = Object.create(parent && parent.prototype ? parent.prototype : Object.prototype);
+    C = ifMade[name] = nat(function () { throw new TypeError("Illegal constructor"); }, name);
+    if (parent) Object.setPrototypeOf(C, parent);
+    for (var i = 0; i < rec.p.length; i++) {
+      if (rec.p[i] === "fconstructor") Object.defineProperty(p, "constructor", { value: C, writable: true, enumerable: false, configurable: true });
+      else ifMember(p, name, rec.p[i], 0);
+    }
+    if (!hasOwn.call(p, "constructor")) Object.defineProperty(p, "constructor", { value: C, writable: true, enumerable: false, configurable: true });
+    if (rec.t) tag(p, rec.t);
+    Object.defineProperty(C, "prototype", { value: p, writable: false, enumerable: false, configurable: false });
+    ifStatics(C, name, rec);
+    return C;
+  }
+  // Fills an iframe window. real: cw is a second realm with its own built-ins.
+  function ifWindow(cw, real) {
+    ifIndex();
+    if (!ifRealm && real) { ifRealm = Object.create(null); Object.getOwnPropertyNames(cw).forEach(function (k) { ifRealm[k] = true; }); }
+    ifNames.forEach(function (nm) {
+      if (hasOwn.call(cw, nm)) {
+        if (real && !g.__BT_NO_IFACE_BUILTINS && typeof cw[nm] === "function") { try { ifAlign(nm, ifRec(nm), cw[nm], true); } catch (e) { __touch("iface align failed " + nm); } }
+        else if (!real && !ifIsBuiltin(nm)) iface(nm);
+        return;
+      }
+      if (ifHas(nm)) { Object.defineProperty(cw, nm, { value: iface(nm), writable: true, configurable: true, enumerable: false }); return; }
+      ifLazy(cw, nm);
+    });
+  }
+  // An interface nobody has asked for yet: built on first read, then an ordinary data property like in a browser.
+  function ifLazy(w, nm) {
+    Object.defineProperty(w, nm, { configurable: true, enumerable: false,
+      get: function () { var C = iface(nm); Object.defineProperty(w, nm, { value: C, writable: true, configurable: true, enumerable: false }); return C; },
+      set: function (v) { Object.defineProperty(w, nm, { value: v, writable: true, configurable: true, enumerable: false }); } });
+  }
+  // The top window has the same constructors (measured: one byte better on some challenges than the iframe alone).
+  function ifTop() { ifIndex(); ifNames.forEach(function (nm) { if (!hasOwn.call(g, nm)) ifLazy(g, nm); }); }
   function connect(n, on) {
     n.isConnected = on;
     if (n.tagName === "IFRAME") {
@@ -144,8 +269,10 @@
         // the host offers one (__host_new_realm), otherwise an object carrying this realm's built-ins.
         var cw = typeof g.__host_new_realm === "function" ? g.__host_new_realm() : {};
         if (typeof g.__host_new_realm !== "function") Object.getOwnPropertyNames(g).forEach(function (k) {
+          if (IF && ifAt && ifAt[k] !== undefined && !ifHas(k)) return;      // not built yet: ifWindow() gives the iframe window its own entry
           if (/^[A-Z]/.test(k) || /^(parseInt|parseFloat|isNaN|isFinite|escape|unescape|eval|decodeURI|decodeURIComponent|encodeURI|encodeURIComponent|atob|btoa|setTimeout|clearTimeout|setInterval|clearInterval)$/.test(k)) { try { cw[k] = g[k]; } catch (e) {} }
         });
+        if (IF && !g.__BT_NO_IFACES) ifWindow(cw, typeof g.__host_new_realm === "function");
         // DOM interfaces are shared with the top window (their prototypes carry the accessors the program fetches)
         if (typeof g.__host_new_realm === "function") Object.getOwnPropertyNames(g).forEach(function (k) {
           if (/^[A-Z]/.test(k) && !(k in cw) && typeof g[k] === "function") { try { Object.defineProperty(cw, k, { value: g[k], writable: true, configurable: true, enumerable: false }); } catch (e) {} }
@@ -285,7 +412,8 @@
   // Browser identity. The attestation server compares the snapshot's navigator.userAgent with the User-Agent header of
   // the att/log request: a mismatch downgrades the integrity token (measured 2026-12-08). The host must send this
   // exact string as User-Agent; it can override it by defining __BT_UA before this file is loaded.
-  var UA = g.__BT_UA || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+  // It must be the Chrome version dom-ifaces.js was taken from: the service checks the interface lists against it.
+  var UA = g.__BT_UA || (IF && IF.ua) || "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
   // Chrome's fixed PDF plugin list (5 plugins, 2 MIME types since Chrome 94); an empty list is a classic bot marker.
   var plugins = tag([], "PluginArray"), mimeTypes = tag([], "MimeTypeArray");
   ["application/pdf", "text/pdf"].forEach(function (t) { var m = tag({ type: t, suffixes: "pdf", description: "Portable Document Format" }, "MimeType"); mimeTypes.push(m); mimeTypes[t] = m; });
@@ -359,4 +487,6 @@
   if (g.performance && typeof g.performance === "object") tag(g.performance, "Performance");
   try { tag(g, "Window"); } catch (e) {}
 
+  // last: nothing above may read a global by name after this without building the interface behind it
+  if (IF && !g.__BT_NO_IFACES_TOP) ifTop();
 })(globalThis);

@@ -1,0 +1,20 @@
+{"note":"Integrity-token bytes per fresh page challenge (60 = clean Chrome, 66+ refused; 0 = no token). Each row is one challenge graded with several shim variants (att-ab.mjs) unless 'runs' says separate challenges. Transcribed from the session's terminal output, 2026-12-10, logged out, one IP, video aqz-KE-bpKQ. UA131/UA158 = User-Agent claims Chrome 131 / 158. 'exp' = experiment file with every Chrome 158 interface defined eagerly; 'block' = the code now in dom.js."}
+{"test":"baseline, V8, UA131, separate challenges","runs":[68,0,64,64]}
+{"test":"Notification + permissions.query experiment alone, UA131, separate challenges","runs":[64,64,63,0]}
+{"test":"all interfaces added (existing ones untouched), UA131, separate challenges","runs":[63,64,64,63,60]}
+{"test":"real Chrome 158 headless, untouched","runs":[62,62]}
+{"test":"real Chrome 158 headless, iframe window reduced to the shim's interfaces (fewer-globals.js)","runs":[63,65,65]}
+{"test":"exp, existing interfaces aligned too, UA131, separate challenges","runs":[63,64,61,63,63,61]}
+{"test":"exp + Notification experiment, UA131, separate challenges","runs":[63,64,63,60,63,63,64,63,64,63,61,63,64,63]}
+{"test":"same challenge twice per variant, UA131","variants":["plain","plain","exp+notif","exp+notif"],"rows":[[64,64,60,60],[64,64,61,61],[0,64,64,64],[64,64,64,64]]}
+{"test":"UA158","variants":["plain","exp+notif"],"rows":[[64,60],[0,0],[64,61],[64,61],[68,64],[64,61]]}
+{"test":"UA158","variants":["plain","exp","exp+notif"],"rows":[[0,0,0],[64,60,60],[68,61,61],[64,61,61],[64,60,60],[68,64,64],[64,60,60],[64,61,61],[64,60,60],[0,0,0]]}
+{"test":"block (iframe window only), UA158, V8, separate challenges","runs":[61,61,61,0,61,64,61,0]}
+{"test":"UA158","variants":["block","block without aligning second-realm built-ins"],"rows":[[61,61],[62,62],[64,64],[61,61],[61,61],[61,61]]}
+{"test":"UA158","variants":["block","exp","no interfaces"],"rows":[[61,61,64],[0,0,0],[61,60,64],[61,60,68],[61,61,64],[61,60,64]]}
+{"test":"UA158","variants":["block","block + same constructors on the top window","exp"],"rows":[[61,61,61],[61,60,63],[61,61,61],[61,61,61],[60,60,60],[61,60,60]]}
+{"test":"UA158, after dropping jsdom-only names","variants":["block","block + top window","no interfaces"],"rows":[[61,61,64],[0,0,0],[64,64,64],[64,64,64],[66,65,69],[61,61,64],[61,60,64],[61,61,64]]}
+{"test":"final shim (iframe + top window), V8, separate challenges","runs":[60,61,63,60,61,61]}
+{"test":"final shim, QuickJS-NG x86, separate challenges","runs":[63,61,63,61,64,64]}
+{"test":"final shim, same challenge","variants":["V8","V8 without built-in alignment","QuickJS-NG x86"],"rows":[[60,60,60],[60,60,60],[62,62,62],[60,60,60],[61,61,61],[63,63,63],[61,61,61],[60,60,60]]}
+{"test":"final shim, V8 without a second realm (BT_NO_REALM), separate challenges","runs":[60,63]}
