@@ -120,4 +120,6 @@ ARM launcher's arguments by mistake.
 - Real hardware and iOS: allocator, memory limits the system enforces on an app, time per instruction. [N]
 - One 63 on ARM where V8 graded 60 (1 of 12 challenges).
 - Escargot and JavaScriptCore on ARM32. [N]
-- The shim's `URL` is not constructible (found through the retired `cycle` scenario).
+- The shim's `URL` is not constructible (found through the retired `cycle` scenario). Decided 2026-12-10: left
+  as it is. Nothing we run needs it and BotGuard was not seen constructing one in real Chrome; revisit only if a
+  trace shows the program doing `new URL(...)` or other code must share the BotGuard runtime.
