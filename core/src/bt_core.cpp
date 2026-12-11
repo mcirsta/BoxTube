@@ -12,20 +12,28 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <atomic>
+#include <condition_variable>
 #include <ctime>
+#include <map>
+#include <mutex>
+#include <thread>
+#include <curl/curl.h>
 #include <vector>
 
 namespace fs = std::filesystem;
 
 // ---------------------------------------------------------------- host services for the engine adapter
 struct bt_core {
-  std::string root, data, err;
+  std::string root, data;
+  std::recursive_mutex mu;   // one engine job at a time (resolve, token): engine, watchdog and c->http are shared
   bt_config cfg{};
   Http http;
   std::string httpBody;
   void log(const std::string& s) { if (cfg.log) cfg.log(cfg.log_user, s.c_str()); }
 };
 static bt_core* g_core = nullptr;
+static thread_local std::string t_err;   // bt_last_error: per thread, since media fetches run on reader threads
 
 static bool isAbs(const std::string& p) { return !p.empty() && (p[0] == '/' || p[0] == '\\' || (p.size() > 1 && p[1] == ':')); }
 static std::string resolvePath(const std::string& p) { return isAbs(p) || !g_core ? p : g_core->root + "/" + p; }
@@ -370,25 +378,27 @@ bt_core* bt_open(const bt_config* cfg) {
   bt_core* c = new bt_core();
   c->cfg = *cfg; c->root = cfg->root_dir; c->data = cfg->data_dir;
   if (cfg->ca_file && *cfg->ca_file) c->http.setCaFile(cfg->ca_file);
+  curl_global_init(CURL_GLOBAL_DEFAULT);
   plat_init();
   std::error_code ec; fs::create_directories(c->data + "/players", ec);
   g_core = c;
   return c;
 }
 void bt_close(bt_core* c) { if (!c) return; if (g_core == c) g_core = nullptr; delete c; }
-const char* bt_last_error(bt_core* c) { return c ? c->err.c_str() : "no core"; }
+const char* bt_last_error(bt_core* c) { return c ? t_err.c_str() : "no core"; }
 
 int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** out) {
   if (!c || !video_id || !out) return 1;
-  *out = nullptr; c->err.clear();
+  *out = nullptr; t_err.clear();
+  std::lock_guard<std::recursive_mutex> lock(c->mu);
   const std::string clientKey = client && *client ? client : "tv_simply";
   Runtime rt; std::string v;
-  if (!rt.boot(SESSION_JS)) { c->err = "engine: " + rt.err; return 1; }
+  if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
   const std::string sessFile = c->data + "/session-" + clientKey + ".json";
   std::string saved; host_read(sessFile, saved);
-  if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + "," + jstr(saved) + ")", v)) { c->err = rt.err; return 1; }
+  if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + "," + jstr(saved) + ")", v)) { t_err = rt.err; return 1; }
   const std::vector<std::string> b = split(v, '\n');
-  if (b.size() < 4) { c->err = "unexpected bootstrap answer"; return 1; }
+  if (b.size() < 4) { t_err = "unexpected bootstrap answer"; return 1; }
   const std::string id = b[0], variantPath = b[1], variant = b[2];
   c->log("page names player " + id + " (" + variant + ")");
 
@@ -399,14 +409,14 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
   if (c->cfg.pot_mode != 1) {
     if (visitor.empty()) potState = "failed: no visitor data";
     else pot = sessionPot(c, clientKey, visitor, potState, potBytes, c->cfg.pot_mode == 2);
-    if (pot.empty() && c->cfg.pot_mode == 2) { c->err = "PO token required but not available (" + potState + ")"; return 1; }
+    if (pot.empty() && c->cfg.pot_mode == 2) { t_err = "PO token required but not available (" + potState + ")"; return 1; }
   }
 
   Players players(c);
   PlayerUse pu; std::string why;
   bool have = players.want(id, variantPath, variant, pu, why);
   if (!have) { c->log("player " + id + "-" + variant + " not usable: " + why); have = players.fallback(variant, id + "-" + variant, pu); }
-  if (!have) { c->err = "no usable player version: " + id + "-" + variant + " failed (" + why + ") and the cache holds no earlier good version"; return 1; }
+  if (!have) { t_err = "no usable player version: " + id + "-" + variant + " failed (" + why + ") and the cache holds no earlier good version"; return 1; }
 
   bool rebuilt = false;
   for (int round = 0; round < 4; round++) {
@@ -418,7 +428,7 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
     else if (!rt.run("bt_formats(" + jstr(pot) + ")", v)) { fail = "solve failed: " + rt.err; rt.run("bt_challenges()", challenges); }
     if (fail.empty()) {
       bt_video* vid = new bt_video();
-      if (!parseVideo(v, *vid)) { delete vid; c->err = "no formats in the answer"; return 1; }
+      if (!parseVideo(v, *vid)) { delete vid; t_err = "no formats in the answer"; return 1; }
       vid->fields.push_back({"player_source", pu.source});
       vid->fields.push_back({"player_used", pu.key});
       vid->fields.push_back({"pot", potState});
@@ -429,7 +439,7 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
       *out = vid;
       return 0;
     }
-    if (sessionError) { c->err = fail.substr(0, fail.find('\n')); return 1; }   // not the player's fault (unplayable, HTTP error)
+    if (sessionError) { t_err = fail.substr(0, fail.find('\n')); return 1; }   // not the player's fault (unplayable, HTTP error)
     c->log(pu.key + ": " + fail.substr(0, fail.find('\n')));
     // A slim file that fails is rebuilt once, recording this video's challenges as well; after that the version is
     // demoted and the newest other good version answers.
@@ -441,9 +451,9 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
     }
     players.demote(pu.key, fail);
     const std::string bad = pu.key;
-    if (!players.fallback(variant, bad, pu)) { c->err = "no usable player version: " + bad + " failed (" + fail.substr(0, 200) + ") and the cache holds no earlier good version"; return 1; }
+    if (!players.fallback(variant, bad, pu)) { t_err = "no usable player version: " + bad + " failed (" + fail.substr(0, 200) + ") and the cache holds no earlier good version"; return 1; }
   }
-  c->err = "gave up after repeated player failures";
+  t_err = "gave up after repeated player failures";
   return 1;
 }
 
@@ -454,14 +464,14 @@ const bt_format* bt_video_format(const bt_video* v, int i) { return v && i >= 0 
 
 int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset, long long length, bt_data_cb cb, void* user, long long* got, int* http_status) {
   if (!c || !v || !f || !cb || offset < 0 || length <= 0) return 1;
-  c->err.clear();
+  t_err.clear();
   long long n = 0; int status = 0;
   // A format URL used within a few seconds of the player response was answered 403 (report/notes-player-slicing.md,
   // "the timing finding"): retry an early refusal on the same URL instead of failing.
   bool triedPot = false;
   for (int attempt = 0;; attempt++) {
     HttpRequest rq; rq.url = f->url; rq.timeoutSec = 300;
-    if (!v->pot.empty() && rq.url.find("&pot=") == std::string::npos) rq.url += "&pot=" + v->pot;   // base64url: no escaping needed
+    { std::lock_guard<std::recursive_mutex> lock(c->mu); if (!v->pot.empty() && rq.url.find("&pot=") == std::string::npos) rq.url += "&pot=" + v->pot; }   // base64url: no escaping needed
     rq.headers = {"user-agent: " + std::string(bt_video_field(v, "user_agent")), "range: bytes=" + std::to_string(offset) + "-" + std::to_string(offset + length - 1),
                   "origin: https://www.youtube.com", "referer: https://www.youtube.com/"};
     bool stop = false;
@@ -469,24 +479,125 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
     HttpResponse rs;
     // Test hook: BT_TEST_POT_GATE=1 answers 403 to any request without a token, as YouTube would if it enforced one.
     const bool gate = getenv("BT_TEST_POT_GATE") && rq.url.find("&pot=") == std::string::npos;
-    const bool ok = gate ? (rs.status = 403, true) : c->http.perform(rq, rs);
+    // Each thread has its own connection (reuse within the thread); c->http belongs to the engine jobs.
+    static thread_local Http http;
+    if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
+    const bool ok = gate ? (rs.status = 403, true) : http.perform(rq, rs);
     status = rs.status;
-    if (!ok) { if (n == 0 && attempt < 2) { plat_sleep_ms(500); continue; } c->err = "media request: " + rs.err; break; }
+    if (!ok) { if (n == 0 && attempt < 2) { plat_sleep_ms(500); continue; } t_err = "media request: " + rs.err; break; }
     if (status == 403 && n == 0 && attempt < 5 && plat_now_ms() - v->resolvedAtMs < 12000) { c->log("media request refused " + std::to_string((int)(plat_now_ms() - v->resolvedAtMs)) + " ms after the player response; retrying"); plat_sleep_ms(1500); continue; }
     // Still refused after the early window: the one reason we know of is a missing PO token. Make one (mode 0), once.
-    if (status == 403 && n == 0 && !triedPot && v->pot.empty() && c->cfg.pot_mode == 0 && !v->visitor.empty()) {
+    if (status == 403 && n == 0 && !triedPot && c->cfg.pot_mode == 0 && !v->visitor.empty()) {
       triedPot = true;
+      std::lock_guard<std::recursive_mutex> lock(c->mu);
+      if (!v->pot.empty() && rq.url.find("&pot=") == std::string::npos) continue;   // another stream made one meanwhile
+      if (!v->pot.empty()) { if (status != 200 && status != 206) t_err = "media request: HTTP " + std::to_string(status); break; }
       c->log("media request refused; making a PO token for this session");
       std::string st; int bytes = 0;
       const std::string p = sessionPot(c, v->clientKey, v->visitor, st, bytes);
       if (!p.empty()) { const_cast<bt_video*>(v)->pot = p; continue; }
     }
-    if (status != 200 && status != 206) c->err = "media request: HTTP " + std::to_string(status);
+    if (status != 200 && status != 206) t_err = "media request: HTTP " + std::to_string(status);
     break;
   }
   if (got) *got = n;
   if (http_status) *http_status = status;
-  return c->err.empty() ? 0 : 1;
+  return t_err.empty() ? 0 : 1;
+}
+
+}  // extern "C"
+
+// ---------------------------------------------------------------- read-ahead stream
+struct bt_stream {
+  bt_core* c; const bt_video* v; const bt_format* f;
+  long long size = 0, ahead = 8 << 20;
+  static const long long CHUNK = 1 << 20;
+  std::mutex m; std::condition_variable cv;
+  std::map<long long, std::string> chunks;   // chunk index -> complete bytes
+  std::atomic<long long> pos{0};
+  std::atomic<bool> cancelled{false}, closing{false};
+  std::string fatal;                          // set when a chunk keeps failing
+  std::thread worker;
+
+  long long first() const { return pos.load() / CHUNK; }
+  long long last() const { long long e = pos.load() + ahead; if (e > size) e = size; return e <= 0 ? 0 : (e - 1) / CHUNK; }
+  bool wanted(long long i) const { return i >= first() && i <= last(); }
+  void run() {
+    std::unique_lock<std::mutex> lk(m);
+    int failures = 0;
+    while (!closing) {
+      for (auto it = chunks.begin(); it != chunks.end();) { if (it->first < first() - 1 || it->first > last() + 1) it = chunks.erase(it); else ++it; }
+      long long idx = -1;
+      for (long long i = first(); i <= last() && pos.load() < size; i++) if (!chunks.count(i)) { idx = i; break; }
+      if (idx < 0 || !fatal.empty()) { cv.wait(lk); continue; }
+      lk.unlock();
+      const long long off = idx * CHUNK, len = off + CHUNK > size ? size - off : CHUNK;
+      std::string buf; buf.reserve((size_t)len);
+      struct Sink { bt_stream* s; long long idx; std::string* b; } sk{this, idx, &buf};
+      auto cb = [](void* u, const unsigned char* p, size_t n) -> int {
+        Sink* k = (Sink*)u;
+        if (k->s->closing || !k->s->wanted(k->idx)) return 1;   // seeked away: stop this download
+        k->b->append((const char*)p, n); return 0;
+      };
+      long long got = 0; int status = 0;
+      const int rc = bt_fetch(c, v, f, off, len, cb, &sk, &got, &status);
+      const std::string err = rc ? std::string(bt_last_error(c)) : std::string();
+      lk.lock();
+      if ((long long)buf.size() == len) { chunks[idx] = std::move(buf); failures = 0; }
+      else if (!closing && wanted(idx)) {
+        if (++failures >= 4) fatal = err.empty() ? "media request: short read" : err;
+        else { lk.unlock(); plat_sleep_ms(500.0 * failures); lk.lock(); }
+      }
+      cv.notify_all();
+    }
+  }
+};
+
+extern "C" {
+
+bt_stream* bt_stream_open(bt_core* c, const bt_video* v, const bt_format* f, long long readahead) {
+  if (!c || !v || !f) return nullptr;
+  if (f->content_length <= 0) { t_err = "format size unknown"; return nullptr; }
+  bt_stream* s = new bt_stream();
+  s->c = c; s->v = v; s->f = f; s->size = f->content_length;
+  if (readahead > 0) s->ahead = readahead < bt_stream::CHUNK ? bt_stream::CHUNK : readahead;
+  s->worker = std::thread([s] { s->run(); });
+  return s;
+}
+long long bt_stream_read(bt_stream* s, void* buf, long long n) {
+  if (!s || n < 0) return -1;
+  std::unique_lock<std::mutex> lk(s->m);
+  for (;;) {
+    if (s->cancelled || s->closing) return -1;
+    const long long p = s->pos.load();
+    if (p >= s->size || n == 0) return 0;
+    auto it = s->chunks.find(p / bt_stream::CHUNK);
+    if (it != s->chunks.end()) {
+      const long long in = p - it->first * bt_stream::CHUNK, avail = (long long)it->second.size() - in, k = n < avail ? n : avail;
+      memcpy(buf, it->second.data() + in, (size_t)k);
+      s->pos = p + k;
+      s->cv.notify_all();
+      return k;
+    }
+    if (!s->fatal.empty()) { t_err = s->fatal; return -1; }
+    s->cv.notify_all();
+    s->cv.wait(lk);
+  }
+}
+long long bt_stream_seek(bt_stream* s, long long p) {
+  if (!s || p < 0 || p > s->size) return -1;
+  std::lock_guard<std::mutex> lk(s->m);
+  s->pos = p; s->fatal.clear();
+  s->cv.notify_all();
+  return p;
+}
+long long bt_stream_size(bt_stream* s) { return s ? s->size : -1; }
+void bt_stream_cancel(bt_stream* s) { if (!s) return; std::lock_guard<std::mutex> lk(s->m); s->cancelled = true; s->cv.notify_all(); }
+void bt_stream_close(bt_stream* s) {
+  if (!s) return;
+  { std::lock_guard<std::mutex> lk(s->m); s->closing = true; s->cv.notify_all(); }
+  if (s->worker.joinable()) s->worker.join();
+  delete s;
 }
 
 }  // extern "C"

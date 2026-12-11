@@ -1,0 +1,1 @@
+option('prefix_dir', type: 'string', value: '', description: 'install prefix of build-shaders-win.cmd')

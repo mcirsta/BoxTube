@@ -14,6 +14,9 @@ Decided 2026-12-11: libmpv for playback, libcurl + mbedTLS for networking in the
 | FFmpeg | Meson port, branch `meson-9.0` (7bf528d) | gitlab.freedesktop.org/gstreamer/meson-ports/ffmpeg |
 | libplacebo | v7.387.0 | code.videolan.org/videolan/libplacebo (recursive clone) |
 | FreeType 2.15.0, HarfBuzz 13.0.1, FriBidi 1.0.18, zlib 1.3.2 | Meson wrapdb | `meson wrap install <name>`; zlib came from the wrapdb mirror (zlib.net answered 404) |
+| shaderc | v2026.5 | github.com/google/shaderc tag archive, into `third_party/shaderc-2026.5` |
+| glslang, SPIRV-Tools, SPIRV-Headers | d1af4663, bae21b0e, fb137942 (the revisions shaderc's `DEPS` pins) | github.com/KhronosGroup archives, into `shaderc-2026.5/third_party/` |
+| SPIRV-Cross | vulkan-sdk-1.4.363.0 (C API 0.68) | github.com/KhronosGroup/SPIRV-Cross tag archive, into `third_party/SPIRV-Cross-1.4.363` |
 | Meson 1.12.1 | PyPI, into `tools/python` | |
 | NASM 3.02 | nasm.us, into `tools/nasm` | |
 
@@ -28,12 +31,13 @@ scripts\vsenv.cmd x64 scripts\build-mbedtls-win.cmd     -> build\third_party\mbe
 scripts\vsenv.cmd x64 scripts\build-curl-win.cmd        -> build\third_party\curl-x64 (static libcurl, curl.exe)
 node patches/mpv/apply-rc-codepage.mjs third_party/mpv-0.42.0
 node patches/mpv/apply-d3d11-helpers.mjs third_party/mpv-0.42.0
-scripts\vsenv.cmd x64 scripts\build-mpv-win.cmd         -> build\third_party\mpv-x64-build (mpv-2.dll, mpv.lib, mpv.exe)
+scripts\vsenv.cmd x64 scripts\build-shaders-win.cmd     -> build\third_party\shaders-x64 (static shaderc, SPIRV-Cross)
+scripts\vsenv.cmd x64 scripts\build-mpv-win.cmd         -> build\third_party\mpv-x64-build (mpv-2.dll, mpv-2.lib, mpv.exe)
 ```
 
 mbedTLS and curl build with MSVC; mpv and its dependencies with clang-cl from the VS build tools
-(`scripts/mpv-clang-cl.ini`). mpv configuration: OpenGL (render API, `gl-win32`), WASAPI, D3D11VA decoding;
-no Vulkan, shaderc, D3D11 renderer, Lua, JavaScript. FFmpeg is built with its default component set (not
+(`scripts/mpv-clang-cl.ini`). mpv configuration: Direct3D 11 and OpenGL render APIs, WASAPI, D3D11VA decoding;
+no Vulkan, Lua, JavaScript. FFmpeg is built with its default component set (not
 trimmed yet).
 
 What had to be changed to build with this toolchain:
@@ -42,6 +46,13 @@ What had to be changed to build with this toolchain:
 - mpv passes `--codepage=65001` to the resource compiler; Microsoft `rc.exe` wants `/c65001` (patch 1).
 - With `d3d-hwaccel` on and the D3D11 renderer off, `vf_d3d11vpp.c` lacks `d3d11_helpers.c` and the macro
   `HAVE_DXGI_DEBUG_D3D11` (patch 2 and `-Dc_args=-DHAVE_DXGI_DEBUG_D3D11=1`).
+- The Direct3D 11 renderer needs shaderc and SPIRV-Cross: mpv generates its shaders in GLSL while playing and
+  translates them (GLSL -> SPIR-V -> HLSL; Windows' own compiler does the last step). They are built static by
+  `build-shaders-win.cmd`. There is no pkg-config here, so `patches/mpv/bt-shaders` (a small Meson subproject
+  plus wrap, copied into `mpv-0.42.0/subprojects` by the build script) declares them under the names mpv and
+  libplacebo ask for. mpv-2.dll grew from 30.6 to 39.8 MB.
+- Meson names the import library of both mpv.exe and mpv-2.dll `mpv.lib`; the exe's wins. `scripts/make-implib.py`
+  writes `mpv-2.lib` from the DLL's export table (54 exports).
 - Configure runs with `--wrap-mode=nodownload`: with `forcefallback` Meson fetched ICU (HarfBuzz) and libpng
   (libass) on its own. Both are disabled and not in the build.
 
@@ -70,3 +81,19 @@ The format choice must offer AV1 only when the player layer reports a hardware A
 Check on this PC: itag 398 (AV1 720p60) fetched by `btcli`; mpv tried `av1-d3d11va-copy` and the GPU refused
 (no AV1 decoder in this hardware); software decoding fails as expected. The hardware path was therefore not
 seen working.
+
+## Video output in the desktop app (2026-12-11)
+
+`app/desktop/src/videorenderer.cpp` has mpv draw into a texture on the Qt Quick window's own device, and the scene
+graph shows that texture as it is: no copy and no flip.
+
+- Direct3D 11 (Qt's default on Windows): `MPV_RENDER_API_TYPE_D3D11` on Qt's `ID3D11Device`. Hardware decoding is
+  `d3d11va`, so decoded frames stay on the GPU. The first OpenGL version used `d3d11va-copy` (each frame copied to
+  memory and uploaded again) and 606 MB private memory; with Direct3D 11 it is 521-542 MB.
+- OpenGL (Qt's default on Linux; on Windows with `QSG_RHI_BACKEND=opengl`): mpv draws into an FBO texture. mpv
+  expects default GL state, so `QQuickOpenGLUtils::resetOpenGLState()` runs first; without it the colour planes came
+  out empty (green picture) because the state Qt leaves set breaks mpv's intermediate passes.
+
+Checked on this PC (Radeon RX 550), aqz-KE-bpKQ, 1080p60 H.264 + Opus: correct orientation and colours on both;
+start at a link's `t=`; seek by clicking the timeline (to 25% and 90%); pause holds the position; volume; the
+window closes in 270 ms without a crash record. Clicks were posted to the app window's message queue.

@@ -55,6 +55,18 @@ typedef int (*bt_data_cb)(void* user, const unsigned char* data, size_t n);
 int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset, long long length,
              bt_data_cb cb, void* user, long long* got, int* http_status);
 
+/* Read-ahead reader over one format, for players that pull bytes (libmpv stream callbacks). It downloads 1 MiB
+   ranges ahead of the read position on its own thread and drops what lies behind. One thread reads; cancel may be
+   called from any thread. The bt_video must outlive its streams. readahead_bytes 0 = 8 MiB.
+   bt_fetch and the streams may run on several threads at once; bt_resolve serialises with them where needed. */
+typedef struct bt_stream bt_stream;
+bt_stream* bt_stream_open(bt_core* c, const bt_video* v, const bt_format* f, long long readahead_bytes);
+long long bt_stream_read(bt_stream* s, void* buf, long long n);   /* blocks; bytes read, 0 at the end, -1 on error or cancel */
+long long bt_stream_seek(bt_stream* s, long long pos);            /* new position, or -1 */
+long long bt_stream_size(bt_stream* s);
+void bt_stream_cancel(bt_stream* s);                                /* wakes a blocked read, which then returns -1 */
+void bt_stream_close(bt_stream* s);
+
 #ifdef __cplusplus
 }
 #endif

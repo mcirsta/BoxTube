@@ -1,0 +1,48 @@
+// BoxTube desktop. Usage: boxtube [YouTube link or video id]
+#include <QDir>
+#include <QFileInfo>
+#include <QGuiApplication>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
+#include <QStandardPaths>
+#include <clocale>
+#include "boxtube.h"
+
+extern bt_core* g_btCore;
+
+static void coreLog(void*, const char* line) { qInfo("core: %s", line); }
+
+// The core reads its scripts from <root>/harness/js and <root>/core/js. Development layout: the executable sits
+// somewhere below the source tree; its data then goes to <root>/build/btdata.
+static QString findRoot() {
+  QDir d(QCoreApplication::applicationDirPath());
+  for (int i = 0; i < 8; i++) {
+    if (QFileInfo::exists(d.filePath("core/js/session.js"))) return d.absolutePath();
+    if (!d.cdUp()) break;
+  }
+  return QString();
+}
+
+int main(int argc, char* argv[]) {
+  QGuiApplication app(argc, argv);
+  QGuiApplication::setApplicationName("BoxTube");
+  std::setlocale(LC_NUMERIC, "C");   // libmpv requires it
+
+  const QString root = findRoot();
+  if (root.isEmpty()) qFatal("cannot find the BoxTube scripts (core/js) above %s", qPrintable(QCoreApplication::applicationDirPath()));
+  const QString data = root + "/build/btdata";
+  const QByteArray rootU = QDir::toNativeSeparators(root).toUtf8(), dataU = QDir::toNativeSeparators(data).toUtf8();
+  bt_config cfg{};
+  cfg.root_dir = rootU.constData(); cfg.data_dir = dataU.constData(); cfg.log = coreLog;
+  g_btCore = bt_open(&cfg);
+  if (!g_btCore) qFatal("cannot open the BoxTube core");
+
+  QQmlApplicationEngine engine;
+  const QStringList args = app.arguments();
+  engine.setInitialProperties({{"initialLink", args.size() > 1 ? args.at(1) : QString()}});
+  QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+  engine.loadFromModule("BoxTube", "Main");
+  const int rc = app.exec();
+  bt_close(g_btCore);
+  return rc;
+}

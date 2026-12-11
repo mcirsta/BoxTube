@@ -25,7 +25,7 @@ static std::string windowsRootsPem() {
 }
 #endif
 
-Http::Http() { curl_global_init(CURL_GLOBAL_DEFAULT); curl = curl_easy_init(); }
+Http::Http() { curl = curl_easy_init(); }   // curl_global_init: once, in bt_open
 Http::~Http() { if (curl) curl_easy_cleanup((CURL*)curl); }
 
 struct Ctx { const HttpRequest* rq; HttpResponse* rs; CURL* h; };

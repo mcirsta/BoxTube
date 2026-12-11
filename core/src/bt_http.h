@@ -23,6 +23,7 @@ class Http {
   Http();
   ~Http();
   void setCaFile(const std::string& pemPath) { caFile = pemPath; }
+  const std::string& getCaFile() const { return caFile; }
   bool perform(const HttpRequest& rq, HttpResponse& rs);             // false = transport error (rs.err)
  private:
   void* curl = nullptr;

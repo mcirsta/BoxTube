@@ -100,3 +100,11 @@ whether YouTube would refuse plain TV links with a 403 if it started enforcing i
 fires the first time, the user waits through the early-refusal retries (about 7.5 s) before the token is made.
 
 During these runs YouTube shipped player 7b29c0e6 (sts 20797); the core built its slim player without changes.
+## Streams for the player (2026-12-11)
+
+`bt_stream_open/read/seek/size/cancel/close`: a read-ahead reader over one format, for libmpv's stream callbacks.
+A worker thread fetches 1 MiB ranges from the read position up to the read-ahead (the app uses 4 MiB per stream),
+drops chunks behind the position, and abandons a download the reader has seeked away from. Video and audio are
+two streams read at the same time: `bt_fetch` now uses one curl handle per thread, errors are per thread, and
+`bt_resolve` and the on-demand PO token mint are serialised on the core's mutex. Checked through the desktop app:
+playback from a link's start time, seeks to 25% and 90% of a 10:34 video.

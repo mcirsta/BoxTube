@@ -1,0 +1,6 @@
+[wrap-file]
+directory = bt-shaders
+
+[provide]
+shaderc = shaderc_dep
+spirv-cross-c-shared = spvc_dep
