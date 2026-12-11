@@ -4,3 +4,4 @@ build/
 *.zip
 node_modules/
 harness/ref/node_modules/
+third_party/

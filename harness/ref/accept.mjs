@@ -28,6 +28,7 @@ import { attMint, attPrepare } from "./att.mjs";
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
 const exe = arg("exe", "node"), clientKey = arg("client", "mweb"), videoId = arg("video", "dQw4w9WgXcQ"), wantMb = +arg("mb", "6");
 const HX = harnessCmd(exe), EXE_PRE = HX.pre, EXE_ROOT = HX.root;      // --exe wsl:armv7 = the ARM build under QEMU
+const saveMedia = arg("save-media", "");
 const wantItag = +arg("itag", "0"), sabrClientArg = arg("sabr-client", "web"), potVideo = arg("pot-video", "aqz-KE-bpKQ");
 const tag = (exe === "node" ? "node-ref" : exe.replace(/^.*[\\/]bt-/, "").replace(/\.exe$/, "")).replace(/^wsl:/, "quickjs-ng-linux-");
 const work = `build/work/accept-${tag}-${clientKey}${arg("variant") ? "-" + arg("variant") : ""}`;
@@ -361,6 +362,7 @@ try {
         }
         if (!b || !b.length) break;
         h.update(b); got += b.length; chunks++;
+        if (saveMedia && label === "gvs_n+sig+pot" && status === 206) appendFileSync(saveMedia, b);   // --save-media FILE: keep the accepted pull (decoder tests)
       }
       step(label, { status, bytes: got, chunks, ms: Date.now() - t, sha256: got ? h.digest("hex").slice(0, 16) : null });
       return { status, bytes: got };
