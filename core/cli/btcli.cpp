@@ -171,6 +171,7 @@ int main(int argc, char** argv) {
   for (int i = 0; i < n; i++) {
     const bt_format* f = bt_video_format(v, i);
     printf("  %4d  %-11s %-16s %-8s %9lld bps %11lld bytes\n", f->itag, f->mime, f->codecs, f->height ? f->quality : "audio", f->bitrate, f->content_length);
+    if (f->audio_track) printf("        track %s %s (%s)\n", f->audio_track == 1 ? "original" : f->audio_track == 2 ? "default " : "dub     ", f->audio_language, f->audio_track_name);
     if (wantItag ? f->itag == wantItag : (!strncmp(f->codecs, "avc1", 4) && f->height <= 720 && f->content_length > 0 && (!pick || f->content_length > pick->content_length))) pick = f;
   }
   const double mb = atof(arg(argc, argv, "--mb", "0"));

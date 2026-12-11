@@ -92,6 +92,22 @@ Item {
         }
     }
 
+    // "Copy": puts a value on the clipboard (through a hidden text field, the way QML can reach it)
+    component CopyButton: AbstractButton {
+        id: cb
+        property string value
+        property bool done: false
+        height: 32
+        leftPadding: 12
+        rightPadding: 12
+        hoverEnabled: true
+        onClicked: { clip.text = value; clip.selectAll(); clip.copy(); done = true; doneTimer.restart() }
+        Timer { id: doneTimer; interval: 1500; onTriggered: cb.done = false }
+        TextEdit { id: clip; visible: false }
+        background: Rectangle { radius: 16; color: cb.hovered ? Theme.hover : Theme.tint }
+        contentItem: Label { text: cb.done ? "Copied" : "Copy"; color: Theme.text; font.pixelSize: 13; font.weight: Font.Medium; verticalAlignment: Text.AlignVCenter }
+    }
+
     // The sign-in panel: the address and the code, entered by the person in their own browser.
     Popup {
         id: panel
@@ -119,11 +135,26 @@ Item {
                 spacing: 16
                 visible: Account.state === "waiting"
                 Label { width: parent.width; wrapMode: Text.Wrap; color: Theme.text; font.pixelSize: 15; text: "1. On your phone or computer, go to" }
-                TextEdit {   // selectable, so it can be copied
-                    readOnly: true; selectByMouse: true
-                    text: Account.url; color: Theme.link; font.pixelSize: 18; font.weight: Font.Medium
+                Row {
+                    spacing: 12
+                    Label {   // opens the address in the default browser
+                        id: urlLink
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Account.url; color: Theme.link; font.pixelSize: 18; font.weight: Font.Medium
+                        font.underline: urlArea.containsMouse
+                        MouseArea {
+                            id: urlArea
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: Qt.openUrlExternally(Account.url)
+                        }
+                    }
+                    CopyButton { anchors.verticalCenter: parent.verticalCenter; value: Account.url }
                 }
                 Label { color: Theme.text; font.pixelSize: 15; text: "2. Enter this code" }
+                Row {
+                spacing: 12
                 Rectangle {
                     width: codeText.implicitWidth + 40
                     height: 64
@@ -135,6 +166,8 @@ Item {
                         readOnly: true; selectByMouse: true
                         text: Account.code; color: Theme.text; font.pixelSize: 32; font.weight: Font.Bold; font.letterSpacing: 3; font.family: "Consolas"
                     }
+                }
+                CopyButton { anchors.verticalCenter: parent.verticalCenter; value: Account.code }
                 }
                 Row {
                     spacing: 10

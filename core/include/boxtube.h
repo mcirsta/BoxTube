@@ -40,6 +40,11 @@ typedef struct bt_format {
   int audio_sample_rate, audio_channels;
   const char* quality;     /* "720p60", "" for audio */
   const char* url;         /* ready to fetch: n and signature solved */
+  /* Audio of a video with several tracks (YouTube's dubs): 0 the only track, 1 the original, 2 YouTube's default
+     (not the original), 3 another dub; its language ("en-US") and name ("English (United States) original"). */
+  int audio_track;
+  const char* audio_language;
+  const char* audio_track_name;
 } bt_format;
 
 bt_core* bt_open(const bt_config* cfg);

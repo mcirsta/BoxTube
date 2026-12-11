@@ -46,6 +46,9 @@ void chooseFormats(const bt_video* v, const DecodeCaps& caps, int& videoIndex, i
   videoIndex = audioIndex = -1;
   long long bestScore = -1, bestAudio = -1;
   const int n = bt_video_format_count(v);
+  // Videos dubbed by YouTube carry several audio tracks: the original language is played, else YouTube's default.
+  int bestTrack = 4;
+  for (int i = 0; i < n; i++) { const bt_format* f = bt_video_format(v, i); if (starts(f->mime, "audio/") && f->content_length > 0) { const int t = f->audio_track == 0 ? 1 : f->audio_track; if (t < bestTrack) bestTrack = t; } }
   for (int i = 0; i < n; i++) {
     const bt_format* f = bt_video_format(v, i);
     if (f->content_length <= 0) continue;   // the combined 360p file has no size; the streams need one
@@ -67,6 +70,7 @@ void chooseFormats(const bt_video* v, const DecodeCaps& caps, int& videoIndex, i
       else if (starts(f->codecs, "mp4a.40.2")) pref = 1;
       else continue;
       if (f->audio_channels > 2) continue;
+      if ((f->audio_track == 0 ? 1 : f->audio_track) != bestTrack) continue;
       const long long score = (long long)pref * 100000000 + f->bitrate;
       if (score > bestAudio) { bestAudio = score; audioIndex = i; }
     }

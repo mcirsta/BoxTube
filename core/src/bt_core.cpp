@@ -295,7 +295,7 @@ struct Players {
 };
 
 // ---------------------------------------------------------------- video
-struct FormatRec { std::string mime, codecs, quality, url; bt_format f{}; bool muxed = false; };
+struct FormatRec { std::string mime, codecs, quality, url, lang, trackName; bt_format f{}; bool muxed = false; };
 struct bt_video {
   std::vector<std::pair<std::string, std::string>> fields;
   std::vector<FormatRec> formats;
@@ -320,10 +320,11 @@ static bool parseVideo(const std::string& text, bt_video& v) {
       FormatRec r; r.mime = p[2]; r.codecs = p[3]; r.quality = p[11]; r.muxed = p[12] == "1"; r.url = p[13];
       r.f.itag = atoi(p[1].c_str()); r.f.width = atoi(p[4].c_str()); r.f.height = atoi(p[5].c_str()); r.f.fps = atoi(p[6].c_str());
       r.f.bitrate = atoll(p[7].c_str()); r.f.content_length = atoll(p[8].c_str()); r.f.audio_sample_rate = atoi(p[9].c_str()); r.f.audio_channels = atoi(p[10].c_str());
+      if (p.size() >= 17) { r.f.audio_track = atoi(p[14].c_str()); r.lang = p[15]; r.trackName = p[16]; }
       v.formats.push_back(std::move(r));
     }
   }
-  for (FormatRec& r : v.formats) { r.f.mime = r.mime.c_str(); r.f.codecs = r.codecs.c_str(); r.f.quality = r.quality.c_str(); r.f.url = r.url.c_str(); }
+  for (FormatRec& r : v.formats) { r.f.mime = r.mime.c_str(); r.f.codecs = r.codecs.c_str(); r.f.quality = r.quality.c_str(); r.f.url = r.url.c_str(); r.f.audio_language = r.lang.c_str(); r.f.audio_track_name = r.trackName.c_str(); }
   return !v.formats.empty();
 }
 

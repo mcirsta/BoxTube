@@ -151,6 +151,7 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start) {
                          : QStringLiteral("%1 %2%3").arg(QString::fromUtf8(vf->quality), QString::fromUtf8(vf->codecs),
                                                          af ? QStringLiteral(" + ") + QString::fromUtf8(af->codecs) : QString());
   emit streamInfoChanged();
+  if (af) qInfo("audio: itag %d %s %lld bps%s%s", af->itag, af->codecs, af->bitrate, af->audio_track ? ", track " : "", af->audio_track ? af->audio_track_name : "");
   const QByteArray base = "bt://" + QByteArray::number(p->seq);
   if (af) mpv_set_option_string(m_mpv, "audio-files", (base + "/a").constData());
   else { const char* clr[] = {"change-list", "audio-files", "clr", "", nullptr}; mpv_command(m_mpv, clr); }   // "" would be one empty file

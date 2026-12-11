@@ -216,9 +216,17 @@
       }
       if (pot) url = qset(url, "pot", pot);
       var mm = /^([^;]+);\s*codecs="([^"]*)"/.exec(f.mimeType || "") || [null, f.mimeType || "", ""];
+      // Videos with several audio tracks (YouTube's dubs): which language, and whether it is the original or the
+      // default. The URL's xtags say "acont=original" / "acont=dubbed-auto" and "lang=en-US"; audioTrack has the
+      // name ("English (United States) original") and the id ("en-US.4", .4 being the original).
+      var at = f.audioTrack || {}, xt = decodeURIComponent((/[?&]xtags=([^&]*)/.exec(url) || [])[1] || "");
+      var lang = (/(?:^|:)lang=([^:]+)/.exec(xt) || [])[1] || String(at.id || "").replace(/\.\d+$/, "");
+      var acont = (/(?:^|:)acont=([^:]+)/.exec(xt) || [])[1] || "";
+      var track = !f.audioTrack && !acont ? 0 : acont === "original" || /\.4$/.test(at.id || "") || /original/i.test(at.displayName || "") ? 1 : at.audioIsDefault ? 2 : 3;
       // f  itag  mime  codecs  width  height  fps  bitrate  contentLength  sampleRate  channels  quality  muxed  url
+      //    track (0 only one, 1 original, 2 YouTube's default, 3 another dub)  language  trackName
       lines.push(["f", f.itag, clean(mm[1]), clean(mm[2]), f.width || 0, f.height || 0, f.fps || 0, f.bitrate || 0, f.contentLength || 0,
-        f.audioSampleRate || 0, f.audioChannels || 0, clean(f.qualityLabel || ""), x.muxed ? 1 : 0, url].join("\t"));
+        f.audioSampleRate || 0, f.audioChannels || 0, clean(f.qualityLabel || ""), x.muxed ? 1 : 0, url, track, clean(lang), clean(at.displayName || "")].join("\t"));
     }
     return lines.join("\n");
   };
