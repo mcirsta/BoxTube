@@ -1,10 +1,13 @@
 #include "bt_http.h"
 #include <curl/curl.h>
+#include <cstdio>
 #include <cstring>
 #ifdef _WIN32
 #include <windows.h>
 #include <wincrypt.h>
+#include <mbedtls/threading.h>
 #endif
+#include <mutex>
 
 #ifdef _WIN32
 // mbedTLS does not read the Windows certificate store: export its trusted roots as one PEM blob.
@@ -25,7 +28,57 @@ static std::string windowsRootsPem() {
 }
 #endif
 
-Http::Http() { curl = curl_easy_init(); }   // curl_global_init: once, in bt_open
+#ifdef _WIN32
+// mbedTLS 4's crypto layer is thread-safe only with MBEDTLS_THREADING_C; without it, pictures fetched on several
+// threads at once corrupted each other's handshakes ("invalid public key", "not correctly signed").
+static_assert(sizeof(mbedtls_platform_mutex_t) == sizeof(SRWLOCK), "threading_alt.h layout");
+static_assert(sizeof(mbedtls_platform_condition_variable_t) == sizeof(CONDITION_VARIABLE), "threading_alt.h layout");
+static int mxInit(mbedtls_platform_mutex_t* m) { InitializeSRWLock((PSRWLOCK)m); return 0; }
+static void mxFree(mbedtls_platform_mutex_t*) {}
+static int mxLock(mbedtls_platform_mutex_t* m) { AcquireSRWLockExclusive((PSRWLOCK)m); return 0; }
+static int mxUnlock(mbedtls_platform_mutex_t* m) { ReleaseSRWLockExclusive((PSRWLOCK)m); return 0; }
+static int cvInit(mbedtls_platform_condition_variable_t* c) { InitializeConditionVariable((PCONDITION_VARIABLE)c); return 0; }
+static void cvFree(mbedtls_platform_condition_variable_t*) {}
+static int cvSignal(mbedtls_platform_condition_variable_t* c) { WakeConditionVariable((PCONDITION_VARIABLE)c); return 0; }
+static int cvBroadcast(mbedtls_platform_condition_variable_t* c) { WakeAllConditionVariable((PCONDITION_VARIABLE)c); return 0; }
+static int cvWait(mbedtls_platform_condition_variable_t* c, mbedtls_platform_mutex_t* m) {
+  return SleepConditionVariableSRW((PCONDITION_VARIABLE)c, (PSRWLOCK)m, INFINITE, 0) ? 0 : MBEDTLS_ERR_THREADING_USAGE_ERROR;
+}
+#endif
+
+void Http::globalInit() {
+  static std::once_flag once;
+  std::call_once(once, [] {
+#ifdef _WIN32
+    mbedtls_threading_set_alt(mxInit, mxFree, mxLock, mxUnlock, cvInit, cvFree, cvSignal, cvBroadcast, cvWait);
+#endif
+    curl_global_init(CURL_GLOBAL_DEFAULT);
+  });
+}
+
+static std::string g_bundledRoots;
+void Http::setBundledRoots(const std::string& pemPath) { g_bundledRoots = pemPath; }
+
+#ifdef _WIN32
+// The Windows store holds only the roots Windows has needed so far (it fetches others on demand, which mbedTLS cannot);
+// Google's own roots were missing on a test PC. So: the store plus the bundled Mozilla list, built once per process.
+static const std::string& trustedRootsPem() {
+  static const std::string pem = [] {
+    std::string p = windowsRootsPem();
+    if (!g_bundledRoots.empty()) {
+      if (FILE* f = fopen(g_bundledRoots.c_str(), "rb")) {
+        char buf[65536]; size_t n; p += "\n";
+        while ((n = fread(buf, 1, sizeof buf, f)) > 0) p.append(buf, n);
+        fclose(f);
+      }
+    }
+    return p;
+  }();
+  return pem;
+}
+#endif
+
+Http::Http() { globalInit(); curl = curl_easy_init(); }   // globalInit first: curl would otherwise start mbedTLS without its mutexes
 Http::~Http() { if (curl) curl_easy_cleanup((CURL*)curl); }
 
 struct Ctx { const HttpRequest* rq; HttpResponse* rs; CURL* h; };
@@ -69,9 +122,9 @@ bool Http::perform(const HttpRequest& rq, HttpResponse& rs) {
   if (!caFile.empty()) curl_easy_setopt(h, CURLOPT_CAINFO, caFile.c_str());
 #ifdef _WIN32
   else {
-    if (caBlob.empty()) caBlob = windowsRootsPem();
-    if (caBlob.empty()) { rs.err = "no trusted root certificates (Windows store empty and no ca_file)"; return false; }
-    curl_blob b; b.data = (void*)caBlob.data(); b.len = caBlob.size(); b.flags = CURL_BLOB_NOCOPY;
+    const std::string& roots = trustedRootsPem();
+    if (roots.empty()) { rs.err = "no trusted root certificates (Windows store empty, no bundle and no ca_file)"; return false; }
+    curl_blob b; b.data = (void*)roots.data(); b.len = roots.size(); b.flags = CURL_BLOB_NOCOPY;
     curl_easy_setopt(h, CURLOPT_CAINFO_BLOB, &b);
   }
 #endif

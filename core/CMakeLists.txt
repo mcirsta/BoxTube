@@ -13,7 +13,9 @@ add_library(boxtube_core STATIC
   src/bt_core.cpp src/bt_http.cpp
   ${BT_ROOT}/harness/native/adapter_quickjs.cpp ${BT_ROOT}/harness/native/platform_win.cpp)
 target_include_directories(boxtube_core PUBLIC include PRIVATE ${BT_ROOT}/engines/quickjs-ng ${BT_ROOT}/harness/native ${BT_TP}/curl-x64/include)
-target_compile_definitions(boxtube_core PRIVATE CURL_STATICLIB _CRT_SECURE_NO_WARNINGS NDEBUG)
+# mbedTLS is built with threading (core/mbedtls/threading_alt.h); every user of its headers needs the same defines.
+target_include_directories(boxtube_core PRIVATE ${BT_ROOT}/core/mbedtls ${BT_TP}/mbedtls-x64/include)
+target_compile_definitions(boxtube_core PRIVATE CURL_STATICLIB _CRT_SECURE_NO_WARNINGS NDEBUG MBEDTLS_THREADING_C MBEDTLS_THREADING_ALT)
 target_link_libraries(boxtube_core PUBLIC ${BT_QJS_LIB} ${BT_TP}/curl-x64/lib/libcurl.lib
   ${BT_TP}/mbedtls-x64/lib/mbedtls.lib ${BT_TP}/mbedtls-x64/lib/mbedx509.lib ${BT_TP}/mbedtls-x64/lib/tfpsacrypto.lib
   ws2_32 crypt32 bcrypt advapi32 iphlpapi secur32 winhttp psapi)

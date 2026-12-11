@@ -19,6 +19,7 @@ Decided 2026-12-11: libmpv for playback, libcurl + mbedTLS for networking in the
 | SPIRV-Cross | vulkan-sdk-1.4.363.0 (C API 0.68) | github.com/KhronosGroup/SPIRV-Cross tag archive, into `third_party/SPIRV-Cross-1.4.363` |
 | Meson 1.12.1 | PyPI, into `tools/python` | |
 | NASM 3.02 | nasm.us, into `tools/nasm` | |
+| Mozilla CA bundle | 2026-12-03 | curl.se/ca/cacert.pem, 189 KB, sha256 checked against curl.se/ca/cacert.pem.sha256; in `core/certs/` |
 | Qt Image Formats | 6.12.1 (bundled libwebp) | download.qt.io `qtimageformats-everywhere-src-6.12.1.tar.xz`, 1.8 MB, sha256 checked; only the WebP plugin is built (`scripts/build-webp-win.cmd`) |
 
 Wraps `ffmpeg.wrap` and `libplacebo.wrap` are written by hand in `mpv-0.42.0/subprojects` (wrap-git, depth 1);

@@ -24,8 +24,11 @@ class Http {
   ~Http();
   void setCaFile(const std::string& pemPath) { caFile = pemPath; }
   const std::string& getCaFile() const { return caFile; }
+  // Windows, no CA file: trust the Windows store plus this PEM bundle (Mozilla's roots). Set once, before any request.
+  static void setBundledRoots(const std::string& pemPath);
+  static void globalInit();                                          // mbedTLS threading + curl_global_init, once per process
   bool perform(const HttpRequest& rq, HttpResponse& rs);             // false = transport error (rs.err)
  private:
   void* curl = nullptr;
-  std::string caFile, caBlob;
+  std::string caFile;
 };

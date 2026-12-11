@@ -13,7 +13,8 @@ typedef struct bt_video bt_video;
 typedef struct bt_config {
   const char* root_dir;   /* where the scripts are: <root>/harness/js and <root>/core/js */
   const char* data_dir;   /* writable: player cache */
-  const char* ca_file;    /* PEM bundle of trusted roots; NULL = the Windows root store on Windows */
+  const char* ca_file;    /* PEM bundle of trusted roots; NULL = on Windows the Windows root store plus
+                             <root>/core/certs/cacert.pem (Mozilla's roots, from curl.se), elsewhere curl's default */
   void (*log)(void* user, const char* line);   /* optional progress / diagnostics */
   void* log_user;
   /* PO token on the TV path (one token per session, bound to its visitor data, kept across resolves).

@@ -381,7 +381,8 @@ bt_core* bt_open(const bt_config* cfg) {
   bt_core* c = new bt_core();
   c->cfg = *cfg; c->root = cfg->root_dir; c->data = cfg->data_dir;
   if (cfg->ca_file && *cfg->ca_file) c->http.setCaFile(cfg->ca_file);
-  curl_global_init(CURL_GLOBAL_DEFAULT);
+  else if (fs::exists(c->root + "/core/certs/cacert.pem")) Http::setBundledRoots(c->root + "/core/certs/cacert.pem");
+  Http::globalInit();
   plat_init();
   std::error_code ec; fs::create_directories(c->data + "/players", ec);
   g_core = c;

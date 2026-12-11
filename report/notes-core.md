@@ -164,4 +164,13 @@ Home chips: `bt_list_chip_count` / `bt_list_chip` / `bt_list_chip_open` (`btcli 
 | Videos tab | 1033 ms, 30 videos, chips Latest* / Popular / Oldest; next page 30 in 223 ms |
 | In the app | banner, header, tabs, shelves; Videos grid; Popular reorders; scrolling loads further pages |
 
-Picture downloads failed now and then with mbedTLS "not correctly signed by the trusted CA" or a handshake failure. The Windows root store on this PC lacks Google's roots (GTS Root R1-R4) and GlobalSign's ECC root: Windows adds roots only when it needs them itself, and mbedTLS reads only what is there. Google's servers sometimes send chains that end at those roots. Not fixed yet.
+## TLS from several threads (2026-12-11)
+
+Pictures failed now and then with mbedTLS errors: "not correctly signed by the trusted CA", a handshake failure, and -0x3B00 ("invalid public key"). The cause was threads. mbedTLS 4's crypto layer (PSA) is thread-safe only when built with `MBEDTLS_THREADING_C`, and it was built without it. The app downloads pictures on 6 threads, so parallel handshakes overwrote each other's keys. `btcli` fetches one picture at a time and never showed the errors. One app session (home, a search with paging, a channel's Videos tab with paging) went from 34 picture errors to none, and playback still works.
+
+- mbedTLS is now built with `MBEDTLS_THREADING_C` and `MBEDTLS_THREADING_ALT`. `core/mbedtls/threading_alt.h` gives the mutex and condition types the layout of Windows SRW locks and condition variables.
+- `Http::globalInit` installs the lock functions with `mbedtls_threading_set_alt`, then calls `curl_global_init`. It runs once per process, from the `Http` constructor, because curl would otherwise start mbedTLS without its locks (`curl_easy_init` then fails).
+- The two defines change mbedTLS's struct layouts, so mbedTLS, curl and the core are all compiled with them. The build scripts pass them through `CFLAGS` and rebuild from scratch when an old build folder lacks them.
+- On Linux and ARM, `MBEDTLS_THREADING_PTHREAD` does the same.
+
+The Windows root store on this PC also lacks Google's GTS roots: Windows adds roots only when it needs them, and mbedTLS can't fetch them. So on Windows the core now trusts the store plus `core/certs/cacert.pem`, which is Mozilla's root list from curl.se (see `core/certs/README.md`). This applies only when no `ca_file` is given.
