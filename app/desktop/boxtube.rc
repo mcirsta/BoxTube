@@ -1,0 +1,2 @@
+// Windows resources: the program icon Explorer, shortcuts and the taskbar show. Made by scripts/make-icons.mjs.
+1 ICON "../icons/boxtube.ico"

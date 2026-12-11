@@ -121,14 +121,26 @@ ApplicationWindow {
                 contentItem: Label { text: "←"; font.pixelSize: 22; color: Theme.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
                 hoverEnabled: true
             }
-            AbstractButton {
+            AbstractButton {   // logo and name: the home page
                 onClicked: goHome()
-                contentItem: Label {
-                    text: "BoxTube"
-                    color: Theme.text
-                    font.pixelSize: 20
-                    font.weight: Font.Bold
-                    font.letterSpacing: -0.5
+                contentItem: Row {
+                    spacing: 6
+                    Image {
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 28
+                        height: 28
+                        source: "qrc:/icons/boxtube-128.png"
+                        sourceSize: Qt.size(Math.ceil(28 * Screen.devicePixelRatio), Math.ceil(28 * Screen.devicePixelRatio))
+                        smooth: true
+                    }
+                    Label {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: "BoxTube"
+                        color: Theme.text
+                        font.pixelSize: 20
+                        font.weight: Font.Bold
+                        font.letterSpacing: -0.5
+                    }
                 }
             }
             Item { Layout.fillWidth: true }

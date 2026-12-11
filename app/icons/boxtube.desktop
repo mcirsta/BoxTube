@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=BoxTube
+Comment=Watch videos from YouTube in a native player
+Exec=boxtube %U
+Icon=boxtube
+Terminal=false
+Categories=AudioVideo;Video;Player;
+StartupWMClass=boxtube

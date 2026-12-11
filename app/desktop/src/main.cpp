@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
 #include <QStandardPaths>
@@ -29,6 +30,10 @@ int main(int argc, char* argv[]) {
   if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
   QGuiApplication app(argc, argv);
   QGuiApplication::setApplicationName("BoxTube");
+  QGuiApplication::setDesktopFileName("boxtube");   // Linux: matches boxtube.desktop, so the dock shows its icon
+  QIcon icon;   // title bar, taskbar and Alt+Tab; each takes the size it needs
+  for (int size : {16, 20, 24, 32, 40, 48, 64, 128, 256}) icon.addFile(QString(":/icons/boxtube-%1.png").arg(size), QSize(size, size));
+  QGuiApplication::setWindowIcon(icon);
   std::setlocale(LC_NUMERIC, "C");   // libmpv requires it
 
   const QString root = findRoot();

@@ -126,3 +126,11 @@ The home page is the web feed: topic chips above a grid of cards (avatar, title,
 - Page Up / Page Down scroll the page, as in a browser.
 
 Checked in the app (logged out, input posted to the window): search results with playlist cards; a channel's Home shelves, Shorts tab (grid, sort chips) and Playlists tab; a Short playing (d3d11va) and Down going to the next; the playlist page; a video opened from it with the panel at 3 / 21; comments with replies and Newest; the next entry (4 / 21) starting at the end of a video. A live broadcast played in the app earlier; the "LIVE" label itself was not seen, because the window was closed before that check.
+
+## Icon (2026-12-11)
+
+A cube with a play sign on its face, chosen from four drafts. The source is `app/icons/boxtube.svg`, flat polygons only. `tools/node/node scripts/make-icons.mjs` draws it into `app/icons/png/boxtube-<N>.png` (16 to 512 px) and `app/icons/boxtube.ico` (16 to 256 px, PNG entries); it needs no libraries and takes about 10 s. The outputs are committed, so a build doesn't need Node.
+
+- Windows: `app/desktop/boxtube.rc` puts the .ico into boxtube.exe (Explorer, shortcuts). `main.cpp` sets the window icon from the PNGs, which the title bar, taskbar and Alt+Tab use. Checked: the .exe's icon, and the window's 24 px and 48 px icons read back with `WM_GETICON`.
+- The header shows the logo before the name.
+- Linux: `app/icons/boxtube.desktop` and the hicolor PNGs and SVG, installed by `cmake --install`; `setDesktopFileName("boxtube")` ties the window to the menu entry. Not built on Linux yet.
