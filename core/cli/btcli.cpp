@@ -17,11 +17,13 @@ static double nowMs() { return std::chrono::duration<double, std::milli>(std::ch
 static int sink(void* u, const unsigned char* p, size_t n) { return u && fwrite(p, 1, n, (FILE*)u) != n ? 1 : 0; }
 
 int main(int argc, char** argv) {
-  if (argc < 2) { fputs("usage: btcli <videoId> [--client tv_simply|tv_samsung] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
+  if (argc < 2) { fputs("usage: btcli <videoId> [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
   const std::string root = arg(argc, argv, "--root", "."), data = arg(argc, argv, "--data", "build/btdata");
   bt_config cfg{};
   cfg.root_dir = root.c_str(); cfg.data_dir = data.c_str(); cfg.ca_file = arg(argc, argv, "--ca", nullptr);
   cfg.log = flag(argc, argv, "--quiet") ? nullptr : logLine;
+  const char* pm = arg(argc, argv, "--pot", "needed");   // needed | never | always
+  cfg.pot_mode = !strcmp(pm, "never") ? 1 : !strcmp(pm, "always") ? 2 : 0;
   bt_core* core = bt_open(&cfg);
   if (!core) { fputs("cannot open the core\n", stderr); return 1; }
 
@@ -29,8 +31,8 @@ int main(int argc, char** argv) {
   bt_video* v = nullptr;
   if (bt_resolve(core, argv[1], arg(argc, argv, "--client", nullptr), &v)) { fprintf(stderr, "resolve failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
   double tResolve = nowMs() - t0;
-  printf("title    %s\nauthor   %s\nlength   %s s\nclient   %s\nplayer   %s (%s; page names %s), sts %s\nresolve  %.0f ms\n", bt_video_field(v, "title"), bt_video_field(v, "author"), bt_video_field(v, "length_seconds"),
-         bt_video_field(v, "client"), bt_video_field(v, "player_used"), bt_video_field(v, "player_source"), bt_video_field(v, "player"), bt_video_field(v, "sts"), tResolve);
+  printf("title    %s\nauthor   %s\nlength   %s s\nclient   %s\nplayer   %s (%s; page names %s), sts %s\nresolve  %.0f ms\npot      %s (integrity token %s bytes)\n", bt_video_field(v, "title"), bt_video_field(v, "author"), bt_video_field(v, "length_seconds"),
+         bt_video_field(v, "client"), bt_video_field(v, "player_used"), bt_video_field(v, "player_source"), bt_video_field(v, "player"), bt_video_field(v, "sts"), tResolve, bt_video_field(v, "pot"), bt_video_field(v, "pot_integrity_bytes"));
   const int n = bt_video_format_count(v), wantItag = atoi(arg(argc, argv, "--itag", "0"));
   const bt_format* pick = nullptr;
   printf("formats  %d\n", n);

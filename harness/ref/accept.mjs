@@ -196,6 +196,9 @@ try {
   //    TV clients use the /tv app page with their own user agent (yt-dlp does the same); web_embedded uses the
   //    embed page; clients without a page of their own use the desktop watch page.
   const sess = await bootstrap(C.boot, C.ua, videoId);
+  // --session FILE: use the visitor data and cookies a core session saved (build/btdata/session-<client>.json), so
+  // that tokens the core minted for that session can be judged here (--ext-pot core=<token>).
+  if (arg("session")) { const j = JSON.parse(readFileSync(arg("session"), "utf8")); sess.visitorData = j.visitorData; for (const [k, v] of Object.entries(j.jar || {})) sess.jar.set(k, v); step("session", { from: arg("session"), visitorDataChars: j.visitorData.length }); }
   const { visitorData } = sess;
   const playerId = arg("player", sess.playerId);   // --player ID: solve with (and send the sts of) an older player version than the page names
   if (C.useCfg && sess.pageVersion) C.version = sess.pageVersion;

@@ -1,0 +1,13 @@
+{"note":"Transcribed from the console of `accept.mjs --exe build/harness/bt-quickjs-ng-x86.exe --client tv_simply --video aqz-KE-bpKQ --mb 1 --gvs-delay 4500 --sabr-client same --session build/btdata/session-tv_simply.json --ext-pot core=<token>` on 2026-12-11; the row was not written because results/2026-12-11 did not exist. Long fields were cut in the console and are cut here.","engine":"quickjs-ng-x86","client":"tv_simply","videoId":"aqz-KE-bpKQ"}
+{"step":"session","from":"build/btdata/session-tv_simply.json","visitorDataChars":556}
+{"step":"player_response","playability":"OK","formats":37,"withUrl":37,"sabrUrl":true,"clientVersion":"1.0","sts":20795001}
+{"step":"format","itag":298,"contentLength":159981757,"hasN":true,"cipher":false,"urlClient":"TVHTML5_SIMPLY"}
+{"step":"gvs_n+sig+pot","status":206,"bytes":1048576,"sha256":"d7dbe2650c573d9e"}
+{"step":"gvs_no_pot","status":206,"bytes":1048576,"sha256":"d7dbe2650c573d9e"}
+{"step":"sabr_no_pot","http":[200,200,200,200,200,200,200],"sps":["ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING","(cut)"]}
+{"step":"sabr_pot_video_bound","http":[200,200,200,200,200,200,200],"sps":["ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING","(cut)"]}
+{"step":"sabr_ext_core","http":[200,200],"sps":["OK","OK"],"mediaBytes":430133,"requests":2}
+{"step":"sabr_corrupted_pot","http":[200],"sps":["ATTESTATION_PENDING"],"requests":1}
+{"step":"sabr_random_pot","http":[200],"sps":["ATTESTATION_PENDING"],"requests":1}
+{"step":"sabr_pot_visitor_bound","http":[200,200,200,200,200,200,200],"sps":["OK","OK","OK","OK","OK","OK","OK"],"mediaBytes":1469650,"requests":7}
+{"step":"sabr_corrupted_visitor_pot","http":[200,200,200],"sps":["ATTESTATION_PENDING","ATTESTATION_PENDING","ATTESTATION_PENDING"],"requests":3}

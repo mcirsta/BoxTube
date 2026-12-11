@@ -1,10 +1,13 @@
 // BoxTube core: session logic for the TV clients (plain format URLs; signature and n solved by the slim player).
 // Runs in the engine after harness/js/shim.js and driver.js. Synchronous: HTTP goes through __host_http.
 // Ported from harness/ref/accept.mjs (bootstrap, innertubePlayer, format URL handling).
-//   bt_boot(client, videoId)  -> "playerId\nplayerPath\nvariant\nuserAgent"
+//   bt_boot(client, videoId, savedJson) -> "playerId\nplayerPath\nvariant\nuserAgent"; savedJson = bt_state() of an
+//                             earlier resolve ("" for none): its visitor data and cookies are kept, so that one
+//                             visitor-bound PO token serves the whole session
+//   bt_state()                -> {"visitorData":..., "jar":{...}} to save
 //   bt_player(sts)            -> playability status ("OK"), throws otherwise
 //   bt_challenges()           -> JS expression that solves every n / signature of this video (for re-recording a slim player)
-//   bt_formats()              -> "v\tkey\tvalue" and "f\t..." lines (see fmtLine)
+//   bt_formats(pot)           -> "v\tkey\tvalue" and "f\t..." lines; pot ("" for none) is added to every URL
 (function (g) {
   var UA_WEB = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
   var UA_COBALT = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
@@ -44,11 +47,13 @@
   }
   function clean(s) { return String(s == null ? "" : s).replace(/[\t\r\n]+/g, " "); }
 
-  g.bt_boot = function (clientKey, vid) {
+  g.bt_boot = function (clientKey, vid, savedJson) {
     var C = CLIENTS[clientKey];
     if (!C) throw new Error("unknown client " + clientKey);
     if (!/^[\w-]{11}$/.test(vid)) throw new Error("not a video id: " + vid);
-    var jar = { SOCS: "CAI" };
+    var saved = null;
+    try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
+    var jar = saved && saved.jar ? saved.jar : { SOCS: "CAI" };
     var url = C.boot === "tv" ? "https://www.youtube.com/tv" : "https://www.youtube.com/watch?v=" + vid + "&bpctr=9999999999&has_verified=1";
     var r = http("GET", url, { "user-agent": C.boot === "watch" ? UA_WEB : C.ua, "accept-language": "en-US,en;q=0.9", cookie: cookieHeader(jar) });
     if (r.status !== 200) throw new Error("bootstrap page HTTP " + r.status);
@@ -60,9 +65,12 @@
     if (!pm) throw new Error("no player id in the bootstrap page");
     var visitorData = vm[1];
     try { visitorData = JSON.parse('"' + vm[1] + '"'); } catch (e) {}
+    if (saved && saved.visitorData) visitorData = saved.visitorData;
     S = { C: C, key: clientKey, vid: vid, jar: jar, visitorData: visitorData, playerId: pm[1], pr: null, fmts: null, sts: 0 };
     return [pm[1], VARIANTS[C.variant], C.variant, C.ua].join("\n");
   };
+
+  g.bt_state = function () { return JSON.stringify({ visitorData: S.visitorData, jar: S.jar }); };
 
   g.bt_player = function (sts) {
     var C = S.C, client = { clientName: C.name, clientVersion: C.version, userAgent: C.ua }, k;
@@ -100,7 +108,7 @@
     return out.join(",");
   };
 
-  g.bt_formats = function () {
+  g.bt_formats = function (pot) {
     var vd = S.pr.videoDetails || {}, nDone = {}, sDone = {}, lines = [], i;
     function v(k, val) { lines.push("v\t" + k + "\t" + clean(val)); }
     v("id", S.vid); v("title", vd.title); v("author", vd.author); v("length_seconds", vd.lengthSeconds || 0);
@@ -119,6 +127,7 @@
         if (typeof s !== "string" || !s) throw new Error("signature was not solved");
         url = qset(url, x.sp, s);
       }
+      if (pot) url = qset(url, "pot", pot);
       var mm = /^([^;]+);\s*codecs="([^"]*)"/.exec(f.mimeType || "") || [null, f.mimeType || "", ""];
       // f  itag  mime  codecs  width  height  fps  bitrate  contentLength  sampleRate  channels  quality  muxed  url
       lines.push(["f", f.itag, clean(mm[1]), clean(mm[2]), f.width || 0, f.height || 0, f.fps || 0, f.bitrate || 0, f.contentLength || 0,

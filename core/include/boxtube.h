@@ -15,6 +15,11 @@ typedef struct bt_config {
   const char* ca_file;    /* PEM bundle of trusted roots; NULL = the Windows root store on Windows */
   void (*log)(void* user, const char* line);   /* optional progress / diagnostics */
   void* log_user;
+  /* PO token on the TV path (one token per session, bound to its visitor data, kept across resolves).
+     Today YouTube does not ask for it on TV download links, so by default it is only made when needed:
+     0 = when needed (default): minted only after a download is refused for longer than the early-refusal window,
+         then kept and attached while fresh; 1 = never; 2 = always (minted at resolve; resolve fails without it). */
+  int pot_mode;
 } bt_config;
 
 typedef struct bt_format {
@@ -37,7 +42,8 @@ const char* bt_last_error(bt_core* c);
 int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** out);
 void bt_video_free(bt_video* v);
 /* fields: id, title, author, length_seconds, client, player (the version the page names), player_used ("<id>-<build>"
-   actually solved with), player_source (cached | built | fallback), sts, user_agent */
+   actually solved with), player_source (cached | built | fallback), sts, user_agent,
+   pot ("minted", "cached", "none" or "failed: <reason>"), pot_integrity_bytes (grade; 60 = clean, over 64 = poor) */
 const char* bt_video_field(const bt_video* v, const char* name);
 int bt_video_format_count(const bt_video* v);
 const bt_format* bt_video_format(const bt_video* v, int index);

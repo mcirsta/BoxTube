@@ -12,6 +12,7 @@
 #include <cstring>
 #include <filesystem>
 #include <string>
+#include <ctime>
 #include <vector>
 
 namespace fs = std::filesystem;
@@ -116,6 +117,7 @@ struct Runtime {
 };
 static const std::vector<std::string> CORE_JS = {"harness/js/shim.js", "harness/js/driver.js"};
 static const std::vector<std::string> SESSION_JS = {"harness/js/shim.js", "harness/js/driver.js", "core/js/session.js"};
+static const std::vector<std::string> BG_JS = {"harness/js/shim.js", "harness/js/dom-data.js", "harness/js/dom-ifaces.js", "harness/js/dom.js", "harness/js/driver.js", "core/js/pot.js"};
 static const char* SIG_IN_EXPR = "(function(){var s='';for(var i=0;i<0x6b;i++)s+=String.fromCharCode(i);return s})()";
 static const char* PROBE_N = "yt_solve('n','rYKKd90cGmViBQaX')";
 
@@ -283,6 +285,8 @@ struct bt_video {
   std::vector<std::pair<std::string, std::string>> fields;
   std::vector<FormatRec> formats;
   double resolvedAtMs = 0;
+  std::string clientKey, visitor;   // for a PO token made on demand (bt_fetch)
+  std::string pot;                  // token attached to the URLs ("" = none)
   const std::string* field(const char* k) const { for (auto& p : fields) if (p.first == k) return &p.second; return nullptr; }
 };
 
@@ -304,6 +308,58 @@ static bool parseVideo(const std::string& text, bt_video& v) {
   }
   for (FormatRec& r : v.formats) { r.f.mime = r.mime.c_str(); r.f.codecs = r.codecs.c_str(); r.f.quality = r.quality.c_str(); r.f.url = r.url.c_str(); }
   return !v.formats.empty();
+}
+
+// ---------------------------------------------------------------- TV PO token
+// One attestation (jnn Create -> BotGuard snapshot -> GenerateIT) gives a minter; the token is minted for the
+// session's visitor data (the binding TV accepted, report/notes-acceptance.md). The grade is the integrity token's
+// decoded length: over 64 bytes, take a fresh challenge (up to four, keeping the best). Runs in its own runtime.
+struct PotInfo { std::string visitor, pot; long long at = 0, ttl = 0; int itBytes = 0; };
+static bool loadPot(const std::string& file, PotInfo& p) {
+  std::string t; if (!host_read(file, t)) return false;
+  std::vector<std::string> l; size_t i = 0;
+  while (i <= t.size()) { size_t j = t.find('\n', i); if (j == std::string::npos) j = t.size(); l.push_back(t.substr(i, j - i)); i = j + 1; }
+  if (l.size() < 5 || l[0].empty() || l[1].empty()) return false;
+  p.visitor = l[0]; p.pot = l[1]; p.at = atoll(l[2].c_str()); p.ttl = atoll(l[3].c_str()); p.itBytes = atoi(l[4].c_str());
+  return true;
+}
+static bool mintPot(bt_core* c, const std::string& binding, PotInfo& best, std::string& err) {
+  const std::string dir = c->data + "/bg";
+  best = PotInfo();
+  for (int attempt = 1; attempt <= 4 && !(best.itBytes && best.itBytes <= 64); attempt++) {
+    Runtime rt; std::string interp, snap, v;
+    const double t0 = plat_now_ms();
+    if (!rt.boot(BG_JS)) { err = "engine: " + rt.err; return false; }
+    if (!rt.run("bt_pot_challenge(" + jstr(dir) + ")", interp)) { err = rt.err; continue; }
+    if (!rt.run("bg_load(" + jstr(interp) + ")", v) || !rt.run("bg_init(" + jstr(dir + "/challenge.json") + ")", v) || !rt.run("bg_snapshot()", snap)) { err = "BotGuard: " + rt.err; continue; }
+    if (!rt.run("bt_pot_it(" + jstr(snap) + ")", v)) { err = rt.err; continue; }
+    std::vector<std::string> p; { size_t i = 0; while (i <= v.size()) { size_t j = v.find('\n', i); if (j == std::string::npos) j = v.size(); p.push_back(v.substr(i, j - i)); i = j + 1; } }
+    if (p.size() < 3) { err = "unexpected integrity token answer"; continue; }
+    std::string pot;
+    if (!rt.run("bg_minter(" + jstr(p[0]) + ")", v) || !rt.run("bg_mint(" + jstr(binding) + ")", pot) || pot.empty()) { err = "mint: " + rt.err; continue; }
+    const int bytes = atoi(p[2].c_str());
+    c->log("PO token attempt " + std::to_string(attempt) + ": integrity token " + std::to_string(bytes) + " bytes, " + std::to_string((int)(plat_now_ms() - t0)) + " ms");
+    if (!best.itBytes || bytes < best.itBytes) { best.visitor = binding; best.pot = pot; best.at = (long long)time(nullptr); best.ttl = atoll(p[1].c_str()); best.itBytes = bytes; }
+  }
+  if (!best.itBytes) return false;
+  err.clear();
+  return true;
+}
+// The token for this session: the saved one while it is fresh, else a new one.
+static std::string sessionPot(bt_core* c, const std::string& clientKey, const std::string& visitor, std::string& state, int& itBytes, bool mayMint = true) {
+  const std::string file = c->data + "/pot-" + clientKey + ".txt";
+  PotInfo p;
+  if (loadPot(file, p) && p.visitor == visitor) {
+    const long long age = (long long)time(nullptr) - p.at, limit = p.ttl > 0 && p.ttl / 2 < 6 * 3600 ? p.ttl / 2 : 6 * 3600;
+    if (age >= 0 && age < limit) { state = "cached"; itBytes = p.itBytes; return p.pot; }
+  }
+  if (!mayMint) { state = "none"; return ""; }
+  std::string err; const double t0 = plat_now_ms();
+  if (!mintPot(c, visitor, p, err)) { state = "failed: " + err.substr(0, err.find('\n')); c->log("PO token: " + state); return ""; }
+  host_write(file, p.visitor + "\n" + p.pot + "\n" + std::to_string(p.at) + "\n" + std::to_string(p.ttl) + "\n" + std::to_string(p.itBytes) + "\n");
+  c->log("PO token minted in " + std::to_string((int)(plat_now_ms() - t0)) + " ms (integrity token " + std::to_string(p.itBytes) + " bytes, ttl " + std::to_string(p.ttl) + " s)");
+  state = "minted"; itBytes = p.itBytes;
+  return p.pot;
 }
 
 // ---------------------------------------------------------------- C API
@@ -328,11 +384,23 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
   const std::string clientKey = client && *client ? client : "tv_simply";
   Runtime rt; std::string v;
   if (!rt.boot(SESSION_JS)) { c->err = "engine: " + rt.err; return 1; }
-  if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + ")", v)) { c->err = rt.err; return 1; }
+  const std::string sessFile = c->data + "/session-" + clientKey + ".json";
+  std::string saved; host_read(sessFile, saved);
+  if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + "," + jstr(saved) + ")", v)) { c->err = rt.err; return 1; }
   const std::vector<std::string> b = split(v, '\n');
   if (b.size() < 4) { c->err = "unexpected bootstrap answer"; return 1; }
   const std::string id = b[0], variantPath = b[1], variant = b[2];
   c->log("page names player " + id + " (" + variant + ")");
+
+  // PO token for the session. Mode 0 (default) only reuses a token made earlier because a download was refused;
+  // mode 2 makes one now (in its own runtime, before the player is loaded, to keep the peak low).
+  std::string potState = "none", pot, visitor; int potBytes = 0;
+  if (!rt.run("JSON.parse(bt_state()).visitorData", visitor)) visitor.clear();
+  if (c->cfg.pot_mode != 1) {
+    if (visitor.empty()) potState = "failed: no visitor data";
+    else pot = sessionPot(c, clientKey, visitor, potState, potBytes, c->cfg.pot_mode == 2);
+    if (pot.empty() && c->cfg.pot_mode == 2) { c->err = "PO token required but not available (" + potState + ")"; return 1; }
+  }
 
   Players players(c);
   PlayerUse pu; std::string why;
@@ -347,13 +415,17 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
     bool sessionError = false;
     if (!rt.run("yt_load_plain(" + jstr(pu.slim) + ")", v)) fail = "slim player did not load: " + rt.err;
     else if (!rt.run("bt_player(" + pu.sts + ")", v)) { fail = rt.err; sessionError = true; }
-    else if (!rt.run("bt_formats()", v)) { fail = "solve failed: " + rt.err; rt.run("bt_challenges()", challenges); }
+    else if (!rt.run("bt_formats(" + jstr(pot) + ")", v)) { fail = "solve failed: " + rt.err; rt.run("bt_challenges()", challenges); }
     if (fail.empty()) {
       bt_video* vid = new bt_video();
       if (!parseVideo(v, *vid)) { delete vid; c->err = "no formats in the answer"; return 1; }
       vid->fields.push_back({"player_source", pu.source});
       vid->fields.push_back({"player_used", pu.key});
+      vid->fields.push_back({"pot", potState});
+      vid->fields.push_back({"pot_integrity_bytes", std::to_string(potBytes)});
+      std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
       vid->resolvedAtMs = plat_now_ms();
+      vid->clientKey = clientKey; vid->visitor = visitor; vid->pot = pot;
       *out = vid;
       return 0;
     }
@@ -386,17 +458,29 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
   long long n = 0; int status = 0;
   // A format URL used within a few seconds of the player response was answered 403 (report/notes-player-slicing.md,
   // "the timing finding"): retry an early refusal on the same URL instead of failing.
+  bool triedPot = false;
   for (int attempt = 0;; attempt++) {
     HttpRequest rq; rq.url = f->url; rq.timeoutSec = 300;
+    if (!v->pot.empty() && rq.url.find("&pot=") == std::string::npos) rq.url += "&pot=" + v->pot;   // base64url: no escaping needed
     rq.headers = {"user-agent: " + std::string(bt_video_field(v, "user_agent")), "range: bytes=" + std::to_string(offset) + "-" + std::to_string(offset + length - 1),
                   "origin: https://www.youtube.com", "referer: https://www.youtube.com/"};
     bool stop = false;
     rq.sink = [&](const unsigned char* p, size_t len) { n += (long long)len; if (cb(user, p, len)) { stop = true; return false; } return true; };
     HttpResponse rs;
-    const bool ok = c->http.perform(rq, rs);
+    // Test hook: BT_TEST_POT_GATE=1 answers 403 to any request without a token, as YouTube would if it enforced one.
+    const bool gate = getenv("BT_TEST_POT_GATE") && rq.url.find("&pot=") == std::string::npos;
+    const bool ok = gate ? (rs.status = 403, true) : c->http.perform(rq, rs);
     status = rs.status;
     if (!ok) { if (n == 0 && attempt < 2) { plat_sleep_ms(500); continue; } c->err = "media request: " + rs.err; break; }
     if (status == 403 && n == 0 && attempt < 5 && plat_now_ms() - v->resolvedAtMs < 12000) { c->log("media request refused " + std::to_string((int)(plat_now_ms() - v->resolvedAtMs)) + " ms after the player response; retrying"); plat_sleep_ms(1500); continue; }
+    // Still refused after the early window: the one reason we know of is a missing PO token. Make one (mode 0), once.
+    if (status == 403 && n == 0 && !triedPot && v->pot.empty() && c->cfg.pot_mode == 0 && !v->visitor.empty()) {
+      triedPot = true;
+      c->log("media request refused; making a PO token for this session");
+      std::string st; int bytes = 0;
+      const std::string p = sessionPot(c, v->clientKey, v->visitor, st, bytes);
+      if (!p.empty()) { const_cast<bt_video*>(v)->pot = p; continue; }
+    }
     if (status != 200 && status != 206) c->err = "media request: HTTP " + std::to_string(status);
     break;
   }

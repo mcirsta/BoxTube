@@ -66,3 +66,37 @@ the n/signature solve and URL building sit in between, but that is well under a 
 - Not done: search/browse, streaming policy (chunking, buffering), libmpv stream callbacks, POSIX build of the core,
   embedding the scripts, more than one core per process, thread safety.
 - The fallback test used a slim file for the older version built by the harness, not by the core.
+
+## TV PO token, made only when needed (2026-12-11)
+
+Decided with the user: the token code is in the core but stays dormant unless YouTube asks for it.
+
+- `core/js/pot.js` + `mintPot()` in `bt_core.cpp`: jnn Create -> BotGuard snapshot (BotGuard runtime with the
+  DOM shim) -> GenerateIT -> minter -> token bound to the session's visitor data. Up to four challenges, keeping
+  the best grade (integrity token bytes; 60 = clean).
+- The TV session is kept across resolves (`<data>/session-<client>.json`: visitor data and cookies), so one token
+  serves every video. The token is saved in `<data>/pot-<client>.txt` and reused while younger than half its
+  declared lifetime (ttl 43200 s, so 6 h).
+- `pot_mode` 0 (default, "needed"): no token at resolve unless one was made earlier. `bt_fetch` makes one only when a
+  download is still refused (403) after the early-refusal retries, then retries with it, once. 1 = never.
+  2 = always (minted at resolve). `btcli --pot needed|never|always`.
+- Test hook: `BT_TEST_POT_GATE=1` makes `bt_fetch` answer 403 to any request without a token.
+
+Checks (live, logged out, tv_simply, aqz-KE-bpKQ and jNQXAC9IVRw):
+
+| Check | Result |
+|---|---|
+| Mint at resolve (`--pot always`) | integrity token 60 bytes, first challenge, 456 ms |
+| Second video in the same session | token reused, no new attestation |
+| Media server judgement, SABR probe in the core's session (`accept.mjs --session ... --ext-pot core=...`) | core's token OK, OK; no token, corrupted, random: ATTESTATION_PENDING; the harness's own visitor-bound token OK x7 in the same session |
+| Plain download link with and without the token | 206 both (no enforcement today) |
+| Default mode, no refusal | no token made |
+| Default mode, refusals simulated by the test hook | five early retries (7.5 s), then token made (465 ms), download 206 |
+| Next video after that | saved token attached from the start, 206 |
+| `--pot never` with the test hook | fails with 403 |
+
+Raw rows: `results/2026-12-11/core-tv-pot.jsonl` (transcribed from the console; the run did not write its row). The on-demand trigger is only tested against the test hook:
+whether YouTube would refuse plain TV links with a 403 if it started enforcing is an assumption. When the trigger
+fires the first time, the user waits through the early-refusal retries (about 7.5 s) before the token is made.
+
+During these runs YouTube shipped player 7b29c0e6 (sts 20797); the core built its slim player without changes.
