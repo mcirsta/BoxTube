@@ -49,6 +49,9 @@ bool host_write(const std::string& path, const std::string& text) {
   return true;
 }
 
+// The harness has no script-facing HTTP (the core library does).
+bool host_http(const std::string&, const std::string&, const std::string&, const std::string&, std::string&, std::string& err) { err = "not available in the harness"; return false; }
+const std::string& host_http_body() { static const std::string e; return e; }
 static std::string jstr(const std::string& s) {
   std::string o = "\"";
   for (unsigned char c : s) {

@@ -1,0 +1,68 @@
+# Core library (`core/`): TV path
+
+Started 2026-12-11. The core is the UI-independent part of the player: engine, player cache, session logic,
+HTTPS. C API in `core/include/boxtube.h`; `btcli` is its command-line check. Windows x64 only so far.
+
+## What is in it
+
+- `core/src/bt_core.cpp`: runtime wrapper, slim-player build, player cache with last-good fallback (the harness's
+  `player-slim` / `player-cache` logic without measurement rows), `bt_resolve`, `bt_fetch`.
+- `core/src/bt_http.cpp`: libcurl + mbedTLS. On Windows the trusted roots are read from the system store at run
+  time and given to mbedTLS as a PEM blob; elsewhere `ca_file` is needed.
+- `core/js/session.js`: the session logic, in JavaScript inside the engine (bootstrap page, player request,
+  format URLs with `n` and signature solved). Ported from `harness/ref/accept.mjs`. HTTP comes from a new host
+  function `__host_http` (QuickJS adapter only; the harness has a stub).
+- Reused in place from `harness/native`: `engine.h`, `adapter_quickjs.cpp`, `platform_win.cpp`, `slicer.h`.
+  Scripts are still read from `<root>/harness/js` and `<root>/core/js` at run time (not embedded yet).
+
+Clients: `tv_simply` (default; boots from the watch page, solves with the `main` player build) and `tv_samsung`
+(boots from `/tv`, `tv` build). One engine runtime per resolve; it is destroyed afterwards.
+
+Rules the harness had only measured, now implemented: a damaged or insufficient slim file is rebuilt once with
+the video's own challenges recorded; a version that still fails is put on the bad list and the newest other
+good version of the same build answers; files of versions no longer on the good list are deleted; a 403 on the
+first media request within 12 s of resolving is retried on the same URL (up to five times, 1.5 s apart).
+
+## Build
+
+```
+scripts\vsenv.cmd x64 scripts\build-core-win.cmd      -> build\core-x64\boxtube_core.lib, btcli.exe (2.7 MB)
+build\core-x64\btcli.exe <videoId> [--client tv_simply|tv_samsung] [--itag N] [--mb N] [--out file]
+```
+
+Needs `build/quickjs-ng/x64-clang/qjs.lib` and the libraries from `report/notes-desktop-build.md`.
+
+## Checks (2026-12-11, logged out, one IP, videos aqz-KE-bpKQ and jNQXAC9IVRw)
+
+| Check | Result |
+|---|---|
+| `tv_simply`, empty cache: slim player built, 37 formats, 2 MiB of itag 298 | HTTP 206; bytes identical to the harness's fetch of the same range (sha256 a4388811c29249d1) |
+| `tv_simply`, cached player | 206 |
+| `tv_samsung`, empty cache for the `tv` build, 42 formats | 206 |
+| Second video, audio itag 251 | 206 |
+| Slim file truncated to 20 KB | detected at load, rebuilt, 206 |
+| Current version on the bad list, 98ec7f09 (sts 20794) good in the cache | fallback used, 206 |
+| Current version on the bad list, nothing else | fails with the reason |
+| mpv decode of core-fetched H.264 (itag 298), VP9 (247), Opus (251) | all decode |
+
+Time and memory of `btcli` (resolve only; memory sampled every 20 ms, so approximate):
+
+| Run | Resolve | Peak private | Peak working set |
+|---|---|---|---|
+| Empty cache (player download + slim build) | 2.5-2.7 s | 49.7 MB | 53.8 MB |
+| Cached player | 0.8-1.8 s | 6.6 MB | 12.3 MB |
+
+In these runs the first media request went out within a millisecond of resolve returning and was accepted each
+time; the early-403 retry never fired. (The timing finding of 2026-12-08 measured from the player response; here
+the n/signature solve and URL building sit in between, but that is well under a second.) Not understood.
+
+## Open
+
+- `tv_samsung` returns no title or author (its player response has no `videoDetails` here).
+- A version on the bad list is never retried; the app needs a rule for when to try it again.
+- Some audio itags appear twice (variants of the same format; not told apart yet).
+- No PO token on this path: plain TV URLs did not enforce it when measured. WEB (SABR + attestation) is not ported.
+- curl is built without zlib, so pages are fetched uncompressed (the watch page is about 1.5 MB).
+- Not done: search/browse, streaming policy (chunking, buffering), libmpv stream callbacks, POSIX build of the core,
+  embedding the scripts, more than one core per process, thread safety.
+- The fallback test used a slim file for the older version built by the harness, not by the core.

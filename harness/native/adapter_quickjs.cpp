@@ -24,6 +24,14 @@ static JSValue fn_write(JSContext* c, JSValueConst, int argc, JSValueConst* argv
   bool ok = host_write(p, std::string(s, n));
   JS_FreeCString(c, p); JS_FreeCString(c, s); return JS_NewBool(c, ok);
 }
+static JSValue fn_http(JSContext* c, JSValueConst, int argc, JSValueConst* argv) {
+  std::string a[4];
+  for (int i = 0; i < 4 && i < argc; i++) { size_t n; const char* s = JS_ToCStringLen(c, &n, argv[i]); if (!s) return JS_EXCEPTION; a[i].assign(s, n); JS_FreeCString(c, s); }
+  std::string meta, err;
+  if (!host_http(a[0], a[1], a[2], a[3], meta, err)) return JS_ThrowTypeError(c, "http: %s", err.c_str());
+  return JS_NewStringLen(c, meta.data(), meta.size());
+}
+static JSValue fn_http_body(JSContext* c, JSValueConst, int, JSValueConst*) { const std::string& b = host_http_body(); return JS_NewStringLen(c, b.data(), b.size()); }
 static JSValue fn_new_realm(JSContext* c, JSValueConst, int, JSValueConst*) {
   JSContext* n = JS_NewContext(JS_GetRuntime(c));  // second realm in the same runtime
   JSValue g = JS_GetGlobalObject(n);
@@ -64,6 +72,8 @@ class QuickJSEngine : public Engine {
     JS_SetPropertyStr(ctx, g, "__host_random", JS_NewCFunction(ctx, fn_random, "__host_random", 0));
     JS_SetPropertyStr(ctx, g, "__host_read", JS_NewCFunction(ctx, fn_read, "__host_read", 1));
     JS_SetPropertyStr(ctx, g, "__host_write", JS_NewCFunction(ctx, fn_write, "__host_write", 2));
+    JS_SetPropertyStr(ctx, g, "__host_http", JS_NewCFunction(ctx, fn_http, "__host_http", 4));
+    JS_SetPropertyStr(ctx, g, "__host_http_body", JS_NewCFunction(ctx, fn_http_body, "__host_http_body", 0));
     JS_SetPropertyStr(ctx, g, "__host_new_realm", JS_NewCFunction(ctx, fn_new_realm, "__host_new_realm", 0));
     JS_FreeValue(ctx, g);
     return true;

@@ -22,6 +22,10 @@ double host_now();
 double host_random();
 bool host_read(const std::string& path, std::string& out);
 bool host_write(const std::string& path, const std::string& text);
+// HTTP for scripts (core library; the harness has a stub): __host_http(method, url, "k: v\n" header lines, body) returns
+// "<status>\n<set-cookie line>..." and keeps the response body for __host_http_body(). Throws on a transport error.
+bool host_http(const std::string& method, const std::string& url, const std::string& headers, const std::string& body, std::string& meta, std::string& err);
+const std::string& host_http_body();
 
 class Engine {
  public:

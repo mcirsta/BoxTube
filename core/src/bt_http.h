@@ -1,0 +1,30 @@
+// HTTPS for the core: libcurl + mbedTLS on every platform.
+#pragma once
+#include <functional>
+#include <string>
+#include <vector>
+
+struct HttpRequest {
+  std::string method = "GET", url, body;
+  std::vector<std::string> headers;                                  // "name: value"
+  std::function<bool(const unsigned char*, size_t)> sink;            // if set, the body goes here (return false to stop)
+  long timeoutSec = 60;
+};
+struct HttpResponse {
+  int status = 0;
+  std::string body;
+  std::vector<std::string> setCookies;                               // raw Set-Cookie values
+  std::string err;                                                   // transport error ("" if a response arrived)
+  bool stoppedBySink = false;
+};
+
+class Http {
+ public:
+  Http();
+  ~Http();
+  void setCaFile(const std::string& pemPath) { caFile = pemPath; }
+  bool perform(const HttpRequest& rq, HttpResponse& rs);             // false = transport error (rs.err)
+ private:
+  void* curl = nullptr;
+  std::string caFile, caBlob;
+};

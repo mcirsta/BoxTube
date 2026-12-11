@@ -1,0 +1,408 @@
+// BoxTube core: engine runtime, player cache with last-good fallback, TV session, media fetch.
+// The player-cache and slim-player logic is the harness's (harness/native/main.cpp: player-slim, player-cache),
+// without the measurement rows. Notes: report/notes-player-slicing.md.
+#include "boxtube.h"
+#include "bt_http.h"
+#include "../../harness/native/engine.h"
+#include "../../harness/native/platform.h"
+#include "../../harness/native/slicer.h"
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace fs = std::filesystem;
+
+// ---------------------------------------------------------------- host services for the engine adapter
+struct bt_core {
+  std::string root, data, err;
+  bt_config cfg{};
+  Http http;
+  std::string httpBody;
+  void log(const std::string& s) { if (cfg.log) cfg.log(cfg.log_user, s.c_str()); }
+};
+static bt_core* g_core = nullptr;
+
+static bool isAbs(const std::string& p) { return !p.empty() && (p[0] == '/' || p[0] == '\\' || (p.size() > 1 && p[1] == ':')); }
+static std::string resolvePath(const std::string& p) { return isAbs(p) || !g_core ? p : g_core->root + "/" + p; }
+
+void host_log(const std::string& s) { if (g_core) g_core->log("[js] " + s); }
+double host_now() { return plat_now_ms(); }
+double host_random() { return plat_random(); }
+bool host_read(const std::string& path, std::string& out) {
+  FILE* f = fopen(resolvePath(path).c_str(), "rb"); if (!f) return false;
+  char buf[65536]; size_t n; out.clear();
+  while ((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+  fclose(f); return true;
+}
+bool host_write(const std::string& path, const std::string& text) {
+  const std::string p = resolvePath(path);
+  plat_mkdirs_for(p);
+  FILE* f = fopen(p.c_str(), "wb"); if (!f) return false;
+  bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
+  return fclose(f) == 0 && ok;
+}
+bool host_http(const std::string& method, const std::string& url, const std::string& headers, const std::string& body, std::string& meta, std::string& err) {
+  if (!g_core) { err = "no core"; return false; }
+  HttpRequest rq; rq.method = method; rq.url = url; rq.body = body;
+  for (size_t i = 0; i < headers.size();) { size_t j = headers.find('\n', i); if (j == std::string::npos) j = headers.size(); if (j > i) rq.headers.push_back(headers.substr(i, j - i)); i = j + 1; }
+  HttpResponse rs;
+  if (!g_core->http.perform(rq, rs)) { err = rs.err; return false; }
+  g_core->httpBody.swap(rs.body);
+  meta = std::to_string(rs.status);
+  for (const std::string& c : rs.setCookies) meta += "\n" + c;
+  return true;
+}
+const std::string& host_http_body() { static const std::string e; return g_core ? g_core->httpBody : e; }
+void harness_hang_abort() {   // watchdog: the engine ignored an interrupt for 4 s
+  fputs("boxtube: script engine did not stop after an interrupt; terminating\n", stderr);
+  plat_exit_now(3);
+}
+
+static std::string jstr(const std::string& s) {
+  std::string o = "\"";
+  for (unsigned char c : s) {
+    if (c == '"' || c == '\\') { o += '\\'; o += (char)c; }
+    else if (c < 0x20) { char b[8]; snprintf(b, sizeof b, "\\u%04x", c); o += b; }
+    else o += (char)c;
+  }
+  return o + "\"";
+}
+
+// ---------------------------------------------------------------- runtime: engine + scripts + task loop
+struct Runtime {
+  Engine* e = nullptr;
+  std::string err;
+  ~Runtime() { destroy(); }
+  bool boot(const std::vector<std::string>& scripts) {
+    destroy();
+    e = createEngine();
+    EngineOptions opt;
+    if (!e->init(opt, err)) return false;
+    for (const std::string& s : scripts) {
+      std::string src, out;
+      if (!host_read(s, src)) { err = "cannot read " + s; return false; }
+      if (!e->eval(src, s, out, err)) { err = s + ": " + err; return false; }
+    }
+    return true;
+  }
+  bool run(const std::string& expr, std::string& value, double timeoutMs = 120000) {
+    if (!e) { err = "no engine"; return false; }
+    std::string out;
+    double t0 = plat_now_ms();
+    plat_watchdog_arm(e, timeoutMs);
+    bool ok = e->eval("__run(function(){ return " + expr + "; })", "task", out, err);
+    while (ok) {
+      e->pumpJobs();
+      std::string wait, st;
+      if (!e->eval("__timers_run()", "timers", wait, err)) { ok = false; break; }
+      e->pumpJobs();
+      if (!e->eval("__op_state()", "state", st, err)) { ok = false; break; }
+      if (st.size() && st[0] == 'V') { value = st.substr(1); break; }
+      if (st.size() && st[0] == 'E') { err = st.substr(1); ok = false; break; }
+      if (plat_now_ms() - t0 > timeoutMs) { err = "timeout waiting for async task"; ok = false; break; }
+      double w = atof(wait.c_str());
+      double s = w < 0 ? 2 : (w > 20 ? 20 : w);
+      if (s > 0) plat_sleep_ms(s);
+    }
+    plat_watchdog_disarm();
+    if (!ok && e->supportsInterrupt()) e->clearInterrupt();
+    return ok;
+  }
+  void destroy() { delete e; e = nullptr; }
+};
+static const std::vector<std::string> CORE_JS = {"harness/js/shim.js", "harness/js/driver.js"};
+static const std::vector<std::string> SESSION_JS = {"harness/js/shim.js", "harness/js/driver.js", "core/js/session.js"};
+static const char* SIG_IN_EXPR = "(function(){var s='';for(var i=0;i<0x6b;i++)s+=String.fromCharCode(i);return s})()";
+static const char* PROBE_N = "yt_solve('n','rYKKd90cGmViBQaX')";
+
+// ---------------------------------------------------------------- slim player: scan -> lazy -> record -> slim
+// alsoRecord: extra "yt_solve(...)" expressions to run while recording (the challenges a slim file failed on).
+static bool buildSlim(const std::string& playerFile, const std::string& prefix, const std::string& alsoRecord, std::string& err) {
+  std::string src;
+  if (!host_read(playerFile, src)) { err = "cannot read " + playerFile; return false; }
+  Slicer sl;
+  if (!sl.scan(src, err, true)) return false;
+  if (!host_write(prefix + ".lazy.js", sl.lazy())) { err = "cannot write " + prefix + ".lazy.js"; return false; }
+  const std::string load = "yt_load_plain(" + jstr(prefix + ".lazy.js") + ")";
+  std::vector<int> used;
+  {
+    Runtime rt; std::string v;
+    if (!rt.boot(CORE_JS)) { err = rt.err; return false; }
+    if (!rt.run(load, v)) { err = "lazy player: " + rt.err; return false; }
+    // Entry check (driver.js yt_entry_check): the first candidate normally passes. Otherwise try the others, each in
+    // a clean engine, and rebuild the lazy file around the winner. If none passes, a strict-rule answer is kept.
+    auto check = [&](Runtime& r, size_t i) { std::string o; if (!r.run("yt_entry_check(" + jstr(sl.candidates[i].call) + "," + jstr(sl.candidates[i].setup) + ")", o)) o = "no: " + r.err; return o; };
+    const size_t n = sl.candidates.size(); size_t win = 0;
+    const std::string firstWhy = check(rt, 0); bool pass = firstWhy == "ok";
+    if (!pass) {
+      rt.destroy();   // one engine at a time
+      for (size_t i = 1; !pass && i < n; i++) {
+        Runtime t;
+        if (t.boot(CORE_JS) && t.run(load, v) && check(t, i) == "ok") { win = i; pass = true; }
+      }
+      bool up = true;
+      if (pass) { sl.useCandidate(win); up = host_write(prefix + ".lazy.js", sl.lazy()); }
+      up = up && rt.boot(CORE_JS) && rt.run(load, v);
+      if (!up) { err = "could not reload the lazy player: " + rt.err; return false; }
+      if (pass) pass = check(rt, win) == "ok";
+    }
+    const bool strictFirst = sl.candidates[0].how.compare(0, 5, "loose") != 0;
+    if (!pass && !strictFirst) { err = "no entry candidate passed the behaviour check; first: " + firstWhy; return false; }
+    if (!rt.run(std::string("(") + PROBE_N + ",yt_solve('sig'," + SIG_IN_EXPR + ")," + (alsoRecord.empty() ? "" : alsoRecord + ",") + "yt_lazy().used.join(','))", v)) { err = "record: " + rt.err; return false; }
+    for (size_t i = 0; i < v.size();) { size_t j = v.find(',', i); if (j == std::string::npos) j = v.size(); used.push_back(atoi(v.substr(i, j - i).c_str())); i = j + 1; }
+  }
+  if (!host_write(prefix + ".slim.js", sl.slim(used))) { err = "cannot write " + prefix + ".slim.js"; return false; }
+  // verify in a fresh engine
+  Runtime rt; std::string v;
+  if (!rt.boot(CORE_JS)) { err = rt.err; return false; }
+  if (!rt.run("yt_load_plain(" + jstr(prefix + ".slim.js") + ")", v) || !rt.run(PROBE_N, v) || !rt.run(std::string("yt_solve('sig',") + SIG_IN_EXPR + ")", v) ||
+      (!alsoRecord.empty() && !rt.run("(" + alsoRecord + ",'')", v))) { err = "slim player failed its check: " + rt.err; return false; }
+  return true;
+}
+
+// ---------------------------------------------------------------- player cache: good / bad lists (state.txt)
+static const size_t CACHE_KEEP = 3;
+struct CacheState {
+  struct Good { std::string id, sts; }; struct Bad { std::string id, why; };
+  std::vector<Good> good; std::vector<Bad> bad; std::string path;
+  void load(const std::string& dir) {
+    good.clear(); bad.clear();
+    path = dir + "/state.txt"; std::string t; if (!host_read(path, t)) return;
+    for (size_t i = 0; i < t.size();) {
+      size_t j = t.find('\n', i); if (j == std::string::npos) j = t.size();
+      std::string line = t.substr(i, j - i); i = j + 1;
+      while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+      size_t a = line.find(' '), b = a == std::string::npos ? a : line.find(' ', a + 1);
+      if (a == std::string::npos) continue;
+      std::string kind = line.substr(0, a), id = line.substr(a + 1, b == std::string::npos ? b : b - a - 1), rest = b == std::string::npos ? "" : line.substr(b + 1);
+      if (kind == "good" && !rest.empty()) good.push_back({id, rest}); else if (kind == "bad") bad.push_back({id, rest});
+    }
+  }
+  bool save() const {
+    std::string t; for (const Good& g : good) t += "good " + g.id + " " + g.sts + "\n"; for (const Bad& b : bad) t += "bad " + b.id + " " + b.why + "\n";
+    return host_write(path, t);
+  }
+  const Good* findGood(const std::string& id) const { for (const Good& g : good) if (g.id == id) return &g; return nullptr; }
+  const Bad* findBad(const std::string& id) const { for (const Bad& b : bad) if (b.id == id) return &b; return nullptr; }
+  void dropGood(const std::string& id) { for (size_t i = 0; i < good.size(); i++) if (good[i].id == id) { good.erase(good.begin() + i); return; } }
+  void dropBad(const std::string& id) { for (size_t i = 0; i < bad.size(); i++) if (bad[i].id == id) { bad.erase(bad.begin() + i); return; } }
+  void markGood(const std::string& id, const std::string& sts) { dropGood(id); dropBad(id); good.insert(good.begin(), {id, sts}); if (good.size() > CACHE_KEEP) good.resize(CACHE_KEEP); }
+  void markBad(const std::string& id, std::string why) {
+    for (char& c : why) if (c == '\n' || c == '\r') c = ' ';
+    if (why.size() > 300) why.resize(300);
+    dropGood(id); dropBad(id); bad.insert(bad.begin(), {id, why}); if (bad.size() > 8) bad.resize(8);
+  }
+};
+// signatureTimestamp:20793 / sts:20793 in the player source ("" if absent)
+static std::string playerSts(const std::string& src) {
+  for (const char* key : {"signatureTimestamp", "sts"}) {
+    const size_t n = strlen(key);
+    for (size_t p = src.find(key); p != std::string::npos; p = src.find(key, p + 1)) {
+      if (p > 0 && (isalnum((unsigned char)src[p - 1]) || src[p - 1] == '_' || src[p - 1] == '$')) continue;
+      size_t q = p + n; while (q < src.size() && src[q] == ' ') q++;
+      if (q >= src.size() || src[q] != ':') continue;
+      q++; while (q < src.size() && src[q] == ' ') q++;
+      size_t e = q; while (e < src.size() && isdigit((unsigned char)src[e])) e++;
+      if (e - q >= 5 && e - q <= 8) return src.substr(q, e - q);
+    }
+  }
+  return "";
+}
+
+struct PlayerUse { std::string key, sts, slim, source; };   // key = "<player id>-<variant>"
+
+struct Players {
+  bt_core* c; std::string dir; CacheState st;
+  explicit Players(bt_core* core) : c(core), dir(core->data + "/players") { st.load(dir); }
+  std::string prefix(const std::string& key) const { return dir + "/" + key; }
+  // Remove files of versions that are no longer on the good list (the harness could not delete files).
+  void cleanup() {
+    std::error_code ec;
+    for (const fs::directory_entry& e : fs::directory_iterator(dir, ec)) {
+      const std::string name = e.path().filename().string();
+      if (name == "state.txt") continue;
+      const std::string key = name.substr(0, name.find('.'));
+      if (!st.findGood(key)) fs::remove(e.path(), ec);
+    }
+  }
+  bool download(const std::string& id, const std::string& variantPath, const std::string& file, std::string& why) {
+    HttpRequest rq; rq.url = "https://www.youtube.com/s/player/" + id + "/" + variantPath; rq.timeoutSec = 120;
+    HttpResponse rs;
+    if (!c->http.perform(rq, rs)) { why = "player download: " + rs.err; return false; }
+    if (rs.status != 200 || rs.body.size() < 100000) { why = "player download: HTTP " + std::to_string(rs.status) + ", " + std::to_string(rs.body.size()) + " bytes"; return false; }
+    if (!host_write(file, rs.body)) { why = "cannot write " + file; return false; }
+    return true;
+  }
+  // (Re)build the slim file of a version from its player file, downloading it if needed. alsoRecord as in buildSlim.
+  bool build(const std::string& id, const std::string& variantPath, const std::string& key, const std::string& alsoRecord, PlayerUse& out, std::string& why) {
+    const std::string file = prefix(key) + ".js";
+    std::string src;
+    if (!host_read(file, src) || src.size() < 100000) { if (!download(id, variantPath, file, why)) return false; if (!host_read(file, src)) { why = "cannot read " + file; return false; } }
+    const std::string sts = playerSts(src); src.clear(); src.shrink_to_fit();
+    if (sts.empty()) { why = "no signature timestamp in the player file"; return false; }
+    c->log("building the slim player for " + key);
+    if (!buildSlim(file, prefix(key), alsoRecord, why)) { why = "build failed: " + why; return false; }
+    st.markGood(key, sts); st.save(); cleanup();
+    out = {key, sts, prefix(key) + ".slim.js", "built"};
+    return true;
+  }
+  // The wanted version: from the cache, or built. A version on the bad list is not retried here.
+  bool want(const std::string& id, const std::string& variantPath, const std::string& variant, PlayerUse& out, std::string& why) {
+    const std::string key = id + "-" + variant;
+    if (const CacheState::Bad* b = st.findBad(key)) { why = "known bad: " + b->why; return false; }
+    if (const CacheState::Good* g = st.findGood(key)) {
+      std::error_code ec;
+      if (fs::exists(prefix(key) + ".slim.js", ec)) { out = {key, g->sts, prefix(key) + ".slim.js", "cached"}; return true; }
+    }
+    if (build(id, variantPath, key, "", out, why)) return true;
+    st.markBad(key, why); st.save();
+    return false;
+  }
+  void demote(const std::string& key, const std::string& why) { st.markBad(key, why); st.save(); }
+  // Newest other good version of the same player build.
+  bool fallback(const std::string& variant, const std::string& exceptKey, PlayerUse& out) {
+    const std::string tail = "-" + variant;
+    for (const CacheState::Good& g : st.good) {
+      if (g.id == exceptKey || g.id.size() <= tail.size() || g.id.compare(g.id.size() - tail.size(), tail.size(), tail) != 0) continue;
+      std::error_code ec;
+      if (!fs::exists(prefix(g.id) + ".slim.js", ec)) continue;
+      out = {g.id, g.sts, prefix(g.id) + ".slim.js", "fallback"};
+      return true;
+    }
+    return false;
+  }
+};
+
+// ---------------------------------------------------------------- video
+struct FormatRec { std::string mime, codecs, quality, url; bt_format f{}; bool muxed = false; };
+struct bt_video {
+  std::vector<std::pair<std::string, std::string>> fields;
+  std::vector<FormatRec> formats;
+  double resolvedAtMs = 0;
+  const std::string* field(const char* k) const { for (auto& p : fields) if (p.first == k) return &p.second; return nullptr; }
+};
+
+static std::vector<std::string> split(const std::string& s, char sep) {
+  std::vector<std::string> o; size_t i = 0;
+  for (;;) { size_t j = s.find(sep, i); if (j == std::string::npos) { o.push_back(s.substr(i)); break; } o.push_back(s.substr(i, j - i)); i = j + 1; }
+  return o;
+}
+static bool parseVideo(const std::string& text, bt_video& v) {
+  for (const std::string& line : split(text, '\n')) {
+    std::vector<std::string> p = split(line, '\t');
+    if (p.size() >= 3 && p[0] == "v") v.fields.push_back({p[1], p[2]});
+    else if (p.size() >= 14 && p[0] == "f") {
+      FormatRec r; r.mime = p[2]; r.codecs = p[3]; r.quality = p[11]; r.muxed = p[12] == "1"; r.url = p[13];
+      r.f.itag = atoi(p[1].c_str()); r.f.width = atoi(p[4].c_str()); r.f.height = atoi(p[5].c_str()); r.f.fps = atoi(p[6].c_str());
+      r.f.bitrate = atoll(p[7].c_str()); r.f.content_length = atoll(p[8].c_str()); r.f.audio_sample_rate = atoi(p[9].c_str()); r.f.audio_channels = atoi(p[10].c_str());
+      v.formats.push_back(std::move(r));
+    }
+  }
+  for (FormatRec& r : v.formats) { r.f.mime = r.mime.c_str(); r.f.codecs = r.codecs.c_str(); r.f.quality = r.quality.c_str(); r.f.url = r.url.c_str(); }
+  return !v.formats.empty();
+}
+
+// ---------------------------------------------------------------- C API
+extern "C" {
+
+bt_core* bt_open(const bt_config* cfg) {
+  if (!cfg || !cfg->root_dir || !cfg->data_dir || g_core) return nullptr;
+  bt_core* c = new bt_core();
+  c->cfg = *cfg; c->root = cfg->root_dir; c->data = cfg->data_dir;
+  if (cfg->ca_file && *cfg->ca_file) c->http.setCaFile(cfg->ca_file);
+  plat_init();
+  std::error_code ec; fs::create_directories(c->data + "/players", ec);
+  g_core = c;
+  return c;
+}
+void bt_close(bt_core* c) { if (!c) return; if (g_core == c) g_core = nullptr; delete c; }
+const char* bt_last_error(bt_core* c) { return c ? c->err.c_str() : "no core"; }
+
+int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** out) {
+  if (!c || !video_id || !out) return 1;
+  *out = nullptr; c->err.clear();
+  const std::string clientKey = client && *client ? client : "tv_simply";
+  Runtime rt; std::string v;
+  if (!rt.boot(SESSION_JS)) { c->err = "engine: " + rt.err; return 1; }
+  if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + ")", v)) { c->err = rt.err; return 1; }
+  const std::vector<std::string> b = split(v, '\n');
+  if (b.size() < 4) { c->err = "unexpected bootstrap answer"; return 1; }
+  const std::string id = b[0], variantPath = b[1], variant = b[2];
+  c->log("page names player " + id + " (" + variant + ")");
+
+  Players players(c);
+  PlayerUse pu; std::string why;
+  bool have = players.want(id, variantPath, variant, pu, why);
+  if (!have) { c->log("player " + id + "-" + variant + " not usable: " + why); have = players.fallback(variant, id + "-" + variant, pu); }
+  if (!have) { c->err = "no usable player version: " + id + "-" + variant + " failed (" + why + ") and the cache holds no earlier good version"; return 1; }
+
+  bool rebuilt = false;
+  for (int round = 0; round < 4; round++) {
+    c->log("using player " + pu.key + " (" + pu.source + ", sts " + pu.sts + ")");
+    std::string fail, challenges;
+    bool sessionError = false;
+    if (!rt.run("yt_load_plain(" + jstr(pu.slim) + ")", v)) fail = "slim player did not load: " + rt.err;
+    else if (!rt.run("bt_player(" + pu.sts + ")", v)) { fail = rt.err; sessionError = true; }
+    else if (!rt.run("bt_formats()", v)) { fail = "solve failed: " + rt.err; rt.run("bt_challenges()", challenges); }
+    if (fail.empty()) {
+      bt_video* vid = new bt_video();
+      if (!parseVideo(v, *vid)) { delete vid; c->err = "no formats in the answer"; return 1; }
+      vid->fields.push_back({"player_source", pu.source});
+      vid->fields.push_back({"player_used", pu.key});
+      vid->resolvedAtMs = plat_now_ms();
+      *out = vid;
+      return 0;
+    }
+    if (sessionError) { c->err = fail.substr(0, fail.find('\n')); return 1; }   // not the player's fault (unplayable, HTTP error)
+    c->log(pu.key + ": " + fail.substr(0, fail.find('\n')));
+    // A slim file that fails is rebuilt once, recording this video's challenges as well; after that the version is
+    // demoted and the newest other good version answers.
+    if (pu.source != "fallback" && !rebuilt) {
+      rebuilt = true;
+      PlayerUse nu;
+      if (players.build(id, variantPath, pu.key, challenges, nu, why)) { pu = nu; continue; }
+      fail = why;
+    }
+    players.demote(pu.key, fail);
+    const std::string bad = pu.key;
+    if (!players.fallback(variant, bad, pu)) { c->err = "no usable player version: " + bad + " failed (" + fail.substr(0, 200) + ") and the cache holds no earlier good version"; return 1; }
+  }
+  c->err = "gave up after repeated player failures";
+  return 1;
+}
+
+void bt_video_free(bt_video* v) { delete v; }
+const char* bt_video_field(const bt_video* v, const char* name) { const std::string* s = v && name ? v->field(name) : nullptr; return s ? s->c_str() : ""; }
+int bt_video_format_count(const bt_video* v) { return v ? (int)v->formats.size() : 0; }
+const bt_format* bt_video_format(const bt_video* v, int i) { return v && i >= 0 && i < (int)v->formats.size() ? &v->formats[i].f : nullptr; }
+
+int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset, long long length, bt_data_cb cb, void* user, long long* got, int* http_status) {
+  if (!c || !v || !f || !cb || offset < 0 || length <= 0) return 1;
+  c->err.clear();
+  long long n = 0; int status = 0;
+  // A format URL used within a few seconds of the player response was answered 403 (report/notes-player-slicing.md,
+  // "the timing finding"): retry an early refusal on the same URL instead of failing.
+  for (int attempt = 0;; attempt++) {
+    HttpRequest rq; rq.url = f->url; rq.timeoutSec = 300;
+    rq.headers = {"user-agent: " + std::string(bt_video_field(v, "user_agent")), "range: bytes=" + std::to_string(offset) + "-" + std::to_string(offset + length - 1),
+                  "origin: https://www.youtube.com", "referer: https://www.youtube.com/"};
+    bool stop = false;
+    rq.sink = [&](const unsigned char* p, size_t len) { n += (long long)len; if (cb(user, p, len)) { stop = true; return false; } return true; };
+    HttpResponse rs;
+    const bool ok = c->http.perform(rq, rs);
+    status = rs.status;
+    if (!ok) { if (n == 0 && attempt < 2) { plat_sleep_ms(500); continue; } c->err = "media request: " + rs.err; break; }
+    if (status == 403 && n == 0 && attempt < 5 && plat_now_ms() - v->resolvedAtMs < 12000) { c->log("media request refused " + std::to_string((int)(plat_now_ms() - v->resolvedAtMs)) + " ms after the player response; retrying"); plat_sleep_ms(1500); continue; }
+    if (status != 200 && status != 206) c->err = "media request: HTTP " + std::to_string(status);
+    break;
+  }
+  if (got) *got = n;
+  if (http_status) *http_status = status;
+  return c->err.empty() ? 0 : 1;
+}
+
+}  // extern "C"

@@ -1,0 +1,55 @@
+/* BoxTube core: C API. No UI dependency. One bt_core per process for now (not thread-safe; call from one thread). */
+#ifndef BOXTUBE_H
+#define BOXTUBE_H
+#include <stddef.h>
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct bt_core bt_core;
+typedef struct bt_video bt_video;
+
+typedef struct bt_config {
+  const char* root_dir;   /* where the scripts are: <root>/harness/js and <root>/core/js */
+  const char* data_dir;   /* writable: player cache */
+  const char* ca_file;    /* PEM bundle of trusted roots; NULL = the Windows root store on Windows */
+  void (*log)(void* user, const char* line);   /* optional progress / diagnostics */
+  void* log_user;
+} bt_config;
+
+typedef struct bt_format {
+  int itag;
+  const char* mime;        /* "video/mp4", "audio/webm" */
+  const char* codecs;      /* "avc1.4D401F", "opus" */
+  int width, height, fps;  /* 0 for audio */
+  long long bitrate;       /* bits per second */
+  long long content_length;/* bytes; 0 if unknown */
+  int audio_sample_rate, audio_channels;
+  const char* quality;     /* "720p60", "" for audio */
+  const char* url;         /* ready to fetch: n and signature solved */
+} bt_format;
+
+bt_core* bt_open(const bt_config* cfg);
+void bt_close(bt_core* c);
+const char* bt_last_error(bt_core* c);
+
+/* client: "tv_simply" (default when NULL) or "tv_samsung". Returns 0 on success. */
+int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** out);
+void bt_video_free(bt_video* v);
+/* fields: id, title, author, length_seconds, client, player (the version the page names), player_used ("<id>-<build>"
+   actually solved with), player_source (cached | built | fallback), sts, user_agent */
+const char* bt_video_field(const bt_video* v, const char* name);
+int bt_video_format_count(const bt_video* v);
+const bt_format* bt_video_format(const bt_video* v, int index);
+
+/* Fetch bytes [offset, offset+length) of a format. cb returns 0 to continue, non-zero to stop.
+   A refusal (403) in the first seconds after bt_resolve is retried; see report/notes-player-slicing.md.
+   Returns 0 on success; *got = bytes delivered, *http_status = last HTTP status. */
+typedef int (*bt_data_cb)(void* user, const unsigned char* data, size_t n);
+int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset, long long length,
+             bt_data_cb cb, void* user, long long* got, int* http_status);
+
+#ifdef __cplusplus
+}
+#endif
+#endif

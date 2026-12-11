@@ -1,0 +1,129 @@
+// BoxTube core: session logic for the TV clients (plain format URLs; signature and n solved by the slim player).
+// Runs in the engine after harness/js/shim.js and driver.js. Synchronous: HTTP goes through __host_http.
+// Ported from harness/ref/accept.mjs (bootstrap, innertubePlayer, format URL handling).
+//   bt_boot(client, videoId)  -> "playerId\nplayerPath\nvariant\nuserAgent"
+//   bt_player(sts)            -> playability status ("OK"), throws otherwise
+//   bt_challenges()           -> JS expression that solves every n / signature of this video (for re-recording a slim player)
+//   bt_formats()              -> "v\tkey\tvalue" and "f\t..." lines (see fmtLine)
+(function (g) {
+  var UA_WEB = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+  var UA_COBALT = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
+  // Client definitions follow yt-dlp's INNERTUBE_CLIENTS. variant = the player build to solve with and take the
+  // signature timestamp from; the plain builds are accepted for these clients (report/notes-player-slicing.md).
+  var CLIENTS = {
+    tv_simply: { name: "TVHTML5_SIMPLY", id: 75, version: "1.0", ua: UA_COBALT, boot: "watch", variant: "main" },
+    tv_samsung: { name: "TVHTML5", id: 7, version: "5.20260707", ua: "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1", boot: "tv", variant: "tv",
+      extra: { deviceMake: "Samsung", deviceModel: "UKS9800", osName: "Tizen", osVersion: "2.4.0" } }
+  };
+  var VARIANTS = { main: "player_ias.vflset/en_US/base.js", tcl: "player_ias_tcl.vflset/en_US/base.js", tv: "tv-player-ias.vflset/tv-player-ias.js" };
+  var S = null;
+
+  function http(method, url, headers, body) {
+    var h = "", k;
+    for (k in headers) if (headers[k] != null && headers[k] !== "") h += k + ": " + headers[k] + "\n";
+    var meta = __host_http(method, url, h, body || "").split("\n");
+    return { status: +meta[0], cookies: meta.slice(1), body: __host_http_body() };
+  }
+  function cookieHeader(jar) { var a = [], k; for (k in jar) a.push(k + "=" + jar[k]); return a.join("; "); }
+  function dec(s) { try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch (e) { return s; } }
+  function qparse(q) {   // "a=1&b=2" -> {a:"1", b:"2"}
+    var o = {}, parts = q.split("&"), i, p, e;
+    for (i = 0; i < parts.length; i++) { p = parts[i]; if (!p) continue; e = p.indexOf("="); o[dec(e < 0 ? p : p.slice(0, e))] = e < 0 ? "" : dec(p.slice(e + 1)); }
+    return o;
+  }
+  function qget(url, key) { var i = url.indexOf("?"); if (i < 0) return null; var o = qparse(url.slice(i + 1)); return Object.prototype.hasOwnProperty.call(o, key) ? o[key] : null; }
+  function qset(url, key, value) {
+    var i = url.indexOf("?"), base = i < 0 ? url : url.slice(0, i), parts = i < 0 ? [] : url.slice(i + 1).split("&"), out = [], done = false, j, e, k;
+    for (j = 0; j < parts.length; j++) {
+      if (!parts[j]) continue;
+      e = parts[j].indexOf("="); k = dec(e < 0 ? parts[j] : parts[j].slice(0, e));
+      if (k === key) { if (!done) out.push(encodeURIComponent(key) + "=" + encodeURIComponent(value)); done = true; } else out.push(parts[j]);
+    }
+    if (!done) out.push(encodeURIComponent(key) + "=" + encodeURIComponent(value));
+    return base + "?" + out.join("&");
+  }
+  function clean(s) { return String(s == null ? "" : s).replace(/[\t\r\n]+/g, " "); }
+
+  g.bt_boot = function (clientKey, vid) {
+    var C = CLIENTS[clientKey];
+    if (!C) throw new Error("unknown client " + clientKey);
+    if (!/^[\w-]{11}$/.test(vid)) throw new Error("not a video id: " + vid);
+    var jar = { SOCS: "CAI" };
+    var url = C.boot === "tv" ? "https://www.youtube.com/tv" : "https://www.youtube.com/watch?v=" + vid + "&bpctr=9999999999&has_verified=1";
+    var r = http("GET", url, { "user-agent": C.boot === "watch" ? UA_WEB : C.ua, "accept-language": "en-US,en;q=0.9", cookie: cookieHeader(jar) });
+    if (r.status !== 200) throw new Error("bootstrap page HTTP " + r.status);
+    for (var i = 0; i < r.cookies.length; i++) { var m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]); if (m) jar[m[1]] = m[2]; }
+    var page = r.body;
+    var vm = /"VISITOR_DATA":"([^"]+)"/.exec(page) || /"visitorData":"([^"]+)"/.exec(page);
+    var pm = /\/s\/player\/([0-9a-f]{8})\//.exec(page);
+    if (!vm) throw new Error("no visitor data in the bootstrap page");
+    if (!pm) throw new Error("no player id in the bootstrap page");
+    var visitorData = vm[1];
+    try { visitorData = JSON.parse('"' + vm[1] + '"'); } catch (e) {}
+    S = { C: C, key: clientKey, vid: vid, jar: jar, visitorData: visitorData, playerId: pm[1], pr: null, fmts: null, sts: 0 };
+    return [pm[1], VARIANTS[C.variant], C.variant, C.ua].join("\n");
+  };
+
+  g.bt_player = function (sts) {
+    var C = S.C, client = { clientName: C.name, clientVersion: C.version, userAgent: C.ua }, k;
+    for (k in C.extra || {}) client[k] = C.extra[k];
+    client.visitorData = S.visitorData; client.hl = "en"; client.timeZone = "UTC"; client.utcOffsetMinutes = 0;
+    var body = { context: { client: client }, videoId: S.vid, playbackContext: { contentPlaybackContext: { html5Preference: "HTML5_PREF_WANTS", signatureTimestamp: +sts } }, contentCheckOk: true, racyCheckOk: true };
+    var r = http("POST", "https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
+      "content-type": "application/json", "user-agent": C.ua, origin: "https://www.youtube.com", "x-youtube-client-name": String(C.id),
+      "x-youtube-client-version": C.version, "x-goog-visitor-id": S.visitorData, cookie: cookieHeader(S.jar) }, JSON.stringify(body));
+    if (r.status !== 200) throw new Error("player request HTTP " + r.status);
+    var pr = JSON.parse(r.body), ps = pr.playabilityStatus || {};
+    if (ps.status !== "OK") throw new Error("not playable: " + ps.status + (ps.reason ? " (" + ps.reason + ")" : ""));
+    var sd = pr.streamingData || {};
+    S.pr = pr; S.sts = +sts; S.fmts = [];
+    var all = (sd.adaptiveFormats || []).concat(sd.formats || []), muxed = sd.formats || [];
+    for (var i = 0; i < all.length; i++) {
+      var f = all[i], base = null, sIn = null, sp = "signature";
+      if (f.drmFamilies) continue;
+      if (f.url) base = f.url;
+      else if (f.signatureCipher) { var q = qparse(f.signatureCipher); base = q.url; sIn = q.s; sp = q.sp || "signature"; }
+      if (!base) continue;
+      S.fmts.push({ f: f, base: base, sIn: sIn, sp: sp, nIn: qget(base, "n"), muxed: muxed.indexOf(f) >= 0 });
+    }
+    if (!S.fmts.length) throw new Error("no direct format URLs for this client (" + all.length + " formats listed)");
+    return ps.status;
+  };
+
+  g.bt_challenges = function () {
+    var seen = {}, out = [], i, x;
+    for (i = 0; S && S.fmts && i < S.fmts.length; i++) {
+      x = S.fmts[i];
+      if (x.nIn && !seen["n" + x.nIn]) { seen["n" + x.nIn] = 1; out.push("yt_solve('n'," + JSON.stringify(x.nIn) + ")"); }
+      if (x.sIn && !seen["s" + x.sIn]) { seen["s" + x.sIn] = 1; out.push("yt_solve('sig'," + JSON.stringify(x.sIn) + ")"); }
+    }
+    return out.join(",");
+  };
+
+  g.bt_formats = function () {
+    var vd = S.pr.videoDetails || {}, nDone = {}, sDone = {}, lines = [], i;
+    function v(k, val) { lines.push("v\t" + k + "\t" + clean(val)); }
+    v("id", S.vid); v("title", vd.title); v("author", vd.author); v("length_seconds", vd.lengthSeconds || 0);
+    v("client", S.key); v("player", S.playerId); v("sts", S.sts); v("user_agent", S.C.ua);
+    for (i = 0; i < S.fmts.length; i++) {
+      var x = S.fmts[i], f = x.f, url = x.base;
+      if (x.nIn) {
+        if (!(x.nIn in nDone)) nDone[x.nIn] = yt_solve("n", x.nIn);
+        var n = nDone[x.nIn];
+        if (typeof n !== "string" || !n || n === x.nIn) throw new Error("n was not transformed");
+        url = qset(url, "n", n);
+      }
+      if (x.sIn) {
+        if (!(x.sIn in sDone)) sDone[x.sIn] = yt_solve("sig", x.sIn);
+        var s = sDone[x.sIn];
+        if (typeof s !== "string" || !s) throw new Error("signature was not solved");
+        url = qset(url, x.sp, s);
+      }
+      var mm = /^([^;]+);\s*codecs="([^"]*)"/.exec(f.mimeType || "") || [null, f.mimeType || "", ""];
+      // f  itag  mime  codecs  width  height  fps  bitrate  contentLength  sampleRate  channels  quality  muxed  url
+      lines.push(["f", f.itag, clean(mm[1]), clean(mm[2]), f.width || 0, f.height || 0, f.fps || 0, f.bitrate || 0, f.contentLength || 0,
+        f.audioSampleRate || 0, f.audioChannels || 0, clean(f.qualityLabel || ""), x.muxed ? 1 : 0, url].join("\t"));
+    }
+    return lines.join("\n");
+  };
+})(globalThis);
