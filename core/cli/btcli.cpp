@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 static const char* arg(int argc, char** argv, const char* k, const char* d) {
@@ -18,7 +19,7 @@ static double nowMs() { return std::chrono::duration<double, std::milli>(std::ch
 static int sink(void* u, const unsigned char* p, size_t n) { return u && fwrite(p, 1, n, (FILE*)u) != n ? 1 : 0; }
 
 int main(int argc, char** argv) {
-  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId> [--list <playlistId> [--index N]] | channel <channelId> [--tab N] | playlist <playlistId> | comments <videoId> [--replies N]   [--tv] [--pages N] [--chip N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
+  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId> [--list <playlistId> [--index N]] | channel <channelId> [--tab N] | playlist <playlistId> | comments <videoId> [--replies N] | subscriptions | signin | account | signout   [--tv] [--pages N] [--chip N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
   const std::string root = arg(argc, argv, "--root", "."), data = arg(argc, argv, "--data", "build/btdata");
   bt_config cfg{};
   cfg.root_dir = root.c_str(); cfg.data_dir = data.c_str(); cfg.ca_file = arg(argc, argv, "--ca", nullptr);
@@ -28,6 +29,31 @@ int main(int argc, char** argv) {
   cfg.lists = flag(argc, argv, "--tv") ? 1 : 0;
   bt_core* core = bt_open(&cfg);
   if (!core) { fputs("cannot open the core\n", stderr); return 1; }
+
+  // Account (opt-in): sign in with a code entered in the person's own browser, show it, or sign out.
+  if (!strcmp(argv[1], "signin")) {
+    bt_signin* s = nullptr;
+    if (bt_signin_start(core, &s)) { fprintf(stderr, "sign-in failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+    printf("To sign in, open %s in your browser and enter the code  %s\n", bt_signin_url(s), bt_signin_code(s));
+    fflush(stdout);
+    int rc;
+    while ((rc = bt_signin_poll(core, s)) == 2) std::this_thread::sleep_for(std::chrono::seconds(bt_signin_interval(s)));
+    if (rc) fprintf(stderr, "sign-in failed: %s\n", bt_last_error(core));
+    else { const char *name = "", *handle = ""; bt_account_info(core, &name, &handle, nullptr); printf("signed in as %s %s\n", name, handle); }
+    bt_signin_free(s); bt_close(core); return rc ? 1 : 0;
+  }
+  if (!strcmp(argv[1], "account")) {
+    if (!bt_signed_in(core)) { puts("not signed in"); bt_close(core); return 0; }
+    const char *name = "", *handle = "", *photo = "";
+    if (bt_account_info(core, &name, &handle, &photo)) { fprintf(stderr, "account: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+    printf("signed in as %s %s\nphoto %s\n", name, handle, photo);
+    bt_close(core); return 0;
+  }
+  if (!strcmp(argv[1], "signout")) {
+    const int rc = bt_signout(core);
+    puts(rc ? bt_last_error(core) : "signed out");
+    bt_close(core); return rc;
+  }
 
   double t0 = nowMs();
   if (!strcmp(argv[1], "comments")) {   // a watch page's comments: --chip N (sort order), --replies N (that comment's replies), --pages N
@@ -56,7 +82,7 @@ int main(int argc, char** argv) {
     bt_list_free(l); bt_page_free(page); bt_close(core);
     return 0;
   }
-  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel") || !strcmp(argv[1], "playlist")) {
+  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "subscriptions") || !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel") || !strcmp(argv[1], "playlist")) {
     // Lists (web client; --tv for tv_simply), --pages N follows next pages, --thumb fetches the first picture.
     auto show = [](const bt_list* l) {
       for (int i = 0; i < bt_list_count(l); i++) {
@@ -99,7 +125,7 @@ int main(int argc, char** argv) {
       l = bt_page_related(page);
       printf("%s: %d\n", playlist ? "videos" : channel ? "items" : "related", bt_list_count(l));
     } else {
-      if (search ? bt_search(core, argv[2], &own) : bt_home(core, &own)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+      if (search ? bt_search(core, argv[2], &own) : !strcmp(argv[1], "subscriptions") ? bt_subscriptions(core, &own) : bt_home(core, &own)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
       l = own;
       printf("%d videos in %.0f ms\n", bt_list_count(l), nowMs() - t0);
       const int chip = atoi(arg(argc, argv, "--chip", "-1"));

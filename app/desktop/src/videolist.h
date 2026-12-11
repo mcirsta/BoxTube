@@ -70,6 +70,7 @@ class VideoList : public QAbstractListModel {
   QStringList shelfKinds() const { return m_shelfKinds; }
 
   Q_INVOKABLE void home();
+  Q_INVOKABLE void subscriptions();   // the signed-in account's subscriptions feed
   Q_INVOKABLE void search(const QString& query);
   Q_INVOKABLE void openChip(int index);   // the videos of one topic chip (from the home page's chips)
   Q_INVOKABLE void loadMore();   // the next page, appended; nothing while busy or at the end
@@ -83,7 +84,7 @@ class VideoList : public QAbstractListModel {
   void changed();
 
  private:
-  void start(int kind, const QString& query, int chip = -1);   // 0 home, 1 search, 2 more, 3 chip
+  void start(int kind, const QString& query, int chip = -1);   // 0 home, 1 search, 2 more, 3 chip, 4 subscriptions
   void take(std::shared_ptr<void> owner, const bt_list* l, bool append, const QString& error);
   QVector<Video> m_items;
   std::shared_ptr<void> m_owner;   // holds m_last

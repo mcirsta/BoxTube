@@ -38,7 +38,8 @@ int main(int argc, char* argv[]) {
 
   const QString root = findRoot();
   if (root.isEmpty()) qFatal("cannot find the BoxTube scripts (core/js) above %s", qPrintable(QCoreApplication::applicationDirPath()));
-  const QString data = root + "/build/btdata";
+  // Session, account and caches; BOXTUBE_DATA points elsewhere (a second, logged-out profile for testing).
+  const QString data = qEnvironmentVariableIsEmpty("BOXTUBE_DATA") ? root + "/build/btdata" : qEnvironmentVariable("BOXTUBE_DATA");
   const QByteArray rootU = QDir::toNativeSeparators(root).toUtf8(), dataU = QDir::toNativeSeparators(data).toUtf8();
   bt_config cfg{};
   cfg.root_dir = rootU.constData(); cfg.data_dir = dataU.constData(); cfg.log = coreLog;

@@ -10,6 +10,7 @@ QtObject {
     readonly property color hover: "#e5e5e5"
     readonly property color border: "#d3d3d3"
     readonly property color progress: "#ff0033"
+    readonly property color link: "#065fd4"
     readonly property int headerHeight: 56
     readonly property int relatedWidth: 402
 

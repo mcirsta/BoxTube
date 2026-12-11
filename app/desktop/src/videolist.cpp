@@ -43,6 +43,7 @@ QHash<int, QByteArray> VideoList::roleNames() const {
 }
 
 void VideoList::home() { start(0, QString()); }
+void VideoList::subscriptions() { start(4, QString()); }
 void VideoList::search(const QString& query) { const QString q = query.trimmed(); if (!q.isEmpty()) start(1, q); }
 void VideoList::openChip(int index) {
   if (!m_chipList || index < 0 || index >= m_chips.size()) return;
@@ -70,6 +71,7 @@ void VideoList::reset(std::shared_ptr<void> owner, const bt_list* first, const Q
 void VideoList::start(int kind, const QString& query, int chip) {
   const int ticket = ++m_ticket;
   if (kind != 2) { beginResetModel(); m_items.clear(); endResetModel(); m_owner.reset(); m_last = nullptr; m_message.clear(); }
+  if (kind == 0) { m_chipOwner.reset(); m_chipList = nullptr; m_chips.clear(); m_selectedChip = -1; }   // the signed-in home has none
   m_busy = true; m_error.clear();
   emit changed();
   QPointer<VideoList> self(this);
@@ -80,7 +82,7 @@ void VideoList::start(int kind, const QString& query, int chip) {
   const bt_list* from = fromChips ? m_chipList : m_last;
   std::thread([self, ticket, kind, q, keep, keepChips, from, chip] {
     bt_list* l = nullptr;
-    const int rc = kind == 0 ? bt_home(MpvItem::core(), &l) : kind == 1 ? bt_search(MpvItem::core(), q.constData(), &l)
+    const int rc = kind == 0 ? bt_home(MpvItem::core(), &l) : kind == 4 ? bt_subscriptions(MpvItem::core(), &l) : kind == 1 ? bt_search(MpvItem::core(), q.constData(), &l)
                  : kind == 3 ? bt_list_chip_open(MpvItem::core(), from, chip, &l) : bt_list_more(MpvItem::core(), from, &l);
     const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
     std::shared_ptr<void> owner(l, [](void* p) { bt_list_free((bt_list*)p); });

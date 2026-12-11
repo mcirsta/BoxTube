@@ -75,7 +75,7 @@
     var r = B.http("POST", "https://www.youtube.com/youtubei/v1/" + ep + "?prettyPrint=false", {
       "content-type": "application/json", "user-agent": B.UA_WEB, origin: "https://www.youtube.com", "x-youtube-client-name": "1",
       "x-youtube-client-version": S.web.version, "x-goog-visitor-id": S.visitorData, cookie: B.cookieHeader(S.jar) }, JSON.stringify(body));
-    if (r.status !== 200) throw new Error(ep + " request HTTP " + r.status);
+    if (r.status !== 200) throw new Error(ep + " request HTTP " + r.status + B.why(r));
     for (var i = 0; i < r.cookies.length; i++) { var m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]); if (m) S.jar[m[1]] = m[2]; }
     var j = JSON.parse(r.body);
     if (!S.visitorData && j.responseContext && j.responseContext.visitorData) S.visitorData = j.responseContext.visitorData;

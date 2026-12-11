@@ -21,12 +21,20 @@
   };
   var VARIANTS = { main: "player_ias.vflset/en_US/base.js", tcl: "player_ias_tcl.vflset/en_US/base.js", tv: "tv-player-ias.vflset/tv-player-ias.js" };
   var S = null;
+  // "Bearer <token>" when an account is in use (account.js). YouTube's API accepts it from the full TV client
+  // (TVHTML5, client name 7) only; WEB, MWEB and TVHTML5_SIMPLY answer 400 INVALID_ARGUMENT (2026-12-12), so those
+  // requests stay logged out.
+  var auth = "";
 
   function http(method, url, headers, body) {
     var h = "", k;
+    if (auth && url.indexOf("https://www.youtube.com/youtubei/") === 0 && headers["x-youtube-client-name"] === "7") headers = Object.assign({ authorization: auth }, headers);
     for (k in headers) if (headers[k] != null && headers[k] !== "") h += k + ": " + headers[k] + "\n";
     var meta = __host_http(method, url, h, body || "").split("\n");
     return { status: +meta[0], cookies: meta.slice(1), body: __host_http_body() };
+  }
+  function why(r) {   // YouTube's reason for a refused API request, when it gives one
+    try { var e = JSON.parse(r.body).error; return e ? " (" + (e.status ? e.status + ": " : "") + e.message + ")" : ""; } catch (x) { return ""; }
   }
   function cookieHeader(jar) { var a = [], k; for (k in jar) a.push(k + "=" + jar[k]); return a.join("; "); }
   function dec(s) { try { return decodeURIComponent(s.replace(/\+/g, " ")); } catch (e) { return s; } }
@@ -123,11 +131,11 @@
     return lines.join("\n");
   };
 
-  g.bt_state = function () { var o = { visitorData: S.visitorData, jar: S.jar }; if (S.web) o.web = S.web; return JSON.stringify(o); };
+  g.bt_state = function () { var o = { visitorData: S.visitorData, jar: S.jar }; if (S.web) o.web = S.web; if (S.tv) o.tv = S.tv; return JSON.stringify(o); };
 
   // Shared with web.js.
-  g.__bt = { http: http, cookieHeader: cookieHeader, clean: clean, UA_WEB: UA_WEB,
-    session: function (saved) { S = { C: CLIENTS.tv_simply, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "", web: saved && saved.web ? saved.web : null }; return S; },
+  g.__bt = { http: http, why: why, cookieHeader: cookieHeader, clean: clean, UA_WEB: UA_WEB, setAuth: function (a) { auth = a || ""; },
+    session: function (saved) { S = { C: CLIENTS.tv_simply, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "", web: saved && saved.web ? saved.web : null, tv: saved && saved.tv ? saved.tv : null }; return S; },
     // One list line: i id title channel channelId avatar lengthSeconds duration views published thumbnail live snippet
     line: function (o) { return ["i", o.id, clean(o.title), clean(o.channel), clean(o.channelId), clean(o.avatar), o.lengthSeconds || 0, clean(o.duration), clean(o.views), clean(o.published), clean(o.thumbnail), o.live || 0, clean(o.snippet),
       o.type || 0, clean(o.playlistId), o.index == null ? -1 : o.index].join("\t"); } };   // type: 0 video, 1 Short, 2 playlist
@@ -140,7 +148,7 @@
     var r = http("POST", "https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
       "content-type": "application/json", "user-agent": C.ua, origin: "https://www.youtube.com", "x-youtube-client-name": String(C.id),
       "x-youtube-client-version": C.version, "x-goog-visitor-id": S.visitorData, cookie: cookieHeader(S.jar) }, JSON.stringify(body));
-    if (r.status !== 200) throw new Error("player request HTTP " + r.status);
+    if (r.status !== 200) throw new Error("player request HTTP " + r.status + why(r));
     var pr = JSON.parse(r.body), ps = pr.playabilityStatus || {};
     if (ps.status !== "OK") throw new Error("not playable: " + ps.status + (ps.reason ? " (" + ps.reason + ")" : ""));
     var sd = pr.streamingData || {};

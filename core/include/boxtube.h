@@ -109,7 +109,10 @@ typedef struct bt_item {
 } bt_item;
 typedef struct bt_list bt_list;
 int bt_search(bt_core* c, const char* query, bt_list** out);   /* 0 on success */
+/* The home page: while signed in, the account's own (from the TV client, as titled shelves, without topic chips). */
 int bt_home(bt_core* c, bt_list** out);
+/* The signed-in account's subscriptions feed (newest videos of the channels it follows); fails when logged out. */
+int bt_subscriptions(bt_core* c, bt_list** out);
 int bt_list_count(const bt_list* l);
 /* The page's own message when it has no videos ("Try searching to get started\nStart watching videos ..."), else "". */
 const char* bt_list_message(const bt_list* l);
@@ -184,6 +187,25 @@ void bt_page_free(bt_page* p);
    Returns 0 on success; *data is freed with bt_free. */
 int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size);
 void bt_free(void* p);
+
+/* Signing in to a YouTube account (opt-in; logged out is the default). The TV app's way: show the code and the
+   address from bt_signin_start, the person enters the code there in their own browser, and bt_signin_poll (every
+   bt_signin_interval seconds) returns 0 once they have approved it. The account is then saved in the data directory
+   (encrypted for the user on Windows) and every later call is made with it. bt_signin_poll: 0 signed in, 2 still
+   waiting, 1 declined, expired or failed (bt_last_error). */
+typedef struct bt_signin bt_signin;
+int bt_signin_start(bt_core* c, bt_signin** out);
+const char* bt_signin_code(const bt_signin* s);
+const char* bt_signin_url(const bt_signin* s);
+int bt_signin_interval(const bt_signin* s);
+int bt_signin_poll(bt_core* c, bt_signin* s);
+void bt_signin_free(bt_signin* s);
+/* 1 when an account is saved. */
+int bt_signed_in(bt_core* c);
+/* The account's name, handle and picture URL (asks YouTube). The strings stay valid until the next account call. */
+int bt_account_info(bt_core* c, const char** name, const char** handle, const char** photo);
+/* Revokes the account's token at Google and deletes the saved account; later calls are logged out again. */
+int bt_signout(bt_core* c);
 
 #ifdef __cplusplus
 }

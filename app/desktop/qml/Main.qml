@@ -4,11 +4,12 @@ import QtQuick.Layouts
 import BoxTube
 
 // youtube.com's pages in a native window: home, search results, watch, channel, playlist and Shorts pages. Lists come
-// from the web client, logged out.
+// from the web client, logged out; signed in (opt-in, AccountButton), the home page and the Subscriptions page are
+// the account's own, from the TV client.
 ApplicationWindow {
     id: window
     property string initialLink
-    property string page: "home"   // home | search | watch | channel | playlist | shorts
+    property string page: "home"   // home | search | watch | channel | playlist | shorts | subscriptions
     property var history: []
     width: 1400
     height: 900
@@ -16,7 +17,8 @@ ApplicationWindow {
     color: Theme.background
     title: page === "watch" && watchPage.title ? watchPage.title + " - BoxTube"
          : page === "channel" && channelPage.title ? channelPage.title + " - BoxTube"
-         : page === "playlist" && playlistPage.title ? playlistPage.title + " - BoxTube" : "BoxTube"
+         : page === "playlist" && playlistPage.title ? playlistPage.title + " - BoxTube"
+         : page === "subscriptions" ? "Subscriptions - BoxTube" : "BoxTube"
 
     function leave() {   // players stop when their page is left
         if (page === "watch") watchView.player.stop()
@@ -80,7 +82,23 @@ ApplicationWindow {
     function goHome() {
         searchBar.text = ""
         show("home")
+        grid.contentY = 0
         homeList.home()
+    }
+    function openSubscriptions() {
+        if (!Account.signedIn) return
+        show("subscriptions")
+        subsFlick.contentY = 0
+        subsList.subscriptions()
+    }
+    Connections {   // signed in or out: the home page becomes the account's, or the logged-out one again
+        target: Account
+        function onAccountChanged() {
+            if (!Account.signedIn && page === "subscriptions") { page = "home"; history = [] }
+            subsList.clear()
+            grid.contentY = 0
+            homeList.home()
+        }
     }
 
     Component.onCompleted: {
@@ -90,6 +108,7 @@ ApplicationWindow {
 
     VideoList { id: homeList }
     VideoList { id: searchList }
+    VideoList { id: subsList }
     WatchPage { id: watchPage }
     ChannelPage { id: channelPage }
     PlaylistPage { id: playlistPage }
@@ -97,7 +116,7 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Back, "Alt+Left"]; onActivated: back() }
     // page up / down as in a browser
     function scrollPage(d) {
-        const f = [grid, searchFlick, watchView.flick, channelView.flick, playlistView.flick][["home", "search", "watch", "channel", "playlist"].indexOf(page)]
+        const f = [grid, searchFlick, watchView.flick, channelView.flick, playlistView.flick, null, subsFlick][["home", "search", "watch", "channel", "playlist", "shorts", "subscriptions"].indexOf(page)]
         if (!f) return
         f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, f.contentY + d * f.height * 0.9))
     }
@@ -150,7 +169,21 @@ ApplicationWindow {
                 onSubmitted: text => submit(text)
             }
             Item { Layout.fillWidth: true }
-            Item { Layout.preferredWidth: 120 }
+            AbstractButton {   // signed in: the subscriptions feed
+                id: subsButton
+                visible: Account.signedIn
+                Layout.preferredHeight: 36
+                leftPadding: 14
+                rightPadding: 14
+                hoverEnabled: true
+                onClicked: openSubscriptions()
+                background: Rectangle { radius: 18; color: window.page === "subscriptions" ? Theme.tint : subsButton.hovered ? Theme.hover : "transparent" }
+                contentItem: Label { text: "Subscriptions"; color: Theme.text; font.pixelSize: 14; font.weight: Font.Medium; verticalAlignment: Text.AlignVCenter }
+            }
+            AccountButton {
+                Layout.preferredWidth: Math.max(implicitWidth, 32)
+                onOpenSubscriptions: window.openSubscriptions()
+            }
         }
     }
 
@@ -164,7 +197,7 @@ ApplicationWindow {
 
     StackLayout {
         anchors.fill: parent
-        currentIndex: ["home", "search", "watch", "channel", "playlist", "shorts"].indexOf(window.page)
+        currentIndex: ["home", "search", "watch", "channel", "playlist", "shorts", "subscriptions"].indexOf(window.page)
 
         // ---- home: topic chips over the video grid, or the page's own message ("Try searching to get started"
         //      until this visitor has watched something)
@@ -322,6 +355,51 @@ ApplicationWindow {
         ShortsView {
             id: shortsView
             onOpenChannel: id => window.openChannel(id)
+        }
+
+        // ---- subscriptions: the account's feed, newest first, as a grid
+        Item {
+            Flickable {
+                id: subsFlick
+                anchors.fill: parent
+                contentWidth: width
+                contentHeight: subsSections.implicitHeight + 96
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
+                onContentYChanged: if (contentY + height > contentHeight - 800) subsList.loadMore()
+                Label {
+                    x: 24
+                    y: 20
+                    text: "Latest"
+                    color: Theme.text
+                    font.pixelSize: 20
+                    font.weight: Font.Bold
+                }
+                Sections {
+                    id: subsSections
+                    x: 24
+                    y: 64
+                    width: subsFlick.width - 48
+                    list: subsList
+                    onOpen: (id, list, index) => window.openIn(id, list, index)
+                    onOpenChannel: id => window.openChannel(id)
+                    onOpenPlaylist: id => window.openPlaylist(id)
+                    onOpenShorts: (ids, at) => window.openShorts(ids, at)
+                }
+                BusyIndicator {
+                    x: (subsFlick.width - width) / 2
+                    y: subsSections.y + subsSections.implicitHeight + 8
+                    running: subsList.busy && subsList.count > 0
+                }
+            }
+            BusyIndicator { anchors.centerIn: parent; running: subsList.busy && subsList.count === 0 }
+            Label {
+                anchors.centerIn: parent
+                visible: !subsList.busy && subsList.count === 0 && subsList.error.length > 0
+                text: subsList.error
+                color: Theme.secondary
+            }
         }
     }
 }

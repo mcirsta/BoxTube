@@ -134,3 +134,72 @@ A cube with a play sign on its face, chosen from four drafts. The source is `app
 - Windows: `app/desktop/boxtube.rc` puts the .ico into boxtube.exe (Explorer, shortcuts). `main.cpp` sets the window icon from the PNGs, which the title bar, taskbar and Alt+Tab use. Checked: the .exe's icon, and the window's 24 px and 48 px icons read back with `WM_GETICON`.
 - The header shows the logo before the name.
 - Linux: `app/icons/boxtube.desktop` and the hicolor PNGs and SVG, installed by `cmake --install`; `setDesktopFileName("boxtube")` ties the window to the menu entry. Not built on Linux yet.
+
+## Cost against Chrome with youtube.com (2026-12-11)
+
+`scripts/bench/compare.ps1 -Client boxtube|chrome|chrome-h264 -Page watch|home` sums CPU time, private bytes, working set, GPU engine use and GPU memory over the client's whole process tree, with both windows at 1600x1000. Chrome is a separate instance with a fresh profile (`scripts/bench/chrome-yt.mjs`, DevTools pipe), asked for 1080p; `chrome-h264` hides VP9 and AV1 from the page as h264ify does. Both ran muted (Chrome `--mute-audio`, BoxTube's mpv `mute`); muting is no longer used, because the user then lost the sound of their own Chromium streams. Video aqz-KE-bpKQ (1080p60). This PC: Xeon E5-2697A v4 (32 threads), Radeon RX 550 (hardware H.264, no VP9 or AV1), 2560x1440. Raw lines: `results/2026-12-11/bench-desktop.jsonl`.
+
+| | CPU (% of one core) | Private MB | Working set MB | GPU 3D % | GPU video decode % | GPU memory MB | Processes |
+|---|---|---|---|---|---|---|---|
+| BoxTube, playing H.264 1080p60 (2 runs of 60 s) | 15.2-15.6 | 729 | 391-397 | 32-50 | 16-17 | 244-250 | 1 |
+| Chrome, playing AV1 1080p60 in software (15 s, 56 frames/s, 2 dropped) | 142 | 810 | 1091 | 26 | 0 | 117 | 15 |
+| Chrome, H.264 1080p60 | no valid run | 756-787 | 953-1024 | | 10-24 | 132-157 | 11-15 |
+| BoxTube, home page (45 s) | 0.0 | 286 | 172 | 0 | 0 | 157 | 1 |
+| Chrome, home page (45 s) | 4.6 | 537 | 793 | 0.1 | 0 | 95 | 18 |
+
+- Chrome's working set is summed over its processes and counts shared pages more than once; private bytes do not.
+- Chrome picks AV1 here and decodes it in software (the GPU has no AV1 decoder); BoxTube's choice is hardware H.264.
+- Only one Chrome playback run is valid. In the others YouTube stalled the automated Chrome (up to 80 s of buffering) or stopped it after 20-40 s with "Something went wrong. Refresh or try again later", so their CPU averages cover partly idle time and are left out; the memory figures were taken while the page was loaded and are kept. The runs were not repeated further to keep the request volume low. BoxTube played through every run.
+- Open: BoxTube's private memory rises by about 440 MB from the home page to playback, and was 521-542 MB in the first player measurement (above); it uses more GPU 3D time and GPU memory than Chrome does for the same picture.
+
+## Memory while playing (2026-12-12)
+
+`scripts/bench/memmap.ps1 -Id <pid>` lists a process's committed memory by kind and its largest private allocations. BoxTube playing aqz-KE-bpKQ (H.264 1080p60, d3d11va) after 35 s, against the home page:
+
+| | Private | Working set | Write-combined (graphics driver) | 15.81 MB heap chunks | Other private |
+|---|---|---|---|---|---|
+| Home page | 296 MB | 179 MB | 128 MB | 2 | about 136 MB |
+| Playing | 716 MB | 388 MB | 350 MB | 14 (221 MB) | 118 MB |
+
+- Write-combined blocks (protection 0x404, 32 MB chunks) are the graphics driver's allocations: buffers the CPU fills and the GPU reads. The 15.81 MB read-write chunks are heap segments; part of them is mpv's demuxer cache. Our own code (pages, core, thumbnails) is in "other private" and does not grow with playback.
+- 363 MB of mapped files: 146 font files (353 MB) that DirectWrite maps when Qt registers every installed family at start-up (the CJK fonts are simply the largest). They are read-only file views, shared and outside the commit charge, and only 6 MB of them is resident (`memmap.ps1` counts resident pages with `QueryWorkingSetEx`). Nothing to fix.
+
+Settings tried one at a time (a temporary `BT_MPV_OPTS` hook in a local build, not committed), private / working set / write-combined in MB:
+
+| mpv setting | Private | Working set | Write-combined | Chunks |
+|---|---|---|---|---|
+| none (64 MiB ahead, 16 MiB behind) | 716 | 388 | 350 | 14 |
+| `demuxer-max-bytes=8MiB`, `demuxer-max-back-bytes=1MiB` | 603 | 286 | 340 | 8 |
+| `demuxer-max-bytes=16MiB`, `demuxer-max-back-bytes=4MiB` | 623 | 306 | 341 | 9 |
+| `profile=fast` | 640 | 379 | 282 | 14 |
+| `profile=fast` and the 8 MiB / 1 MiB cache | 540 | 284 | 278 | 7 |
+| `hwdec=no` (software decoding) | 653 | 501 | 182 | 19 |
+| `hwdec=d3d11va-copy` | 715 | 405 | 335 | 14 |
+| `fbo-format=rgba8` / `hwdec-extra-frames=0` / `vd-lavc-threads=1` | 670 / 666 / 690 | 376 / 373 / 376 | 316 / 314 / 335 | 14 |
+
+Differences of 20-50 MB are within run-to-run noise. With `compare.ps1` (45 s each, mpv `volume=0`), `profile=fast` plus the small cache kept GPU 3D use at about 30% (31.5 against 30.2) and CPU at 14-18% of a core, and lowered GPU memory from 240 to 179 MB. The GPU 3D load therefore does not come from mpv's scalers. Hardware decoding itself costs about 170 MB of write-combined driver memory, which mpv's options do not change.
+
+## How much of the video cost is Qt's (2026-12-12)
+
+The standalone `mpv.exe` of the build played the same stream without Qt: the first 40 MB of itag 299 (H.264 1080p60) saved with `btcli aqz-KE-bpKQ --itag 299 --mb 40 --out build/work/bbb-299.mp4`, looped, in a 1126x663 window (the size of BoxTube's player in a 1600x1000 window), sound off with mpv's `volume=0`; `compare.ps1 -Client mpv`, 45 s each.
+
+| | CPU (% of one core) | GPU 3D % | GPU video decode % | Private MB | GPU memory MB |
+|---|---|---|---|---|---|
+| BoxTube (Qt + libmpv render API, `vo=gpu` renderer) | 14-18 | 30-31 | 16-22 | 706 | 240 |
+| mpv `--vo=gpu --gpu-api=d3d11 --hwdec=d3d11va` | 7.6 | 29.5 | 15.8 | 274 | 153 |
+| mpv `--vo=gpu-next` (same options) | 7.0 | 24.4 | 17.2 | 268 | 146 |
+| mpv `--vo=gpu --profile=fast` | 6.3 | 28.4 | 25.9 | 196 | 83 |
+| mpv `--vo=gpu --gpu-api=opengl --hwdec=auto` | 49.1 | 27.2 | 16.9 | 434 | 189 |
+
+- Qt adds about 1-2 points of GPU 3D load: the load is mpv drawing the video. The newer `gpu-next` renderer is about 5 points lower.
+- BoxTube costs 6-10 points more CPU than mpv on a local file. That covers Qt's scene graph and the streaming itself (the core's downloads through `bt://`, which a local file does not need).
+- OpenGL on Windows: mpv found no way to hand D3D11 decoder frames to OpenGL here ("Could not create device") and fell back to `d3d11va-copy`, every frame copied to memory and uploaded again: six times the CPU and 160 MB more private memory, the same GPU 3D load. Qt's OpenGL backend (`QSG_RHI_BACKEND=opengl`) gets the same copy, which is what the first player version measured (606 MB private). On Windows, Direct3D 11 stays. OpenGL (EGL with VA-API or V4L2 zero-copy) remains the path for Linux and the TV client.
+- GPU utilisation percentages are read at whatever clock the card runs at; a lightly loaded card clocks down, so 30% is not 30% of its full capacity.
+
+## Account in the desktop app (2026-12-12)
+
+- `Account` (`src/account.cpp`, a QML singleton): `signIn()` asks the core for a code and polls on a worker thread until the person approves it (a stop flag ends the wait on Cancel); `signOut()`; `name`, `handle`, `photo` from `bt_account_info`. `accountChanged` reloads the home page.
+- Header, `qml/AccountButton.qml`: logged out a "Sign in" button that opens a panel with google.com/device and the code (both selectable for copying); signed in the account's picture with a menu (name and address, Subscriptions, Sign out), and a Subscriptions button beside it.
+- Subscriptions page: `VideoList::subscriptions()` (`bt_subscriptions`), the feed as one grid with endless scrolling. Home page while signed in: the account's TV home, as titled shelves (Recommended, Recently uploaded, topics), with no topic chips.
+- `BOXTUBE_DATA` points the app at another data folder; used to check the logged-out header and the sign-in panel (one code requested, then cancelled) without signing the real profile out.
+- Checked in the app: signed-in home with shelves, Subscriptions page, account menu, logged-out "Sign in", sign-in panel and Cancel. Not checked: approving a code from the app itself (the core's sign-in was approved through `btcli`), and Sign out (it would revoke the token in use).
