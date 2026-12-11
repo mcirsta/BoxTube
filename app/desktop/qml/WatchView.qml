@@ -102,21 +102,21 @@ Item {
                         width: Math.min(implicitWidth, parent.width - 40)
                         horizontalAlignment: Text.AlignHCenter
                     }
-                    MouseArea {
-                        id: pointer
+                    MouseArea {   // a click on the picture pauses or resumes
                         anchors.fill: parent
-                        hoverEnabled: true
                         onClicked: player.togglePause()
-                        onPositionChanged: idle.restart()
-                        onEntered: idle.restart()
                     }
+                    // The pointer over the player, the controls included: a MouseArea's hover would pass to the
+                    // buttons under the pointer, hide the controls, get it back and show them again (a blinking bar).
+                    // The bar stays while the pointer rests on it (its lowest 110 pixels).
+                    HoverHandler { id: pointer; onPointChanged: idle.restart() }
                     Timer { id: idle; interval: 2500 }
 
                     // controls over the picture: shown while the pointer moves over it or when paused
                     Item {
                         id: controls
                         anchors.fill: parent
-                        readonly property bool shown: player.paused || (pointer.containsMouse && idle.running) || seekBar.pressed || volume.pressed
+                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - 110)) || seekBar.pressed || volume.pressed
                         opacity: shown ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 150 } }
