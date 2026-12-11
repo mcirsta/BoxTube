@@ -135,7 +135,8 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start) {
   p->seq = ++m_seq;
   { std::lock_guard<std::mutex> lk(m_lock); m_current = p; }
   const QString title = QString::fromUtf8(bt_video_field(p->video, "title"));
-  if (title != m_title) { m_title = title; emit titleChanged(); }
+  m_title = title; m_channel = QString::fromUtf8(bt_video_field(p->video, "author"));
+  emit titleChanged();
   const bt_format* vf = bt_video_format(p->video, p->videoIndex);
   const bt_format* af = p->audioIndex >= 0 ? bt_video_format(p->video, p->audioIndex) : nullptr;
   m_streamInfo = QStringLiteral("%1 %2%3").arg(QString::fromUtf8(vf->quality), QString::fromUtf8(vf->codecs),
@@ -147,6 +148,7 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start) {
   const QByteArray url = base + "/v";
   const char* cmd[] = {"loadfile", url.constData(), "replace", nullptr};
   mpv_command(m_mpv, cmd);
+  mpv_set_property_string(m_mpv, "pause", "no");
   setStatus(tr("Loading"));
 }
 
@@ -166,6 +168,23 @@ int MpvItem::openStream(void* user, char* uri, mpv_stream_cb_info* info) {
   info->cookie = new Cookie{p, s};
   info->read_fn = readFn; info->seek_fn = seekFn; info->size_fn = sizeFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;
   return 0;
+}
+
+void MpvItem::stop() {
+  ++m_resolving;   // a resolve still running is dropped when it ends
+  setBusy(false);
+  const char* cmd[] = {"stop", nullptr};
+  mpv_command(m_mpv, cmd);
+  { std::lock_guard<std::mutex> lk(m_lock); m_current.reset(); }
+  m_title.clear(); m_channel.clear(); emit titleChanged();
+  m_streamInfo.clear(); emit streamInfoChanged();
+  setStatus(QString());
+}
+
+bool MpvItem::isLink(const QString& text) const {
+  QString id; double start = 0;
+  const QString s = text.trimmed();
+  return (s.contains(QLatin1String("youtube.com/")) || s.contains(QLatin1String("youtu.be/"))) && parseLink(s, id, start);
 }
 
 void MpvItem::togglePause() {

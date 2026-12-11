@@ -601,3 +601,74 @@ void bt_stream_close(bt_stream* s) {
 }
 
 }  // extern "C"
+
+// ---------------------------------------------------------------- video lists and pictures
+struct ItemRec { std::string id, title, channel, duration, views, published, thumbnail; bt_item it{}; };
+struct bt_list { std::vector<ItemRec> items; };
+
+static int runList(bt_core* c, const char* kind, const std::string& arg, bt_list** out) {
+  if (!c || !out) return 1;
+  *out = nullptr; t_err.clear();
+  std::lock_guard<std::recursive_mutex> lock(c->mu);
+  Runtime rt; std::string v;
+  if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
+  const std::string sessFile = c->data + "/session-tv_simply.json";   // the playback session: same visitor and cookies
+  std::string saved; host_read(sessFile, saved);
+  if (!rt.run("bt_list(" + jstr(kind) + "," + jstr(arg) + "," + jstr(saved) + ")", v)) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
+  std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
+  bt_list* l = new bt_list();
+  for (const std::string& line : split(v, '\n')) {
+    std::vector<std::string> p = split(line, '\t');
+    if (p.size() < 10 || p[0] != "i") continue;
+    ItemRec r; r.id = p[1]; r.title = p[2]; r.channel = p[3]; r.duration = p[5]; r.views = p[6]; r.published = p[7]; r.thumbnail = p[8];
+    r.it.length_seconds = atoi(p[4].c_str()); r.it.live = atoi(p[9].c_str());
+    l->items.push_back(std::move(r));
+  }
+  for (ItemRec& r : l->items) {
+    r.it.id = r.id.c_str(); r.it.title = r.title.c_str(); r.it.channel = r.channel.c_str(); r.it.duration = r.duration.c_str();
+    r.it.views = r.views.c_str(); r.it.published = r.published.c_str(); r.it.thumbnail = r.thumbnail.c_str();
+  }
+  *out = l;
+  return 0;
+}
+
+static bool imageHost(const std::string& url) {
+  const std::string p = "https://";
+  if (url.compare(0, p.size(), p) != 0) return false;
+  const size_t end = url.find_first_of("/?#", p.size());
+  const std::string host = url.substr(p.size(), end == std::string::npos ? std::string::npos : end - p.size());
+  const std::string g = ".ggpht.com";
+  return host == "i.ytimg.com" || (host.size() > g.size() && host.compare(host.size() - g.size(), g.size(), g) == 0);
+}
+
+extern "C" {
+
+int bt_search(bt_core* c, const char* query, bt_list** out) {
+  if (!query || !*query) { t_err = "empty search"; return 1; }
+  return runList(c, "search", query, out);
+}
+int bt_home(bt_core* c, bt_list** out) { return runList(c, "home", "", out); }
+int bt_list_count(const bt_list* l) { return l ? (int)l->items.size() : 0; }
+const bt_item* bt_list_item(const bt_list* l, int i) { return l && i >= 0 && i < (int)l->items.size() ? &l->items[i].it : nullptr; }
+void bt_list_free(bt_list* l) { delete l; }
+
+int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size) {
+  if (!c || !url || !data || !size) return 1;
+  *data = nullptr; *size = 0; t_err.clear();
+  if (!imageHost(url)) { t_err = "not a YouTube picture address"; return 1; }
+  HttpRequest rq; rq.url = url; rq.timeoutSec = 30;
+  rq.headers = {"user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"};
+  static thread_local Http http;   // one connection per thread, as in bt_fetch
+  if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
+  HttpResponse rs;
+  if (!http.perform(rq, rs)) { t_err = "picture request: " + rs.err; return 1; }
+  if (rs.status != 200 || rs.body.empty()) { t_err = "picture request: HTTP " + std::to_string(rs.status); return 1; }
+  *data = (unsigned char*)malloc(rs.body.size());
+  if (!*data) { t_err = "out of memory"; return 1; }
+  memcpy(*data, rs.body.data(), rs.body.size());
+  *size = rs.body.size();
+  return 0;
+}
+void bt_free(void* p) { free(p); }
+
+}  // extern "C"

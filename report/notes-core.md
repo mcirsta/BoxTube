@@ -108,3 +108,21 @@ drops chunks behind the position, and abandons a download the reader has seeked 
 two streams read at the same time: `bt_fetch` now uses one curl handle per thread, errors are per thread, and
 `bt_resolve` and the on-demand PO token mint are serialised on the core's mutex. Checked through the desktop app:
 playback from a link's start time, seeks to 25% and 90% of a 10:34 video.
+## Video lists: search and home (2026-12-11)
+
+`bt_search`, `bt_home` and `bt_image`. Lists come from tv_simply, in the same logged-out session as playback
+(`session-tv_simply.json`). Probe of the clients on one query and the home page (logged out, six requests, raw
+responses not kept):
+
+| Client | Search | Home | Next page |
+|---|---|---|---|
+| tv_simply (TVHTML5_SIMPLY) | 48 KB, 16-20 videos | 52 KB, 24 videos | none |
+| TVHTML5 | 989 KB, 16 videos + 85 Shorts | empty | yes |
+| WEB | 1.1 MB, 17 videos + ads | empty when logged out | yes |
+| MWEB | 185 KB, 16 videos + 8 Shorts | not tried | yes |
+
+tv_simply is the smallest and the only one with a logged-out home page, so lists use it; one page only. MWEB is the
+candidate if more search pages are wanted. The home page follows the connection's region. Thumbnails: the widest
+16:9 picture up to 480 pixels wide (about 30 KB), fetched through the core; only i.ytimg.com and *.ggpht.com.
+Checked with `btcli search <query> --thumb` and `btcli home` (645 and 724 ms) and in the desktop app (home grid,
+search, opening a result).

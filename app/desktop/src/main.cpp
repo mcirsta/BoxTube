@@ -7,6 +7,7 @@
 #include <QStandardPaths>
 #include <clocale>
 #include "boxtube.h"
+#include "videolist.h"
 
 extern bt_core* g_btCore;
 
@@ -38,6 +39,7 @@ int main(int argc, char* argv[]) {
   if (!g_btCore) qFatal("cannot open the BoxTube core");
 
   QQmlApplicationEngine engine;
+  engine.addImageProvider("bt", new ThumbnailProvider);
   const QStringList args = app.arguments();
   engine.setInitialProperties({{"initialLink", args.size() > 1 ? args.at(1) : QString()}});
   QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

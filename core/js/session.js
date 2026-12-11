@@ -8,6 +8,7 @@
 //   bt_player(sts)            -> playability status ("OK"), throws otherwise
 //   bt_challenges()           -> JS expression that solves every n / signature of this video (for re-recording a slim player)
 //   bt_formats(pot)           -> "v\tkey\tvalue" and "f\t..." lines; pot ("" for none) is added to every URL
+//   bt_list(kind, arg, saved) -> "i\t..." lines: search results or the home page (see below)
 (function (g) {
   var UA_WEB = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
   var UA_COBALT = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
@@ -68,6 +69,57 @@
     if (saved && saved.visitorData) visitorData = saved.visitorData;
     S = { C: C, key: clientKey, vid: vid, jar: jar, visitorData: visitorData, playerId: pm[1], pr: null, fmts: null, sts: 0 };
     return [pm[1], VARIANTS[C.variant], C.variant, C.ua].join("\n");
+  };
+
+  // Video lists from tv_simply: kind "search" (arg = query) or "home". One page: tv_simply sends no continuation
+  // (about 20 search results, 24 home videos). Uses and updates the same saved session as bt_boot.
+  //   -> one line per video: "i\tid\ttitle\tchannel\tlengthSeconds\tduration\tviews\tpublished\tthumbnail\tlive"
+  //      live: 0 = recorded, 1 = live now, 2 = upcoming
+  g.bt_list = function (kind, arg, savedJson) {
+    var C = CLIENTS.tv_simply, saved = null;
+    try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
+    S = { C: C, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "" };
+    var client = { clientName: C.name, clientVersion: C.version, userAgent: C.ua, hl: "en", timeZone: "UTC", utcOffsetMinutes: 0 };
+    if (S.visitorData) client.visitorData = S.visitorData;
+    var body = { context: { client: client } }, ep;
+    if (kind === "search") { ep = "search"; body.query = String(arg); }
+    else if (kind === "home") { ep = "browse"; body.browseId = "default"; }
+    else throw new Error("unknown list " + kind);
+    var r = http("POST", "https://www.youtube.com/youtubei/v1/" + ep + "?prettyPrint=false", {
+      "content-type": "application/json", "user-agent": C.ua, origin: "https://www.youtube.com", "x-youtube-client-name": String(C.id),
+      "x-youtube-client-version": C.version, "x-goog-visitor-id": S.visitorData, cookie: cookieHeader(S.jar) }, JSON.stringify(body));
+    if (r.status !== 200) throw new Error(ep + " request HTTP " + r.status);
+    for (var i = 0; i < r.cookies.length; i++) { var m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]); if (m) S.jar[m[1]] = m[2]; }
+    var j = JSON.parse(r.body);
+    if (!S.visitorData && j.responseContext && j.responseContext.visitorData) S.visitorData = j.responseContext.visitorData;
+    var lines = [], seen = {};
+    function text(t) { if (!t) return ""; if (t.simpleText != null) return t.simpleText; var s = "", k; for (k = 0; t.runs && k < t.runs.length; k++) s += t.runs[k].text; return s; }
+    function seconds(s) { var p = String(s).split(":"), n = 0, k; if (!/^\d+(:\d+)+$/.test(s)) return 0; for (k = 0; k < p.length; k++) n = n * 60 + +p[k]; return n; }
+    function thumb(v) {   // widest 16:9 picture up to 480 wide: sharp enough for a grid tile, small to download
+      var list = (v.thumbnail && v.thumbnail.thumbnails) || [], best = null, k, t;
+      for (k = 0; k < list.length; k++) { t = list[k]; if (t.width <= 480 && Math.abs(t.width / t.height - 16 / 9) < 0.1 && (!best || t.width > best.width)) best = t; }
+      return best ? best.url : "https://i.ytimg.com/vi/" + v.videoId + "/mqdefault.jpg";
+    }
+    function item(v) {
+      if (!v.videoId || seen[v.videoId]) return;
+      seen[v.videoId] = 1;
+      var live = 0, duration = text(v.lengthText), k, o;
+      for (k = 0; v.thumbnailOverlays && k < v.thumbnailOverlays.length; k++) {
+        o = v.thumbnailOverlays[k].thumbnailOverlayTimeStatusRenderer;
+        if (!o) continue;
+        if (o.style === "LIVE") live = 1; else if (o.style === "UPCOMING") live = 2;
+        if (!duration && !live) duration = text(o.text);
+      }
+      for (k = 0; v.badges && k < v.badges.length; k++) { o = v.badges[k].metadataBadgeRenderer; if (o && /LIVE/.test(o.style || "")) live = 1; }
+      lines.push(["i", v.videoId, clean(text(v.title)), clean(text(v.longBylineText) || text(v.shortBylineText)), live ? 0 : seconds(duration),
+        clean(live ? "" : duration), clean(text(v.shortViewCountText) || text(v.viewCountText)), clean(text(v.publishedTimeText)), clean(thumb(v)), live].join("\t"));
+    }
+    (function walk(o) {   // every video in page order, whatever shelves hold them
+      if (!o || typeof o !== "object") return;
+      if (Array.isArray(o)) { for (var a = 0; a < o.length; a++) walk(o[a]); return; }
+      for (var key in o) { if (key === "compactVideoRenderer" || key === "videoRenderer") item(o[key]); else walk(o[key]); }
+    })(j.contents);
+    return lines.join("\n");
   };
 
   g.bt_state = function () { return JSON.stringify({ visitorData: S.visitorData, jar: S.jar }); };

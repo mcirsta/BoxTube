@@ -17,7 +17,7 @@ static double nowMs() { return std::chrono::duration<double, std::milli>(std::ch
 static int sink(void* u, const unsigned char* p, size_t n) { return u && fwrite(p, 1, n, (FILE*)u) != n ? 1 : 0; }
 
 int main(int argc, char** argv) {
-  if (argc < 2) { fputs("usage: btcli <videoId> [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
+  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home   [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
   const std::string root = arg(argc, argv, "--root", "."), data = arg(argc, argv, "--data", "build/btdata");
   bt_config cfg{};
   cfg.root_dir = root.c_str(); cfg.data_dir = data.c_str(); cfg.ca_file = arg(argc, argv, "--ca", nullptr);
@@ -28,6 +28,25 @@ int main(int argc, char** argv) {
   if (!core) { fputs("cannot open the core\n", stderr); return 1; }
 
   double t0 = nowMs();
+  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home")) {   // video lists; --thumb also fetches the first picture
+    bt_list* l = nullptr;
+    const bool search = !strcmp(argv[1], "search");
+    if (search && argc < 3) { fputs("search needs a query\n", stderr); bt_close(core); return 2; }
+    if (search ? bt_search(core, argv[2], &l) : bt_home(core, &l)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+    printf("%d videos in %.0f ms\n", bt_list_count(l), nowMs() - t0);
+    for (int i = 0; i < bt_list_count(l); i++) {
+      const bt_item* it = bt_list_item(l, i);
+      printf("%s  %-8s %-14s %-16s %s | %s\n", it->id, it->live == 1 ? "LIVE" : it->live == 2 ? "upcoming" : it->duration, it->views, it->published, it->title, it->channel);
+    }
+    if (flag(argc, argv, "--thumb") && bt_list_count(l) > 0) {
+      unsigned char* data = nullptr; size_t size = 0; const double t1 = nowMs();
+      if (bt_image(core, bt_list_item(l, 0)->thumbnail, &data, &size)) printf("thumbnail failed: %s\n", bt_last_error(core));
+      else printf("thumbnail %s: %zu bytes in %.0f ms, starts %02x %02x %02x %02x\n", bt_list_item(l, 0)->thumbnail, size, nowMs() - t1, data[0], data[1], data[2], data[3]);
+      bt_free(data);
+    }
+    bt_list_free(l); bt_close(core);
+    return 0;
+  }
   bt_video* v = nullptr;
   if (bt_resolve(core, argv[1], arg(argc, argv, "--client", nullptr), &v)) { fprintf(stderr, "resolve failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
   double tResolve = nowMs() - t0;

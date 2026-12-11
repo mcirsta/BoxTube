@@ -23,6 +23,7 @@ class MpvItem : public QQuickItem {
   Q_OBJECT
   QML_ELEMENT
   Q_PROPERTY(QString title READ title NOTIFY titleChanged)
+  Q_PROPERTY(QString channel READ channel NOTIFY titleChanged)
   Q_PROPERTY(QString status READ status NOTIFY statusChanged)
   Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
   Q_PROPERTY(bool paused READ paused NOTIFY pausedChanged)
@@ -35,6 +36,7 @@ class MpvItem : public QQuickItem {
   ~MpvItem() override;
 
   QString title() const { return m_title; }
+  QString channel() const { return m_channel; }
   QString status() const { return m_status; }
   bool busy() const { return m_busy; }
   bool paused() const { return m_paused; }
@@ -47,6 +49,9 @@ class MpvItem : public QQuickItem {
   Q_INVOKABLE void open(const QString& linkOrId);
   Q_INVOKABLE void togglePause();
   Q_INVOKABLE void seek(double seconds);
+  Q_INVOKABLE void stop();
+  // A YouTube address with a video in it (watch?v=, youtu.be/, /shorts/, /embed/, /live/); a bare id is not one.
+  Q_INVOKABLE bool isLink(const QString& text) const;
 
   static bt_core* core();
 
@@ -73,7 +78,7 @@ class MpvItem : public QQuickItem {
   std::shared_ptr<Playing> m_current;
   int m_seq = 0, m_resolving = 0;
   DecodeCaps m_caps;
-  QString m_title, m_status, m_streamInfo;
+  QString m_title, m_channel, m_status, m_streamInfo;
   bool m_busy = false, m_paused = false;
   double m_duration = 0, m_position = 0, m_volume = 100;
 };

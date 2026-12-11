@@ -12,7 +12,7 @@ qt_standard_project_setup(REQUIRES 6.5)
 add_subdirectory(${BT_ROOT}/core ${CMAKE_BINARY_DIR}/core)
 
 qt_add_executable(boxtube WIN32
-  src/main.cpp src/mpvitem.cpp src/mpvitem.h src/formats.cpp src/formats.h src/videorenderer.cpp src/videorenderer.h)
+  src/main.cpp src/mpvitem.cpp src/mpvitem.h src/formats.cpp src/formats.h src/videorenderer.cpp src/videorenderer.h src/videolist.cpp src/videolist.h)
 qt_add_qml_module(boxtube URI BoxTube VERSION 1.0 QML_FILES qml/Main.qml)
 
 target_include_directories(boxtube PRIVATE src ${BT_ROOT}/third_party/mpv-0.42.0/include)

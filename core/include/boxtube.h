@@ -1,4 +1,5 @@
-/* BoxTube core: C API. No UI dependency. One bt_core per process for now (not thread-safe; call from one thread). */
+/* BoxTube core: C API. No UI dependency. One bt_core per process. Calls may come from any thread: script work
+   (resolve, lists) runs one call at a time, media and picture downloads run in parallel. */
 #ifndef BOXTUBE_H
 #define BOXTUBE_H
 #include <stddef.h>
@@ -66,6 +67,31 @@ long long bt_stream_seek(bt_stream* s, long long pos);            /* new positio
 long long bt_stream_size(bt_stream* s);
 void bt_stream_cancel(bt_stream* s);                                /* wakes a blocked read, which then returns -1 */
 void bt_stream_close(bt_stream* s);
+
+/* Video lists (search results, home page) from the logged-out TV session; one page each for now
+   (tv_simply sends about 20 search results and 24 home videos, without a next page). */
+typedef struct bt_item {
+  const char* id;
+  const char* title;
+  const char* channel;
+  const char* duration;    /* "7:45", "" for live and upcoming */
+  const char* views;       /* "11M views", as YouTube words it */
+  const char* published;   /* "7 years ago" */
+  const char* thumbnail;   /* 16:9 picture up to 480 pixels wide; fetch with bt_image */
+  int length_seconds;      /* 0 if unknown or live */
+  int live;                /* 0 = recorded, 1 = live now, 2 = upcoming */
+} bt_item;
+typedef struct bt_list bt_list;
+int bt_search(bt_core* c, const char* query, bt_list** out);   /* 0 on success */
+int bt_home(bt_core* c, bt_list** out);
+int bt_list_count(const bt_list* l);
+const bt_item* bt_list_item(const bt_list* l, int index);
+void bt_list_free(bt_list* l);
+
+/* Picture bytes (JPEG, WebP) for thumbnails: https://i.ytimg.com/ and https://*.ggpht.com/ only. Any thread.
+   Returns 0 on success; *data is freed with bt_free. */
+int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size);
+void bt_free(void* p);
 
 #ifdef __cplusplus
 }
