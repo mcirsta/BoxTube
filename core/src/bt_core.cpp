@@ -296,9 +296,11 @@ struct Players {
 
 // ---------------------------------------------------------------- video
 struct FormatRec { std::string mime, codecs, quality, url, lang, trackName; bt_format f{}; bool muxed = false; };
+struct CaptionRec { std::string lang, name, url; bt_caption c{}; };
 struct bt_video {
   std::vector<std::pair<std::string, std::string>> fields;
   std::vector<FormatRec> formats;
+  std::vector<CaptionRec> captions;
   double resolvedAtMs = 0;
   std::string clientKey, visitor;   // for a PO token made on demand (bt_fetch)
   std::string pot;                  // token attached to the URLs ("" = none)
@@ -322,8 +324,12 @@ static bool parseVideo(const std::string& text, bt_video& v) {
       r.f.bitrate = atoll(p[7].c_str()); r.f.content_length = atoll(p[8].c_str()); r.f.audio_sample_rate = atoi(p[9].c_str()); r.f.audio_channels = atoi(p[10].c_str());
       if (p.size() >= 17) { r.f.audio_track = atoi(p[14].c_str()); r.lang = p[15]; r.trackName = p[16]; }
       v.formats.push_back(std::move(r));
+    } else if (p.size() >= 5 && p[0] == "s") {
+      CaptionRec r; r.lang = p[1]; r.name = p[2]; r.c.automatic = atoi(p[3].c_str()); r.url = p[4];
+      v.captions.push_back(std::move(r));
     }
   }
+  for (CaptionRec& r : v.captions) { r.c.language = r.lang.c_str(); r.c.name = r.name.c_str(); r.c.url = r.url.c_str(); }
   for (FormatRec& r : v.formats) { r.f.mime = r.mime.c_str(); r.f.codecs = r.codecs.c_str(); r.f.quality = r.quality.c_str(); r.f.url = r.url.c_str(); r.f.audio_language = r.lang.c_str(); r.f.audio_track_name = r.trackName.c_str(); }
   return !v.formats.empty();
 }
@@ -475,6 +481,8 @@ void bt_video_free(bt_video* v) { delete v; }
 const char* bt_video_field(const bt_video* v, const char* name) { const std::string* s = v && name ? v->field(name) : nullptr; return s ? s->c_str() : ""; }
 int bt_video_format_count(const bt_video* v) { return v ? (int)v->formats.size() : 0; }
 const bt_format* bt_video_format(const bt_video* v, int i) { return v && i >= 0 && i < (int)v->formats.size() ? &v->formats[i].f : nullptr; }
+int bt_video_caption_count(const bt_video* v) { return v ? (int)v->captions.size() : 0; }
+const bt_caption* bt_video_caption(const bt_video* v, int i) { return v && i >= 0 && i < (int)v->captions.size() ? &v->captions[i].c : nullptr; }
 
 int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset, long long length, bt_data_cb cb, void* user, long long* got, int* http_status) {
   if (!c || !v || !f || !cb || offset < 0 || length <= 0) return 1;
@@ -946,6 +954,24 @@ int bt_channel_tab(bt_core* c, const bt_page* p, int i, bt_page** out) {
   return channelPage(c, bt_page_field(p, "channel_id") + std::string("\t") + p->tabs[i].params, out);
 }
 void bt_page_free(bt_page* p) { delete p; }
+
+int bt_caption_fetch(bt_core* c, const bt_video* v, int index, char** text, size_t* size) {
+  if (!c || !text || !size) return 1;
+  *text = nullptr; *size = 0; t_err.clear();
+  const bt_caption* cp = bt_video_caption(v, index);
+  if (!cp) { t_err = "no such subtitle track"; return 1; }
+  HttpRequest rq; rq.url = cp->url; rq.timeoutSec = 30;
+  rq.headers = {"user-agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36"};
+  static thread_local Http http;
+  if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
+  HttpResponse rs;
+  if (!http.perform(rq, rs)) { t_err = "subtitle request: " + rs.err; return 1; }
+  if (rs.status != 200 || rs.body.empty()) { t_err = "subtitle request: HTTP " + std::to_string(rs.status) + (rs.body.empty() ? " (empty)" : ""); return 1; }
+  *text = (char*)malloc(rs.body.size() + 1);
+  if (!*text) { t_err = "out of memory"; return 1; }
+  memcpy(*text, rs.body.data(), rs.body.size()); (*text)[rs.body.size()] = 0; *size = rs.body.size();
+  return 0;
+}
 
 int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size) {
   if (!c || !url || !data || !size) return 1;

@@ -9,6 +9,7 @@
 #include <QRunnable>
 #include <QSGSimpleTextureNode>
 #include <QScreen>
+#include <QLocale>
 #include <QtGlobal>
 #include <mpv/client.h>
 #include <mpv/stream_cb.h>
@@ -20,10 +21,10 @@ bt_core* MpvItem::core() { return g_btCore; }
 MpvCore::~MpvCore() { if (handle) mpv_terminate_destroy(handle); }
 
 struct Playing {
+  std::shared_ptr<bt_video> own;   // shared by the Playing of another quality or audio track of the same video
   bt_video* video = nullptr;
   int videoIndex = -1, audioIndex = -1, seq = 0;
   bool live = false;   // bt://<seq>/live: the core joins the broadcast's HLS segments (bt_live_open)
-  ~Playing() { bt_video_free(video); }
 };
 
 namespace {
@@ -126,19 +127,25 @@ void MpvItem::open(const QString& linkOrId) {
       self->setBusy(false);
       if (!v) { self->setStatus(err); return; }
       auto p = std::make_shared<Playing>();
-      p->video = v;
+      p->own.reset(v, bt_video_free); p->video = v;
       p->live = !strcmp(bt_video_field(v, "live"), "1") && *bt_video_field(v, "hls");
-      if (!p->live) chooseFormats(v, self->m_caps, p->videoIndex, p->audioIndex);
+      self->m_audioLang.clear();   // each video starts in its original language
+      if (!p->live) chooseFormats(v, self->m_caps, p->videoIndex, p->audioIndex, self->m_wantHeight, "");
+      if (!p->live && p->videoIndex < 0 && self->m_wantHeight) chooseFormats(v, self->m_caps, p->videoIndex, p->audioIndex);   // nothing that low
       if (!p->live && p->videoIndex < 0) { self->setStatus(tr("No playable video format")); return; }
       self->play(p, start);
     }, Qt::QueuedConnection);
   }).detach();
 }
 
-void MpvItem::play(std::shared_ptr<Playing> p, double start) {
-  reportStretch(false, true);
-  m_report = Report();
+void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
+  if (!same) {
+    reportStretch(false, true);
+    m_report = Report();
+    m_subText.clear(); m_subIndex = -1; ++m_subTicket;
+  }
   m_report.p = p;
+  m_fileLoaded = false;
   p->seq = ++m_seq;
   { std::lock_guard<std::mutex> lk(m_lock); m_current = p; }
   const QString title = QString::fromUtf8(bt_video_field(p->video, "title"));
@@ -155,12 +162,156 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start) {
   const QByteArray base = "bt://" + QByteArray::number(p->seq);
   if (af) mpv_set_option_string(m_mpv, "audio-files", (base + "/a").constData());
   else { const char* clr[] = {"change-list", "audio-files", "clr", "", nullptr}; mpv_command(m_mpv, clr); }   // "" would be one empty file
-  mpv_set_option_string(m_mpv, "start", start > 0 && !p->live ? QByteArray::number(start, 'f', 0).constData() : "none");
+  mpv_set_option_string(m_mpv, "start", start > 0 && !p->live ? QByteArray::number(start, 'f', 3).constData() : "none");
   const QByteArray url = base + (p->live ? "/live" : "/v");
   const char* cmd[] = {"loadfile", url.constData(), "replace", nullptr};
   mpv_command(m_mpv, cmd);
-  mpv_set_property_string(m_mpv, "pause", "no");
+  if (!same) mpv_set_property_string(m_mpv, "pause", "no");
   setStatus(tr("Loading"));
+  readTracks();
+  if (!same && m_subOn) {   // subtitles were on: again, in the language chosen, when this video has it
+    const int pick = subtitleFor(m_subLang);
+    if (pick >= 0) { setSubtitle(pick); m_subOn = true; }
+  }
+}
+
+int MpvItem::subtitleFor(const QString& lang) const {
+  std::shared_ptr<Playing> p;
+  { std::lock_guard<std::mutex> lk(const_cast<MpvItem*>(this)->m_lock); p = m_current; }
+  if (!p || lang.isEmpty()) return -1;
+  int pick = -1;
+  for (int i = 0; i < bt_video_caption_count(p->video); i++) {
+    const bt_caption* c = bt_video_caption(p->video, i);
+    if (QString::fromUtf8(c->language).section('-', 0, 0) == lang.section('-', 0, 0) && (pick < 0 || !c->automatic)) pick = i;
+  }
+  return pick;
+}
+
+void MpvItem::toggleSubtitles() {
+  if (m_subIndex >= 0) { setSubtitle(-1); return; }
+  std::shared_ptr<Playing> p;
+  { std::lock_guard<std::mutex> lk(m_lock); p = m_current; }
+  if (!p || !bt_video_caption_count(p->video)) return;
+  int pick = subtitleFor(m_subLang);
+  if (pick < 0) pick = subtitleFor(QLocale::system().uiLanguages().value(0).section('-', 0, 0));
+  for (int i = 0; pick < 0 && i < bt_video_caption_count(p->video); i++)   // the automatic track is in the spoken language
+    if (bt_video_caption(p->video, i)->automatic) pick = subtitleFor(QString::fromUtf8(bt_video_caption(p->video, i)->language));
+  if (pick < 0) pick = 0;
+  setSubtitle(pick);
+}
+
+void MpvItem::readTracks() {
+  std::shared_ptr<Playing> p;
+  { std::lock_guard<std::mutex> lk(m_lock); p = m_current; }
+  m_qualities.clear(); m_audio.clear(); m_audioIndex = -1; m_subNames.clear(); m_playingQuality.clear();
+  if (p && !p->live) {
+    QualityChoice q[24];
+    const int n = listQualities(p->video, m_caps, q, 24);
+    for (int i = 0; i < n; i++) m_qualities.push_back({q[i].height, QString::fromUtf8(q[i].label)});
+    if (const bt_format* vf = bt_video_format(p->video, p->videoIndex)) m_playingQuality = QString::fromUtf8(vf->quality);
+    const bt_format* af = bt_video_format(p->video, p->audioIndex);
+    for (int i = 0; i < bt_video_format_count(p->video); i++) {
+      const bt_format* f = bt_video_format(p->video, i);
+      if (strncmp(f->mime, "audio/", 6) || !f->audio_track || f->content_length <= 0) continue;
+      const QString lang = QString::fromUtf8(f->audio_language);
+      bool seen = false;
+      for (auto& a : m_audio) if (a.first == lang) seen = true;
+      if (seen) continue;
+      if (af && !strcmp(af->audio_language, f->audio_language)) m_audioIndex = int(m_audio.size());
+      m_audio.push_back({lang, QString::fromUtf8(*f->audio_track_name ? f->audio_track_name : f->audio_language)});
+    }
+    if (m_audio.size() < 2) { m_audio.clear(); m_audioIndex = -1; }
+  }
+  if (p) for (int i = 0; i < bt_video_caption_count(p->video); i++) m_subNames << QString::fromUtf8(bt_video_caption(p->video, i)->name);
+  emit tracksChanged();
+}
+
+QStringList MpvItem::qualities() const {
+  if (m_qualities.empty()) return {};
+  QStringList l{tr("Auto")};
+  for (auto& q : m_qualities) l << q.second;
+  return l;
+}
+int MpvItem::quality() const {
+  if (!m_wantHeight) return 0;
+  for (size_t i = 0; i < m_qualities.size(); i++) if (m_qualities[i].first <= m_wantHeight) return int(i) + 1;
+  return 0;
+}
+
+void MpvItem::reselect() {
+  std::shared_ptr<Playing> cur;
+  { std::lock_guard<std::mutex> lk(m_lock); cur = m_current; }
+  if (!cur || cur->live) return;
+  auto p = std::make_shared<Playing>();
+  p->own = cur->own; p->video = cur->video;
+  chooseFormats(p->video, m_caps, p->videoIndex, p->audioIndex, m_wantHeight, m_audioLang.toUtf8().constData());
+  if (p->videoIndex < 0) return;
+  if (p->videoIndex == cur->videoIndex && p->audioIndex == cur->audioIndex) { readTracks(); return; }
+  play(p, m_position, true);
+}
+
+void MpvItem::setQuality(int index) {
+  if (index < 0 || index > int(m_qualities.size())) return;
+  m_wantHeight = index == 0 ? 0 : m_qualities[index - 1].first;
+  reselect();
+  emit tracksChanged();
+}
+
+void MpvItem::setAudioTrack(int index) {
+  if (index < 0 || index >= int(m_audio.size())) return;
+  m_audioLang = m_audio[index].first;
+  reselect();
+}
+
+void MpvItem::setSubtitle(int index) {
+  std::shared_ptr<Playing> p;
+  { std::lock_guard<std::mutex> lk(m_lock); p = m_current; }
+  const int ticket = ++m_subTicket;
+  m_subText.clear();
+  mpv_set_property_string(m_mpv, "sid", "no");
+  const char* clr[] = {"sub-remove", nullptr};
+  mpv_command(m_mpv, clr);
+  if (!p || index < 0 || index >= bt_video_caption_count(p->video)) { m_subIndex = -1; m_subOn = false; emit tracksChanged(); return; }
+  m_subIndex = index; m_subOn = true;
+  m_subLang = QString::fromUtf8(bt_video_caption(p->video, index)->language);
+  emit tracksChanged();
+  QPointer<MpvItem> self(this);
+  std::thread([self, p, index, ticket] {
+    char* text = nullptr; size_t size = 0;
+    const int rc = bt_caption_fetch(MpvItem::core(), p->video, index, &text, &size);
+    const QByteArray vtt = rc ? QByteArray() : QByteArray(text, int(size));
+    const QString err = rc ? QString::fromUtf8(bt_last_error(MpvItem::core())) : QString();
+    bt_free(text);
+    QMetaObject::invokeMethod(qApp, [self, ticket, vtt, err] {
+      if (!self || ticket != self->m_subTicket) return;
+      if (vtt.isEmpty()) { qWarning("subtitles: %s", qPrintable(err)); self->m_subIndex = -1; emit self->tracksChanged(); return; }
+      self->m_subText = vtt;
+      if (self->m_fileLoaded) self->addSubtitle();
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
+void MpvItem::addSubtitle() {
+  if (m_subText.isEmpty()) return;
+  const QByteArray src = "memory://" + m_subText;
+  const char* cmd[] = {"sub-add", src.constData(), "select", nullptr};
+  mpv_command(m_mpv, cmd);
+}
+
+void MpvItem::setSubtitleLift(double f) {
+  if (f == m_subLift) return;
+  m_subLift = f;
+  // sub-margin-y counts in a 720-line frame; mpv keeps its own 22 at the bottom
+  const QByteArray m = QByteArray::number(22 + int(f * 720));
+  mpv_set_property_string(m_mpv, "sub-margin-y", m.constData());
+  emit speedChanged();
+}
+
+void MpvItem::setSpeed(double s) {
+  if (s < 0.25 || s > 2 || s == m_speed) return;
+  m_speed = s;
+  mpv_set_property_async(m_mpv, 0, "speed", MPV_FORMAT_DOUBLE, &s);
+  emit speedChanged();
 }
 
 int MpvItem::openStream(void* user, char* uri, mpv_stream_cb_info* info) {
@@ -198,6 +349,8 @@ void MpvItem::stop() {
   { std::lock_guard<std::mutex> lk(m_lock); m_current.reset(); }
   m_title.clear(); m_channel.clear(); emit titleChanged();
   m_streamInfo.clear(); m_live = false; emit streamInfoChanged();
+  m_subText.clear(); m_subIndex = -1; ++m_subTicket;
+  readTracks();
   setStatus(QString());
 }
 
@@ -285,7 +438,7 @@ void MpvItem::onMpvEvents() {
         }
         break;
       }
-      case MPV_EVENT_FILE_LOADED: setStatus(QString()); break;
+      case MPV_EVENT_FILE_LOADED: setStatus(QString()); m_fileLoaded = true; addSubtitle(); break;   // a new file drops added subtitles
       case MPV_EVENT_END_FILE: {
         mpv_event_end_file* e = (mpv_event_end_file*)ev->data;
         if (e->reason == MPV_END_FILE_REASON_EOF) reportStretch(false, true);

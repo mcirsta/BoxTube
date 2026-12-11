@@ -42,25 +42,46 @@ DecodeCaps probeDecodeCaps(int screenPixelHeight) {
 
 static bool starts(const char* s, const char* p) { return s && strncmp(s, p, strlen(p)) == 0; }
 
-void chooseFormats(const bt_video* v, const DecodeCaps& caps, int& videoIndex, int& audioIndex) {
+// Codec preference for a video format; 0 when this machine should not play it.
+static int videoPref(const bt_format* f, const DecodeCaps& caps) {
+  if (f->content_length <= 0 || strchr(f->codecs, ',') || f->height > caps.maxHeight) return 0;
+  // AV1 and VP9 when decoded in hardware, then H.264, then VP9 in software (up to 1080p).
+  if (starts(f->codecs, "av01")) return caps.av1Hardware ? 4 : 0;
+  if (starts(f->codecs, "vp9") || starts(f->codecs, "vp09")) return caps.vp9Hardware ? 3 : f->height <= 1080 ? 1 : 0;
+  if (starts(f->codecs, "avc1")) return 2;
+  return 0;
+}
+
+int listQualities(const bt_video* v, const DecodeCaps& caps, QualityChoice* out, int max) {
+  int n = 0;
+  for (int i = 0; i < bt_video_format_count(v); i++) {
+    const bt_format* f = bt_video_format(v, i);
+    if (!starts(f->mime, "video/") || !videoPref(f, caps)) continue;
+    int k = 0;
+    while (k < n && out[k].height != f->height) k++;
+    if (k < n) { if (f->fps > 30 && !strstr(out[k].label, "60") && f->quality[0]) out[k].label = f->quality; continue; }
+    if (n == max) continue;
+    out[n++] = {f->height, f->quality};
+  }
+  for (int a = 1; a < n; a++) for (int b = a; b > 0 && out[b].height > out[b - 1].height; b--) { QualityChoice t = out[b]; out[b] = out[b - 1]; out[b - 1] = t; }
+  return n;
+}
+
+void chooseFormats(const bt_video* v, const DecodeCaps& caps, int& videoIndex, int& audioIndex, int height, const char* audioLanguage) {
   videoIndex = audioIndex = -1;
   long long bestScore = -1, bestAudio = -1;
   const int n = bt_video_format_count(v);
-  // Videos dubbed by YouTube carry several audio tracks: the original language is played, else YouTube's default.
+  // Videos dubbed by YouTube carry several audio tracks: the one asked for, else the original, else YouTube's default.
   int bestTrack = 4;
-  for (int i = 0; i < n; i++) { const bt_format* f = bt_video_format(v, i); if (starts(f->mime, "audio/") && f->content_length > 0) { const int t = f->audio_track == 0 ? 1 : f->audio_track; if (t < bestTrack) bestTrack = t; } }
+  bool byLanguage = false;
+  for (int i = 0; i < n && audioLanguage && *audioLanguage; i++) { const bt_format* f = bt_video_format(v, i); if (starts(f->mime, "audio/") && f->content_length > 0 && !strcmp(f->audio_language, audioLanguage)) byLanguage = true; }
+  for (int i = 0; i < n && !byLanguage; i++) { const bt_format* f = bt_video_format(v, i); if (starts(f->mime, "audio/") && f->content_length > 0) { const int t = f->audio_track == 0 ? 1 : f->audio_track; if (t < bestTrack) bestTrack = t; } }
   for (int i = 0; i < n; i++) {
     const bt_format* f = bt_video_format(v, i);
     if (f->content_length <= 0) continue;   // the combined 360p file has no size; the streams need one
     if (starts(f->mime, "video/")) {
-      if (strchr(f->codecs, ',')) continue;  // combined audio+video
-      if (f->height > caps.maxHeight) continue;
-      // Codec preference: AV1 and VP9 when decoded in hardware, then H.264, then VP9 in software (up to 1080p).
-      int pref;
-      if (starts(f->codecs, "av01")) { if (!caps.av1Hardware) continue; pref = 4; }
-      else if (starts(f->codecs, "vp9") || starts(f->codecs, "vp09")) { if (caps.vp9Hardware) pref = 3; else if (f->height <= 1080) pref = 1; else continue; }
-      else if (starts(f->codecs, "avc1")) pref = 2;
-      else continue;
+      const int pref = videoPref(f, caps);
+      if (!pref || (height > 0 && f->height > height)) continue;
       const long long score = (long long)f->height * 1000000 + (long long)f->fps * 1000 + pref;
       if (score > bestScore) { bestScore = score; videoIndex = i; }
     } else if (starts(f->mime, "audio/")) {
@@ -70,7 +91,7 @@ void chooseFormats(const bt_video* v, const DecodeCaps& caps, int& videoIndex, i
       else if (starts(f->codecs, "mp4a.40.2")) pref = 1;
       else continue;
       if (f->audio_channels > 2) continue;
-      if ((f->audio_track == 0 ? 1 : f->audio_track) != bestTrack) continue;
+      if (byLanguage ? strcmp(f->audio_language, audioLanguage) != 0 : (f->audio_track == 0 ? 1 : f->audio_track) != bestTrack) continue;
       const long long score = (long long)pref * 100000000 + f->bitrate;
       if (score > bestAudio) { bestAudio = score; audioIndex = i; }
     }

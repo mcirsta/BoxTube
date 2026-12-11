@@ -65,6 +65,12 @@ int bt_report_watched(bt_core* c, const bt_video* v, double from, double to, dou
 const char* bt_video_field(const bt_video* v, const char* name);
 int bt_video_format_count(const bt_video* v);
 const bt_format* bt_video_format(const bt_video* v, int index);
+/* Subtitles of the video: language ("en"), name ("English (auto-generated)"), automatic 1 for speech recognition,
+   url of the WebVTT text. bt_caption_fetch downloads it (NUL-terminated; bt_free). */
+typedef struct bt_caption { const char* language; const char* name; int automatic; const char* url; } bt_caption;
+int bt_video_caption_count(const bt_video* v);
+const bt_caption* bt_video_caption(const bt_video* v, int index);
+int bt_caption_fetch(bt_core* c, const bt_video* v, int index, char** text, size_t* size);
 
 /* Fetch bytes [offset, offset+length) of a format. cb returns 0 to continue, non-zero to stop.
    A refusal (403) in the first seconds after bt_resolve is retried; see report/notes-player-slicing.md.

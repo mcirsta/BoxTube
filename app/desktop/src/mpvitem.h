@@ -4,6 +4,8 @@
 #include <QPointer>
 #include <QQuickItem>
 #include <QString>
+#include <QStringList>
+#include <vector>
 #include <memory>
 #include <mutex>
 #include <qqmlintegration.h>
@@ -33,6 +35,20 @@ class MpvItem : public QQuickItem {
   Q_PROPERTY(QString streamInfo READ streamInfo NOTIFY streamInfoChanged)
   Q_PROPERTY(bool live READ live NOTIFY streamInfoChanged)   // a live broadcast: no seeking, no duration
   Q_PROPERTY(bool loop READ loop WRITE setLoop NOTIFY loopChanged)   // play the video again at its end (Shorts)
+  // The settings menu. qualities: "Auto" then the heights this machine plays ("1080p60", ...); quality: the index
+  // chosen (0 Auto, kept for later videos); playingQuality: what plays now. audioTracks: the languages of a video
+  // YouTube has dubbed (empty otherwise). subtitles: the video's subtitle tracks; subtitle -1 when off (a language
+  // chosen is taken again on later videos that have it). speed: 0.25 to 2.
+  Q_PROPERTY(QStringList qualities READ qualities NOTIFY tracksChanged)
+  Q_PROPERTY(int quality READ quality NOTIFY tracksChanged)
+  Q_PROPERTY(QString playingQuality READ playingQuality NOTIFY tracksChanged)
+  Q_PROPERTY(QStringList audioTracks READ audioTracks NOTIFY tracksChanged)
+  Q_PROPERTY(int audioTrack READ audioTrack NOTIFY tracksChanged)
+  Q_PROPERTY(QStringList subtitles READ subtitles NOTIFY tracksChanged)
+  Q_PROPERTY(int subtitle READ subtitle NOTIFY tracksChanged)
+  Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
+  // How far up subtitles keep clear of the bottom, as a share of the picture's height (the controls, while shown).
+  Q_PROPERTY(double subtitleLift READ subtitleLift WRITE setSubtitleLift NOTIFY speedChanged)
  public:
   explicit MpvItem(QQuickItem* parent = nullptr);
   ~MpvItem() override;
@@ -50,6 +66,22 @@ class MpvItem : public QQuickItem {
   bool loop() const { return m_loop; }
   void setLoop(bool on);
   void setVolume(double v);
+  QStringList qualities() const;
+  int quality() const;
+  QString playingQuality() const { return m_playingQuality; }
+  QStringList audioTracks() const { QStringList l; for (auto& t : m_audio) l << t.second; return l; }
+  int audioTrack() const { return m_audioIndex; }
+  QStringList subtitles() const { return m_subNames; }
+  int subtitle() const { return m_subIndex; }
+  double speed() const { return m_speed; }
+  void setSpeed(double s);
+  double subtitleLift() const { return m_subLift; }
+  void setSubtitleLift(double f);
+  Q_INVOKABLE void setQuality(int index);
+  Q_INVOKABLE void setAudioTrack(int index);
+  Q_INVOKABLE void setSubtitle(int index);
+  // The CC button: off, or on in the language used last, else the system's, else the one spoken in the video.
+  Q_INVOKABLE void toggleSubtitles();
 
   Q_INVOKABLE void open(const QString& linkOrId);
   Q_INVOKABLE void togglePause();
@@ -65,6 +97,7 @@ class MpvItem : public QQuickItem {
   void titleChanged(); void statusChanged(); void busyChanged(); void pausedChanged();
   void durationChanged(); void positionChanged(); void volumeChanged(); void streamInfoChanged();
   void loopChanged();
+  void tracksChanged(); void speedChanged();
   void ended();   // the video played to its end (not when looping)
 
  private slots:
@@ -73,7 +106,10 @@ class MpvItem : public QQuickItem {
  private:
   void setStatus(const QString& s) { if (s != m_status) { m_status = s; emit statusChanged(); } }
   void setBusy(bool b) { if (b != m_busy) { m_busy = b; emit busyChanged(); } }
-  void play(std::shared_ptr<Playing> p, double start);
+  void play(std::shared_ptr<Playing> p, double start, bool same = false);   // same: another format of the video playing
+  void reselect();          // the formats again after a quality or audio choice, from where it is
+  void readTracks();        // the menu's lists for the video now playing
+  void addSubtitle();       // m_subText into mpv
   // Viewing reports (bt_report_*), as YouTube's player sends them: they shape the home page.
   void reportProgress();
   void reportStretch(bool paused, bool final);
@@ -94,4 +130,17 @@ class MpvItem : public QQuickItem {
   bool m_busy = false, m_paused = false;
   double m_duration = 0, m_position = 0, m_volume = 100;
   struct Report { std::shared_ptr<Playing> p; bool started = false; double from = 0, last = 0; qint64 sentMs = 0; } m_report;
+  std::vector<std::pair<int, QString>> m_qualities;     // height, label
+  int m_wantHeight = 0;                                  // 0: as the screen allows
+  std::vector<std::pair<QString, QString>> m_audio;     // language, name
+  int m_audioIndex = -1;
+  QString m_audioLang, m_playingQuality;
+  QStringList m_subNames;
+  int m_subIndex = -1, m_subTicket = 0;
+  QString m_subLang;                                    // the language last chosen ("" none); kept when turned off
+  bool m_subOn = false;                                 // subtitles wanted: later videos start with them
+  int subtitleFor(const QString& lang) const;          // that language's track of the video playing (written first), -1
+  QByteArray m_subText;                                 // WebVTT of the chosen track
+  bool m_fileLoaded = false;
+  double m_speed = 1, m_subLift = 0;
 };

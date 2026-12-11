@@ -87,6 +87,7 @@ Item {
                     MpvItem {
                         id: player
                         anchors.fill: parent
+                        subtitleLift: controls.shown && height > 0 ? 96 / height : 0   // above the control bar while it shows
                     }
                     BusyIndicator {
                         anchors.centerIn: parent
@@ -116,7 +117,7 @@ Item {
                     Item {
                         id: controls
                         anchors.fill: parent
-                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - 110)) || seekBar.pressed || volume.pressed
+                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - 110)) || seekBar.pressed || volume.pressed || settings.opened
                         opacity: shown ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -214,6 +215,63 @@ Item {
                                 text: player.streamInfo
                                 color: "#ccffffff"
                                 font.pixelSize: 12
+                            }
+                            AbstractButton {   // subtitles on or off (MpvItem::toggleSubtitles picks the language)
+                                id: ccButton
+                                visible: player.subtitles.length > 0
+                                Layout.preferredWidth: 36
+                                Layout.preferredHeight: 36
+                                hoverEnabled: true
+                                onClicked: player.toggleSubtitles()
+                                ToolTip.visible: hovered
+                                ToolTip.text: player.subtitle >= 0 ? qsTr("Subtitles off") : qsTr("Subtitles")
+                                contentItem: Item {
+                                    Rectangle {
+                                        anchors.centerIn: parent
+                                        width: 24; height: 18; radius: 3
+                                        color: "transparent"; border.color: "white"; border.width: 2
+                                        Label { anchors.centerIn: parent; text: "CC"; color: "white"; font.pixelSize: 10; font.bold: true }
+                                    }
+                                    Rectangle {   // red underline while on
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        y: parent.height / 2 + 12
+                                        width: 24; height: 3; radius: 1.5
+                                        color: Theme.progress
+                                        visible: player.subtitle >= 0
+                                    }
+                                }
+                            }
+                            AbstractButton {   // settings: quality, audio track, subtitles, speed
+                                id: gear
+                                Layout.preferredWidth: 36
+                                Layout.preferredHeight: 36
+                                hoverEnabled: true
+                                onClicked: settings.opened ? settings.close() : settings.open()
+                                ToolTip.visible: hovered && !settings.opened
+                                ToolTip.text: qsTr("Settings")
+                                contentItem: Canvas {
+                                    width: 36; height: 36
+                                    onPaint: {
+                                        const c = getContext("2d"), cx = 18, cy = 18
+                                        c.reset(); c.fillStyle = "white"
+                                        c.beginPath()
+                                        for (let i = 0; i < 16; i++) {   // eight teeth: outer and inner radius in turn
+                                            const a = i * Math.PI / 8, r = i % 2 ? 7.5 : 10
+                                            const a0 = a - Math.PI / 16, a1 = a + Math.PI / 16
+                                            if (i === 0) c.moveTo(cx + r * Math.cos(a0), cy + r * Math.sin(a0)); else c.lineTo(cx + r * Math.cos(a0), cy + r * Math.sin(a0))
+                                            c.lineTo(cx + r * Math.cos(a1), cy + r * Math.sin(a1))
+                                        }
+                                        c.closePath()
+                                        c.moveTo(cx + 3.5, cy); c.arc(cx, cy, 3.5, 0, 2 * Math.PI, true)
+                                        c.fill("evenodd")
+                                    }
+                                }
+                                PlayerSettings {
+                                    id: settings
+                                    player: root.player
+                                    x: gear.width - width
+                                    y: -height - 12
+                                }
                             }
                         }
                     }

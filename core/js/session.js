@@ -195,6 +195,17 @@
     v("live", vd.isLive ? 1 : vd.isUpcoming ? 2 : 0); v("hls", hls);
     v("dash", sd.dashManifestUrl || "");
     v("client", S.key); v("player", S.playerId); v("sts", S.sts); v("user_agent", S.C.ua);
+    // Subtitles: one line per track, its address asking for WebVTT.
+    //   s  language  name  auto (1: speech recognition)  url
+    var ct = S.pr.captions && S.pr.captions.playerCaptionsTracklistRenderer && S.pr.captions.playerCaptionsTracklistRenderer.captionTracks || [];
+    for (i = 0; i < ct.length; i++) {
+      var cu = String(ct[i].baseUrl || "");
+      if (!cu) continue;
+      if (cu.charAt(0) === "/") cu = "https://www.youtube.com" + cu;
+      cu = cu.replace(/([?&])fmt=[^&]*&?/, "$1").replace(/[?&]$/, "") + "&fmt=vtt";
+      var cn = ct[i].name ? (ct[i].name.simpleText != null ? ct[i].name.simpleText : (ct[i].name.runs || []).map(function (x) { return x.text; }).join("")) : ct[i].languageCode;
+      lines.push(["s", clean(ct[i].languageCode), clean(cn), ct[i].kind === "asr" ? 1 : 0, cu].join("\t"));
+    }
     // Viewing reports (bt_report_*): the addresses YouTube's player reports to, and the visitor's cookies they go with.
     var pt = S.pr.playbackTracking || {};
     if (pt.videostatsPlaybackUrl) lines.push("r\tplayback\t" + clean(pt.videostatsPlaybackUrl.baseUrl));

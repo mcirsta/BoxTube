@@ -167,6 +167,12 @@ int main(int argc, char** argv) {
   if (*bt_video_field(v, "live") && strcmp(bt_video_field(v, "live"), "0")) printf("live     %s\nhls      %s\ndash     %s\n", bt_video_field(v, "live"), bt_video_field(v, "hls"), bt_video_field(v, "dash"));
   const int n = bt_video_format_count(v), wantItag = atoi(arg(argc, argv, "--itag", "0"));
   const bt_format* pick = nullptr;
+  for (int i = 0; i < bt_video_caption_count(v); i++) { const bt_caption* cp = bt_video_caption(v, i); printf("subtitle %-8s %s%s\n", cp->language, cp->name, cp->automatic ? " (automatic)" : ""); }
+  if (flag(argc, argv, "--subtitle") && bt_video_caption_count(v)) {   // fetch the first track and show its start
+    char* d = nullptr; size_t sz = 0;
+    if (bt_caption_fetch(core, v, 0, &d, &sz)) printf("subtitle fetch failed: %s\n", bt_last_error(core));
+    else { printf("subtitle %zu bytes:\n%.300s\n", sz, d); bt_free(d); }
+  }
   printf("formats  %d\n", n);
   for (int i = 0; i < n; i++) {
     const bt_format* f = bt_video_format(v, i);
