@@ -608,21 +608,26 @@ void bt_stream_close(bt_stream* s) {
 }  // extern "C"
 
 // ---------------------------------------------------------------- video lists, watch page, pictures
-struct ItemRec { std::string id, title, channel, duration, views, published, thumbnail, channelId, avatar, snippet; bt_item it{}; };
+struct ItemRec { std::string id, title, channel, duration, views, published, thumbnail, channelId, avatar, snippet; int shelf = -1; bt_item it{}; };
 struct ChipRec { std::string title, token; int selected = 0; };
-struct bt_list { std::vector<ItemRec> items; std::vector<ChipRec> chips; std::string message, more; };
-struct bt_page { std::vector<std::pair<std::string, std::string>> fields; bt_list related; };
+struct ShelfRec { std::string title, kind; };
+struct bt_list { std::vector<ItemRec> items; std::vector<ChipRec> chips; std::vector<ShelfRec> shelves; std::string message, more; };
+struct TabRec { std::string title, params; int selected = 0; };
+struct bt_page { std::vector<std::pair<std::string, std::string>> fields; std::vector<TabRec> tabs; bt_list related; };
 
 // "i", "c", "m" and "w" lines (core/js/web.js) into a list and, for a watch page, its fields.
 static void parseLines(const std::string& text, bt_list& l, bt_page* page) {
+  int shelf = -1;
   for (const std::string& line : split(text, '\n')) {
     std::vector<std::string> p = split(line, '\t');
     if (p.size() >= 13 && p[0] == "i") {
       ItemRec r; r.id = p[1]; r.title = p[2]; r.channel = p[3]; r.channelId = p[4]; r.avatar = p[5]; r.duration = p[7];
       r.views = p[8]; r.published = p[9]; r.thumbnail = p[10]; r.snippet = p[12];
-      r.it.length_seconds = atoi(p[6].c_str()); r.it.live = atoi(p[11].c_str());
+      r.it.length_seconds = atoi(p[6].c_str()); r.it.live = atoi(p[11].c_str()); r.shelf = shelf;
       l.items.push_back(std::move(r));
     } else if (p.size() >= 2 && p[0] == "c") l.more = p[1];
+    else if (p.size() >= 3 && p[0] == "s") { l.shelves.push_back({p[1], p[2]}); shelf = (int)l.shelves.size() - 1; }
+    else if (p.size() >= 4 && p[0] == "t" && page) page->tabs.push_back({p[1], p[2], atoi(p[3].c_str())});
     else if (p.size() >= 4 && p[0] == "h") l.chips.push_back({p[1], p[2], atoi(p[3].c_str())});
     else if (p.size() >= 3 && p[0] == "m") l.message = p[1] + (p[2].empty() ? "" : "\n" + p[2]);
     else if (p.size() >= 3 && p[0] == "w" && page) {
@@ -634,7 +639,14 @@ static void parseLines(const std::string& text, bt_list& l, bt_page* page) {
       page->fields.push_back({p[1], v});
     }
   }
+  {   // keep only shelves with videos, numbered in order
+    std::vector<int> map(l.shelves.size(), -1); std::vector<ShelfRec> kept;
+    for (ItemRec& r : l.items) if (r.shelf >= 0 && map[r.shelf] < 0) { map[r.shelf] = (int)kept.size(); kept.push_back(l.shelves[r.shelf]); }
+    for (ItemRec& r : l.items) if (r.shelf >= 0) r.shelf = map[r.shelf];
+    l.shelves = kept;
+  }
   for (ItemRec& r : l.items) {
+    r.it.shelf = r.shelf;
     r.it.id = r.id.c_str(); r.it.title = r.title.c_str(); r.it.channel = r.channel.c_str(); r.it.duration = r.duration.c_str();
     r.it.views = r.views.c_str(); r.it.published = r.published.c_str(); r.it.thumbnail = r.thumbnail.c_str();
     r.it.channel_id = r.channelId.c_str(); r.it.channel_avatar = r.avatar.c_str(); r.it.snippet = r.snippet.c_str();
@@ -693,6 +705,12 @@ int bt_list_more(bt_core* c, const bt_list* l, bt_list** out) {
   return runList(c, "more", l->more, out);
 }
 void bt_list_free(bt_list* l) { delete l; }
+int bt_list_shelf_count(const bt_list* l) { return l ? (int)l->shelves.size() : 0; }
+const char* bt_list_shelf(const bt_list* l, int i, const char** kind) {
+  const bool ok = l && i >= 0 && i < (int)l->shelves.size();
+  if (kind) *kind = ok ? l->shelves[i].kind.c_str() : "";
+  return ok ? l->shelves[i].title.c_str() : "";
+}
 int bt_list_chip_count(const bt_list* l) { return l ? (int)l->chips.size() : 0; }
 const char* bt_list_chip(const bt_list* l, int i, int* selected) {
   if (!l || i < 0 || i >= (int)l->chips.size()) { if (selected) *selected = 0; return ""; }
@@ -720,6 +738,30 @@ const char* bt_page_field(const bt_page* p, const char* name) {
   return "";
 }
 const bt_list* bt_page_related(const bt_page* p) { return p ? &p->related : nullptr; }
+static int channelPage(bt_core* c, const std::string& arg, bt_page** out) {
+  if (!c || !out) return 1;
+  *out = nullptr; t_err.clear();
+  std::string v;
+  if (!runPage(c, "bt_web(\"channel\"," + jstr(arg) + ",$SAVED)", v)) return 1;
+  bt_page* p = new bt_page();
+  parseLines(v, p->related, p);
+  *out = p;
+  return 0;
+}
+int bt_channel(bt_core* c, const char* channel_id, bt_page** out) {
+  if (!channel_id || !*channel_id) { t_err = "no channel"; if (out) *out = nullptr; return 1; }
+  return channelPage(c, channel_id, out);
+}
+int bt_page_tab_count(const bt_page* p) { return p ? (int)p->tabs.size() : 0; }
+const char* bt_page_tab(const bt_page* p, int i, int* selected) {
+  const bool ok = p && i >= 0 && i < (int)p->tabs.size();
+  if (selected) *selected = ok ? p->tabs[i].selected : 0;
+  return ok ? p->tabs[i].title.c_str() : "";
+}
+int bt_channel_tab(bt_core* c, const bt_page* p, int i, bt_page** out) {
+  if (!p || i < 0 || i >= (int)p->tabs.size()) { t_err = "no such tab"; if (out) *out = nullptr; return 1; }
+  return channelPage(c, bt_page_field(p, "channel_id") + std::string("\t") + p->tabs[i].params, out);
+}
 void bt_page_free(bt_page* p) { delete p; }
 
 int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size) {

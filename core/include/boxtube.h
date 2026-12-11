@@ -94,6 +94,7 @@ typedef struct bt_item {
   const char* channel_id;  /* "UC...", "" if not given */
   const char* channel_avatar; /* picture address, "" if not given */
   const char* snippet;     /* description excerpt shown in search results, "" if none */
+  int shelf;               /* index of its shelf (bt_list_shelf), -1 when the list has none */
 } bt_item;
 typedef struct bt_list bt_list;
 int bt_search(bt_core* c, const char* query, bt_list** out);   /* 0 on success */
@@ -106,6 +107,10 @@ int bt_list_has_more(const bt_list* l);
 int bt_list_more(bt_core* c, const bt_list* l, bt_list** out);
 /* Topic chips of the home page ("All", "Music", ...). bt_list_chip_open gives the videos for one; a chip without a
    page ("All" on the home page itself) gives bt_home. */
+/* Shelves: a channel's home tab groups its videos under titles ("Popular videos", ...). kind: "shelf", or "featured"
+   for the channel's featured video (title ""). Only shelves with videos are listed. */
+int bt_list_shelf_count(const bt_list* l);
+const char* bt_list_shelf(const bt_list* l, int index, const char** kind);
 int bt_list_chip_count(const bt_list* l);
 const char* bt_list_chip(const bt_list* l, int index, int* selected);
 int bt_list_chip_open(bt_core* c, const bt_list* l, int index, bt_list** out);
@@ -119,6 +124,16 @@ typedef struct bt_page bt_page;
 int bt_watch(bt_core* c, const char* video_id, bt_page** out);
 const char* bt_page_field(const bt_page* p, const char* name);
 const bt_list* bt_page_related(const bt_page* p);
+#define bt_page_list bt_page_related   /* a channel page: the videos of its tab */
+
+/* A channel page (web client), opened on its Home tab: fields channel_id, title, handle ("@BlenderStudio"), subscribers
+   ("578K subscribers"), video_count ("296 videos"), verified, avatar, banner, description. Its tabs (those shown so far:
+   Home, Videos, Live) open with bt_channel_tab. The tab's videos: bt_page_list, with shelves on Home, sort chips on
+   Videos and Live, next pages with bt_list_more. */
+int bt_channel(bt_core* c, const char* channel_id, bt_page** out);
+int bt_page_tab_count(const bt_page* p);
+const char* bt_page_tab(const bt_page* p, int index, int* selected);
+int bt_channel_tab(bt_core* c, const bt_page* p, int index, bt_page** out);
 void bt_page_free(bt_page* p);
 
 /* Picture bytes (JPEG, WebP) for thumbnails and avatars: https on hosts ending .ytimg.com or .ggpht.com, and

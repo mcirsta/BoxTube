@@ -8,6 +8,7 @@ AbstractButton {
     required property string videoId
     required property string title
     required property string channel
+    required property string channelId
     required property string avatar
     required property string duration
     required property string views
@@ -16,6 +17,7 @@ AbstractButton {
     required property string snippet
     required property int live
     signal open(string videoId)
+    signal openChannel(string channelId)
     onClicked: open(videoId)
     implicitHeight: row.implicitHeight
 
@@ -52,6 +54,7 @@ AbstractButton {
                 font.pixelSize: 12
             }
             RowLayout {
+                id: channelRow
                 Layout.topMargin: 6
                 Layout.bottomMargin: 6
                 spacing: 8
@@ -67,6 +70,9 @@ AbstractButton {
                     color: Theme.secondary
                     font.pixelSize: 12
                 }
+                // avatar and name: the channel's page
+                TapHandler { enabled: root.channelId.length > 0; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openChannel(root.channelId) }
+                HoverHandler { enabled: root.channelId.length > 0; cursorShape: Qt.PointingHandCursor }
             }
             Label {
                 Layout.fillWidth: true

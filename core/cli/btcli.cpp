@@ -30,11 +30,12 @@ int main(int argc, char** argv) {
   if (!core) { fputs("cannot open the core\n", stderr); return 1; }
 
   double t0 = nowMs();
-  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "watch")) {
+  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel")) {
     // Lists (web client; --tv for tv_simply), --pages N follows next pages, --thumb fetches the first picture.
     auto show = [](const bt_list* l) {
       for (int i = 0; i < bt_list_count(l); i++) {
         const bt_item* it = bt_list_item(l, i);
+        if (bt_list_shelf_count(l) && (i == 0 || bt_list_item(l, i - 1)->shelf != it->shelf)) { const char* k = ""; const char* t = bt_list_shelf(l, it->shelf, &k); printf("-- %s (%s)\n", t, k); }
         printf("%s  %-8s %-12s %-14s %s | %s%s\n", it->id, it->live == 1 ? "LIVE" : it->live == 2 ? "upcoming" : it->duration, it->views, it->published, it->title, it->channel,
                *it->channel_avatar ? "" : " (no avatar)");
       }
@@ -45,13 +46,21 @@ int main(int argc, char** argv) {
         printf("\n");
       }
     };
-    const bool watch = !strcmp(argv[1], "watch"), search = !strcmp(argv[1], "search");
+    const bool watch = !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel"), channel = !strcmp(argv[1], "channel"), search = !strcmp(argv[1], "search");
     if ((search || watch) && argc < 3) { fputs("search needs a query, watch a video id\n", stderr); bt_close(core); return 2; }
     bt_list* own = nullptr; bt_page* page = nullptr; const bt_list* l = nullptr;
     if (watch) {
-      if (bt_watch(core, argv[2], &page)) { fprintf(stderr, "watch page failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
-      printf("watch page in %.0f ms\n", nowMs() - t0);
-      for (const char* k : {"title", "views", "short_views", "date", "relative_date", "likes", "channel", "channel_id", "avatar", "subscribers", "verified"}) printf("  %-13s %s\n", k, bt_page_field(page, k));
+      if (channel ? bt_channel(core, argv[2], &page) : bt_watch(core, argv[2], &page)) { fprintf(stderr, "page failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+      const int tab = atoi(arg(argc, argv, "--tab", "-1"));
+      if (channel && tab >= 0) {   // --tab N: open that tab of the channel instead
+        bt_page* p2 = nullptr;
+        if (bt_channel_tab(core, page, tab, &p2)) { fprintf(stderr, "tab failed: %s\n", bt_last_error(core)); bt_page_free(page); bt_close(core); return 1; }
+        bt_page_free(page); page = p2;
+      }
+      printf("page in %.0f ms\n", nowMs() - t0);
+      for (const char* k : {"title", "views", "short_views", "date", "relative_date", "likes", "channel", "channel_id", "handle", "avatar", "banner", "subscribers", "video_count", "verified"})
+        if (*bt_page_field(page, k)) printf("  %-13s %.150s\n", k, bt_page_field(page, k));
+      for (int i = 0; i < bt_page_tab_count(page); i++) { int sel = 0; const char* t = bt_page_tab(page, i, &sel); printf("  tab %d: %s%s\n", i, t, sel ? " *" : ""); }
       const std::string d = bt_page_field(page, "description");
       printf("  description   %zu characters: %.160s...\n", d.size(), d.c_str());
       l = bt_page_related(page);

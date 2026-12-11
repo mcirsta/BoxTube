@@ -1,10 +1,12 @@
 // BoxTube core: what youtube.com shows, from the web client (WEB), logged out. Runs after session.js and shares its
 // session (visitor data and cookies: one visitor, like one browser) and helpers (__bt). Playback stays on the TV path.
 //   bt_web(kind, arg, savedJson) -> lines; then bt_state() is saved
-//     kind "search" (arg = query), "home", "watch" (arg = video id), "more" (arg = a "c" token from an earlier answer)
+//     kind "search" (arg = query), "home", "watch" (arg = video id), "channel" (arg = channel id [\t tab params]), "more" (arg = a "c" token from an earlier answer)
 //   Lines:  i ...            a video (__bt.line format, in page order)
 //           c <token>        the next page exists; pass to "more"
 //           h <title> <token> <selected>  a topic chip (home); token "" = the home page itself, else pass to "more"
+//           s <title> <kind>  a shelf (channel home tab): the videos after it belong to it; kind "shelf" or "featured"
+//           t <title> <params> <selected>  a channel tab
 //           m <title> <sub>  the page's message instead of videos (the logged-out home page: "Try searching ...")
 //           w <key> <value>  watch page: title, views, date, relative_date, likes, channel, channel_id, avatar,
 //                            subscribers, verified, description (newlines as \n)
@@ -73,7 +75,8 @@
   // ---- videos in page order. Ads, Shorts shelves and playlists are left out for now.
   var SKIP = { adSlotRenderer: 1, searchPyvRenderer: 1, promotedSparklesWebRenderer: 1, gridShelfViewModel: 1, reelShelfRenderer: 1,
     chipCloudRenderer: 1, menu: 1, playerOverlays: 1, engagementPanels: 1, topbar: 1 };
-  function collect(root, ep, lines) {
+  // shelves: a channel's home tab groups its videos in titled shelves ("s" lines; the same video may be in several).
+  function collect(root, ep, lines, shelves) {
     var seen = {}, more = "";
     function add(o) { if (!o.id || seen[o.id]) return; seen[o.id] = 1; lines.push(B.line(o)); }
     function videoRenderer(v) {   // search, home, older watch pages
@@ -104,8 +107,8 @@
         }
       }
       function row(i) { var r = rows[i], out = [], n; for (n = 0; r && r.metadataParts && n < r.metadataParts.length; n++) out.push(text(r.metadataParts[n].text)); return out; }
-      var r1 = row(1), avatar = md.image && md.image.decoratedAvatarViewModel && md.image.decoratedAvatarViewModel.avatar;
-      add({ id: l.contentId, title: text(md.title), channel: row(0).join(" "), channelId: browseId(md.image), avatar: avatar && avatar.avatarViewModel ? pick(avatar.avatarViewModel.image.sources, 68) : "",
+      var one = rows.length < 2, r1 = one ? row(0) : row(1), avatar = md.image && md.image.decoratedAvatarViewModel && md.image.decoratedAvatarViewModel.avatar;
+      add({ id: l.contentId, title: text(md.title), channel: one ? "" : row(0).join(" "), channelId: browseId(md.image), avatar: avatar && avatar.avatarViewModel ? pick(avatar.avatarViewModel.image.sources, 68) : "",
         lengthSeconds: seconds(duration), duration: live ? "" : duration, views: r1[0] || "", published: r1.slice(1).join(" · "),
         thumbnail: tv && tv.image ? pick(tv.image.sources, 720, true) : "", live: live, snippet: "" });
     }
@@ -117,6 +120,16 @@
         var v = o[key];
         if (key === "videoRenderer" || key === "compactVideoRenderer" || key === "gridVideoRenderer") videoRenderer(v);
         else if (key === "lockupViewModel") lockup(v);
+        else if (shelves && key === "shelfRenderer") { lines.push(["s", B.clean(text(v.title)), "shelf"].join("\t")); seen = {}; walk(v.content); }
+        else if (shelves && key === "channelVideoPlayerRenderer") {   // the featured video at the top of a channel
+          lines.push("s\t\tfeatured"); seen = {};
+          add({ id: v.videoId, title: text(v.title), views: text(v.viewCountText), published: text(v.publishedTimeText),
+            thumbnail: v.videoId ? "https://i.ytimg.com/vi/" + v.videoId + "/hq720.jpg" : "", snippet: text(v.description) });
+        }
+        else if (key === "chipViewModel") {   // sort order of a channel's videos: "Latest", "Popular", "Oldest"
+          var tc = v.tapCommand && v.tapCommand.innertubeCommand && v.tapCommand.innertubeCommand.continuationCommand;
+          lines.push(["h", B.clean(text(v.text)), tc && tc.token ? ep + ":" + tc.token : "", v.selected ? 1 : 0].join("\t"));
+        }
         else if (key === "continuationItemRenderer") {
           var c = v.continuationEndpoint || (v.button && v.button.buttonRenderer && v.button.buttonRenderer.command);
           if (!more && c && c.continuationCommand && c.continuationCommand.token) more = c.continuationCommand.token;
@@ -171,6 +184,53 @@
     collect(res.secondaryResults, "next", lines);
   }
 
+  // A channel: header ("w" lines), its tabs ("t <title> <params> <selected>": the ones shown here: home, videos, live)
+  // and the chosen tab's videos. arg: "UC...", or "UC...\t<params>" for another tab.
+  function channel(S, arg, lines) {
+    var p = String(arg).split("\t"), id = p[0];
+    if (!/^UC[\w-]{22}$/.test(id)) throw new Error("not a channel id: " + id);
+    var body = { browseId: id };
+    if (p[1]) body.params = p[1];
+    var j = call(S, "browse", body);
+    function w(key, value) { lines.push(["w", key, B.clean(String(value == null ? "" : value))].join("\t")); }
+    var h = (j.header && j.header.pageHeaderRenderer && j.header.pageHeaderRenderer.content && j.header.pageHeaderRenderer.content.pageHeaderViewModel) || {};
+    var rows = (h.metadata && h.metadata.contentMetadataViewModel && h.metadata.contentMetadataViewModel.metadataRows) || [], parts = [], k, n;
+    for (k = 0; k < rows.length; k++) for (n = 0; rows[k].metadataParts && n < rows[k].metadataParts.length; n++) parts.push(text(rows[k].metadataParts[n].text));
+    var title = h.title && h.title.dynamicTextViewModel ? text(h.title.dynamicTextViewModel.text) : (j.metadata && j.metadata.channelMetadataRenderer ? j.metadata.channelMetadataRenderer.title : "");
+    var av = h.image && h.image.decoratedAvatarViewModel && h.image.decoratedAvatarViewModel.avatar && h.image.decoratedAvatarViewModel.avatar.avatarViewModel;
+    var banner = h.banner && h.banner.imageBannerViewModel && h.banner.imageBannerViewModel.image;
+    var desc = h.description && h.description.descriptionPreviewViewModel ? text(h.description.descriptionPreviewViewModel.description) : "";
+    w("channel_id", id);
+    w("title", title);
+    w("handle", parts.filter(function (x) { return x.charAt(0) === "@"; })[0] || "");
+    w("subscribers", parts.filter(function (x) { return /subscriber/.test(x); })[0] || "");
+    w("video_count", parts.filter(function (x) { return /\bvideos?\b/.test(x); })[0] || "");
+    w("verified", /CHECK_CIRCLE|Verified/.test(JSON.stringify(h.title || {})) ? 1 : 0);
+    w("avatar", av ? absolute(pick(av.image.sources, 176)) : "");
+    w("banner", banner ? absolute(pick(banner.sources, 2560)) : "");
+    w("description", desc.replace(/\\/g, "\\\\").replace(/\n/g, "\\n"));
+    var tabs = (j.contents && j.contents.twoColumnBrowseResultsRenderer && j.contents.twoColumnBrowseResultsRenderer.tabs) || [], content = null;
+    for (k = 0; k < tabs.length; k++) {
+      var t = tabs[k].tabRenderer, be = t && t.endpoint && t.endpoint.browseEndpoint;
+      if (!t || !be || !be.params) continue;
+      var raw = decodeURIComponent(be.params), what = "";
+      try { what = /featured|videos|streams/.exec(atobSafe(raw)) || ""; } catch (e) {}
+      if (t.selected) content = t.content;
+      if (what) lines.push(["t", B.clean(t.title), raw, t.selected ? 1 : 0].join("\t"));
+    }
+    if (content) collect(content, "browse", lines, true);
+  }
+  function atobSafe(b) {   // base64url / base64 to a byte string (the tab's params name it: "featured", "videos", ...)
+    var A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/", out = "", bits = 0, val = 0, i, c;
+    b = b.replace(/-/g, "+").replace(/_/g, "/").replace(/=+$/, "");
+    for (i = 0; i < b.length; i++) {
+      c = A.indexOf(b.charAt(i)); if (c < 0) continue;
+      val = (val << 6) | c; bits += 6;
+      if (bits >= 8) { bits -= 8; out += String.fromCharCode((val >> bits) & 255); }
+    }
+    return out;
+  }
+
   g.bt_web = function (kind, arg, savedJson) {
     var saved = null, lines = [];
     try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
@@ -178,6 +238,7 @@
     if (kind === "search") collect(call(S, "search", { query: String(arg) }).contents, "search", lines);
     else if (kind === "home") collect(call(S, "browse", { browseId: "FEwhat_to_watch" }).contents, "browse", lines);
     else if (kind === "watch") watch(S, String(arg), lines);
+    else if (kind === "channel") channel(S, arg, lines);
     else if (kind === "more") {
       var a = String(arg), i = a.indexOf(":");
       if (i < 0) throw new Error("bad page token");

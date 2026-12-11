@@ -25,6 +25,7 @@ QVariant VideoList::data(const QModelIndex& index, int role) const {
     case ThumbnailRole: return v.thumbnail;
     case SnippetRole: return v.snippet;
     case LiveRole: return v.live;
+    case ShelfRole: return v.shelf;
     default: return {};
   }
 }
@@ -32,7 +33,7 @@ QVariant VideoList::data(const QModelIndex& index, int role) const {
 QHash<int, QByteArray> VideoList::roleNames() const {
   return {{IdRole, "videoId"}, {TitleRole, "title"}, {ChannelRole, "channel"}, {ChannelIdRole, "channelId"}, {AvatarRole, "avatar"},
           {DurationRole, "duration"}, {ViewsRole, "views"}, {PublishedRole, "published"}, {ThumbnailRole, "thumbnail"},
-          {SnippetRole, "snippet"}, {LiveRole, "live"}};
+          {SnippetRole, "snippet"}, {LiveRole, "live"}, {ShelfRole, "shelf"}};
 }
 
 void VideoList::home() { start(0, QString()); }
@@ -50,6 +51,7 @@ void VideoList::clear() {
   beginResetModel(); m_items.clear(); endResetModel();
   m_owner.reset(); m_last = nullptr; m_busy = false; m_error.clear(); m_message.clear();
   m_chipOwner.reset(); m_chipList = nullptr; m_chips.clear(); m_selectedChip = -1;
+  m_shelves.clear(); m_shelfKinds.clear();
   emit changed();
 }
 
@@ -89,13 +91,15 @@ void VideoList::take(std::shared_ptr<void> owner, const bt_list* l, bool append,
   for (int i = 0; i < bt_list_count(l); i++) {
     const bt_item* it = bt_list_item(l, i);
     add.push_back({u8(it->id), u8(it->title), u8(it->channel), u8(it->channel_id), u8(it->channel_avatar), u8(it->duration), u8(it->views),
-                   u8(it->published), u8(it->thumbnail), u8(it->snippet), it->length_seconds, it->live});
+                   u8(it->published), u8(it->thumbnail), u8(it->snippet), it->length_seconds, it->live, it->shelf});
   }
   if (append) {
     if (!add.isEmpty()) { beginInsertRows({}, m_items.size(), m_items.size() + add.size() - 1); m_items += add; endInsertRows(); }
   } else {
     beginResetModel(); m_items = add; endResetModel();
     m_message = u8(bt_list_message(l));
+    m_shelves.clear(); m_shelfKinds.clear();
+    for (int i = 0; i < bt_list_shelf_count(l); i++) { const char* k = ""; m_shelves << u8(bt_list_shelf(l, i, &k)); m_shelfKinds << u8(k); }
   }
   if (bt_list_chip_count(l) > 0) {   // a page with its own chips (the home page): these are the ones shown
     m_chips.clear(); m_selectedChip = -1;
@@ -127,6 +131,44 @@ void WatchPage::load(const QString& videoId) {
       emit self->changed();
     }, Qt::QueuedConnection);
   }).detach();
+}
+
+void ChannelPage::load(const QString& channelId) { if (!channelId.isEmpty()) start(channelId, -1); }
+void ChannelPage::openTab(int index) { if (m_page && index >= 0 && index < m_tabs.size() && !m_busy) start(m_id, index); }
+
+void ChannelPage::start(const QString& id, int tab) {
+  const int ticket = ++m_ticket;
+  const std::shared_ptr<bt_page> from = tab >= 0 ? m_page : nullptr;
+  if (tab < 0) { m_page.reset(); m_tabs.clear(); m_selectedTab = -1; }
+  else m_selectedTab = tab;
+  m_id = id; m_error.clear(); m_busy = true;
+  m_videos->clear();
+  emit changed();
+  QPointer<ChannelPage> self(this);
+  const QByteArray idUtf8 = id.toUtf8();
+  std::thread([self, ticket, idUtf8, from, tab] {
+    bt_page* p = nullptr;
+    const int rc = from ? bt_channel_tab(MpvItem::core(), from.get(), tab, &p) : bt_channel(MpvItem::core(), idUtf8.constData(), &p);
+    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    std::shared_ptr<bt_page> page(p, bt_page_free);
+    QMetaObject::invokeMethod(qApp, [self, ticket, page, err] {
+      if (!self || ticket != self->m_ticket) return;
+      self->m_busy = false; self->m_error = err;
+      if (page) {
+        self->m_page = page; self->m_tabs.clear();
+        for (int i = 0; i < bt_page_tab_count(page.get()); i++) { int sel = 0; self->m_tabs << u8(bt_page_tab(page.get(), i, &sel)); if (sel) self->m_selectedTab = i; }
+      }
+      self->m_videos->reset(page, page ? bt_page_list(page.get()) : nullptr, err);
+      emit self->changed();
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
+void ChannelPage::clear() {
+  ++m_ticket;
+  m_id.clear(); m_page.reset(); m_tabs.clear(); m_selectedTab = -1; m_error.clear(); m_busy = false;
+  m_videos->clear();
+  emit changed();
 }
 
 void WatchPage::clear() {

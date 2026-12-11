@@ -110,3 +110,7 @@ The desktop app shows the web client's pages: search results as a list with infi
 ## Home page (2026-12-11)
 
 The home page is the web feed: topic chips above a grid of cards (avatar, title, channel, views and age), infinite scroll, the chip's own videos on a click. The player sends YouTube's viewing reports as it plays: start once the picture moves, then watch time every 30 s, on pause, on a seek, and as final when the video is left or ends. That is what makes the logged-out home a feed (see notes-core.md).
+
+## Channel page (2026-12-11)
+
+`ChannelView.qml` lays out the channel as youtube.com does: banner, avatar, name, handle / subscribers / video count, a description that opens on a click, tabs, then shelves (Home: the featured video, then rows of cards) or a grid with sort chips (Videos, Live) and infinite scroll. Channel names and avatars on cards and search rows, and the channel row on the watch page, open it. Going back to the watch page starts the video again.

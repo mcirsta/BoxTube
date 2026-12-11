@@ -8,6 +8,7 @@ AbstractButton {
     required property string videoId
     required property string title
     required property string channel
+    required property string channelId
     required property string avatar
     required property string duration
     required property string views
@@ -15,6 +16,7 @@ AbstractButton {
     required property string thumbnail
     required property int live
     signal open(string videoId)
+    signal openChannel(string channelId)
     onClicked: open(videoId)
     hoverEnabled: true
 
@@ -38,6 +40,12 @@ AbstractButton {
                 url: root.avatar
                 radius: 18
                 visible: root.avatar.length > 0
+                MouseArea {   // the channel's page
+                    anchors.fill: parent
+                    enabled: root.channelId.length > 0
+                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                    onClicked: root.openChannel(root.channelId)
+                }
             }
             ColumnLayout {
                 Layout.fillWidth: true
@@ -55,9 +63,16 @@ AbstractButton {
                 Label {
                     Layout.fillWidth: true
                     text: root.channel
+                    visible: text.length > 0
                     color: Theme.secondary
                     font.pixelSize: 14
                     elide: Text.ElideRight
+                    MouseArea {   // the channel's page
+                        anchors.fill: parent
+                        enabled: root.channelId.length > 0
+                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onClicked: root.openChannel(root.channelId)
+                    }
                 }
                 Label {
                     Layout.fillWidth: true

@@ -7,13 +7,14 @@ import BoxTube
 ApplicationWindow {
     id: window
     property string initialLink
-    property string page: "home"   // home | search | watch
+    property string page: "home"   // home | search | watch | channel
     property var history: []
     width: 1400
     height: 900
     visible: true
     color: Theme.background
-    title: page === "watch" && watchPage.title ? watchPage.title + " - BoxTube" : "BoxTube"
+    title: page === "watch" && watchPage.title ? watchPage.title + " - BoxTube"
+         : page === "channel" && channelPage.title ? channelPage.title + " - BoxTube" : "BoxTube"
 
     function show(p) {
         if (p === page) return
@@ -25,6 +26,7 @@ ApplicationWindow {
         if (history.length === 0) return
         if (page === "watch") { watchView.player.stop(); watchPage.clear() }
         page = history.pop()
+        if (page === "watch" && watchPage.videoId) watchView.player.open(watchPage.videoId)   // the player stopped on leaving
     }
     function openLink(link) {   // a link keeps its start time (t=)
         const id = watchView.player.videoId(link)
@@ -33,6 +35,12 @@ ApplicationWindow {
         watchView.player.open(link)
         watchPage.load(id)
         watchView.scrollTop()
+    }
+    function openChannel(id) {
+        if (!id) return
+        show("channel")   // from one channel to another the page is replaced, as on the watch page
+        channelPage.load(id)
+        channelView.scrollTop()
     }
     function openVideo(id) { openLink("https://www.youtube.com/watch?v=" + id) }
     function submit(text) {
@@ -56,6 +64,7 @@ ApplicationWindow {
     VideoList { id: homeList }
     VideoList { id: searchList }
     WatchPage { id: watchPage }
+    ChannelPage { id: channelPage }
 
     Shortcut { sequences: [StandardKey.Back, "Alt+Left"]; onActivated: back() }
 
@@ -107,7 +116,7 @@ ApplicationWindow {
 
     StackLayout {
         anchors.fill: parent
-        currentIndex: window.page === "home" ? 0 : window.page === "search" ? 1 : 2
+        currentIndex: window.page === "home" ? 0 : window.page === "search" ? 1 : window.page === "watch" ? 2 : 3
 
         // ---- home: topic chips over the video grid, or the page's own message ("Try searching to get started"
         //      until this visitor has watched something)
@@ -169,6 +178,7 @@ ApplicationWindow {
                     width: grid.cellWidth - 16
                     height: grid.cellHeight
                     onOpen: id => openVideo(id)
+                    onOpenChannel: id => window.openChannel(id)
                 }
             }
             Column {
@@ -215,6 +225,7 @@ ApplicationWindow {
                 delegate: SearchRow {
                     width: results.rowWidth
                     onOpen: id => openVideo(id)
+                    onOpenChannel: id => window.openChannel(id)
                 }
                 footer: Item {
                     width: results.rowWidth
@@ -236,6 +247,15 @@ ApplicationWindow {
             id: watchView
             page: watchPage
             onOpen: id => openVideo(id)
+            onOpenChannel: id => window.openChannel(id)
+        }
+
+        // ---- channel page
+        ChannelView {
+            id: channelView
+            page: channelPage
+            onOpen: id => openVideo(id)
+            onOpenChannel: id => window.openChannel(id)
         }
     }
 }

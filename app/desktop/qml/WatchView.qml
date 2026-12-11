@@ -10,6 +10,7 @@ Item {
     property alias player: player
     required property WatchPage page
     signal open(string videoId)
+    signal openChannel(string channelId)
     readonly property bool wide: width >= 1000
 
     function scrollTop() { flick.contentY = 0 }
@@ -207,9 +208,13 @@ Item {
                         Layout.preferredHeight: 40
                         url: root.page.avatar
                         radius: 20
+                        MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.openChannel(root.page.channelId) }
                     }
                     ColumnLayout {
+                        id: channelText
                         spacing: 0
+                        TapHandler { onTapped: root.openChannel(root.page.channelId) }   // the channel's page
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
                         Label {
                             text: root.page.channel + (root.page.verified ? "  ✓" : "")
                             color: Theme.text

@@ -153,3 +153,15 @@ The TV player answer names the same report addresses as the web player (`playbac
 | The desktop app playing one video for 45 s, then leaving it | home led by that video and similar ones; new chip "Christmas carol" |
 
 Home chips: `bt_list_chip_count` / `bt_list_chip` / `bt_list_chip_open` (`btcli home --chip N`). "All" has no token (it is the home page itself). A chip page (Gaming: 34 videos in 448 ms) comes as one page with no next page, as on youtube.com.
+
+## Channel pages (2026-12-11)
+
+`bt_channel(id)` opens a channel (web `browse` with the channel id) on its Home tab. The header comes from `pageHeaderViewModel`: title, handle, subscribers, video count, verified, avatar, banner and description. The tabs are taken from the page, so their `params` are never hard-coded. Only the ones shown so far are listed: Home, Videos and Live, recognised by the name inside their params ("featured", "videos", "streams"); Shorts, Playlists and Posts come with step 6. `bt_channel_tab` opens one. On the Home tab the videos come grouped in shelves (`bt_list_shelf`, `bt_item.shelf`), starting with the featured video (`channelVideoPlayerRenderer`). Shelves without videos (Shorts, channels, posts) are dropped. Videos and Live carry the Latest / Popular / Oldest sort chips (`chipViewModel`, opened with `bt_list_chip_open`) and next pages. `btcli channel <id> [--tab N] [--chip N] [--pages N]`.
+
+| Check (Blender Studio, logged out) | Result |
+|---|---|
+| Home tab | 924 ms; header complete; tabs Home, Videos, Live; featured video + 8 shelves (68 videos) |
+| Videos tab | 1033 ms, 30 videos, chips Latest* / Popular / Oldest; next page 30 in 223 ms |
+| In the app | banner, header, tabs, shelves; Videos grid; Popular reorders; scrolling loads further pages |
+
+Picture downloads failed now and then with mbedTLS "not correctly signed by the trusted CA" or a handshake failure. The Windows root store on this PC lacks Google's roots (GTS Root R1-R4) and GlobalSign's ECC root: Windows adds roots only when it needs them itself, and mbedTLS reads only what is there. Google's servers sometimes send chains that end at those roots. Not fixed yet.
