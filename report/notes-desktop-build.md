@@ -106,3 +106,7 @@ The desktop app shows the web client's pages: search results as a list with infi
 - The app uses Qt's Basic control style (set in `main.cpp`): the native Windows style ignores custom backgrounds.
 - Web thumbnails (`hq720.jpg?sqp=...`) are WebP, about 15 KB against 88 KB for the same picture as JPEG, so the app ships `qwebp.dll`. Avatars are JPEG/PNG.
 - Checked in the app: search "blender open movie" and "big buck bunny" with thumbnails and avatars, scroll to page 2, open a result (Spring played, watch page complete, related videos shown).
+
+## Home page (2026-12-11)
+
+The home page is the web feed: topic chips above a grid of cards (avatar, title, channel, views and age), infinite scroll, the chip's own videos on a click. The player sends YouTube's viewing reports as it plays: start once the picture moves, then watch time every 30 s, on pause, on a seek, and as final when the video is left or ends. That is what makes the logged-out home a feed (see notes-core.md).

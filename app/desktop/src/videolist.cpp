@@ -37,12 +37,19 @@ QHash<int, QByteArray> VideoList::roleNames() const {
 
 void VideoList::home() { start(0, QString()); }
 void VideoList::search(const QString& query) { const QString q = query.trimmed(); if (!q.isEmpty()) start(1, q); }
+void VideoList::openChip(int index) {
+  if (!m_chipList || index < 0 || index >= m_chips.size()) return;
+  m_selectedChip = index;
+  start(3, QString(), index);
+}
+
 void VideoList::loadMore() { if (!m_busy && hasMore()) start(2, QString()); }
 
 void VideoList::clear() {
   ++m_ticket;
   beginResetModel(); m_items.clear(); endResetModel();
   m_owner.reset(); m_last = nullptr; m_busy = false; m_error.clear(); m_message.clear();
+  m_chipOwner.reset(); m_chipList = nullptr; m_chips.clear(); m_selectedChip = -1;
   emit changed();
 }
 
@@ -52,7 +59,7 @@ void VideoList::reset(std::shared_ptr<void> owner, const bt_list* first, const Q
   take(std::move(owner), first, false, error);
 }
 
-void VideoList::start(int kind, const QString& query) {
+void VideoList::start(int kind, const QString& query, int chip) {
   const int ticket = ++m_ticket;
   if (kind != 2) { beginResetModel(); m_items.clear(); endResetModel(); m_owner.reset(); m_last = nullptr; m_message.clear(); }
   m_busy = true; m_error.clear();
@@ -60,11 +67,13 @@ void VideoList::start(int kind, const QString& query) {
   QPointer<VideoList> self(this);
   const QByteArray q = query.toUtf8();
   const std::shared_ptr<void> keep = m_owner;   // the page "more" continues from stays alive while it runs
-  const bt_list* from = m_last;
-  std::thread([self, ticket, kind, q, keep, from] {
+  const bool fromChips = kind == 3;
+  const std::shared_ptr<void> keepChips = m_chipOwner;
+  const bt_list* from = fromChips ? m_chipList : m_last;
+  std::thread([self, ticket, kind, q, keep, keepChips, from, chip] {
     bt_list* l = nullptr;
     const int rc = kind == 0 ? bt_home(MpvItem::core(), &l) : kind == 1 ? bt_search(MpvItem::core(), q.constData(), &l)
-                                                                       : bt_list_more(MpvItem::core(), from, &l);
+                 : kind == 3 ? bt_list_chip_open(MpvItem::core(), from, chip, &l) : bt_list_more(MpvItem::core(), from, &l);
     const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
     std::shared_ptr<void> owner(l, [](void* p) { bt_list_free((bt_list*)p); });
     QMetaObject::invokeMethod(qApp, [self, ticket, kind, owner, l, err] {
@@ -87,6 +96,11 @@ void VideoList::take(std::shared_ptr<void> owner, const bt_list* l, bool append,
   } else {
     beginResetModel(); m_items = add; endResetModel();
     m_message = u8(bt_list_message(l));
+  }
+  if (bt_list_chip_count(l) > 0) {   // a page with its own chips (the home page): these are the ones shown
+    m_chips.clear(); m_selectedChip = -1;
+    for (int i = 0; i < bt_list_chip_count(l); i++) { int sel = 0; m_chips << u8(bt_list_chip(l, i, &sel)); if (sel) m_selectedChip = i; }
+    m_chipOwner = owner; m_chipList = l;
   }
   if (l || !append) { m_owner = std::move(owner); m_last = l; }   // a failed "more" keeps the page it came from
   m_error = error;

@@ -17,6 +17,7 @@
 #include <ctime>
 #include <map>
 #include <mutex>
+#include <random>
 #include <thread>
 #include <curl/curl.h>
 #include <vector>
@@ -295,6 +296,7 @@ struct bt_video {
   double resolvedAtMs = 0;
   std::string clientKey, visitor;   // for a PO token made on demand (bt_fetch)
   std::string pot;                  // token attached to the URLs ("" = none)
+  std::string reportPlayback, reportWatchtime, cookie, cpn;   // viewing reports
   const std::string* field(const char* k) const { for (auto& p : fields) if (p.first == k) return &p.second; return nullptr; }
 };
 
@@ -307,6 +309,7 @@ static bool parseVideo(const std::string& text, bt_video& v) {
   for (const std::string& line : split(text, '\n')) {
     std::vector<std::string> p = split(line, '\t');
     if (p.size() >= 3 && p[0] == "v") v.fields.push_back({p[1], p[2]});
+    else if (p.size() >= 3 && p[0] == "r") (p[1] == "playback" ? v.reportPlayback : p[1] == "watchtime" ? v.reportWatchtime : v.cookie) = p[2];
     else if (p.size() >= 14 && p[0] == "f") {
       FormatRec r; r.mime = p[2]; r.codecs = p[3]; r.quality = p[11]; r.muxed = p[12] == "1"; r.url = p[13];
       r.f.itag = atoi(p[1].c_str()); r.f.width = atoi(p[4].c_str()); r.f.height = atoi(p[5].c_str()); r.f.fps = atoi(p[6].c_str());
@@ -436,6 +439,8 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
       std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
       vid->resolvedAtMs = plat_now_ms();
       vid->clientKey = clientKey; vid->visitor = visitor; vid->pot = pot;
+      { static const char* A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";   // client playback nonce
+        std::random_device rd; for (int i = 0; i < 16; i++) vid->cpn += A[rd() % 64]; }
       *out = vid;
       return 0;
     }
@@ -604,7 +609,8 @@ void bt_stream_close(bt_stream* s) {
 
 // ---------------------------------------------------------------- video lists, watch page, pictures
 struct ItemRec { std::string id, title, channel, duration, views, published, thumbnail, channelId, avatar, snippet; bt_item it{}; };
-struct bt_list { std::vector<ItemRec> items; std::string message, more; };
+struct ChipRec { std::string title, token; int selected = 0; };
+struct bt_list { std::vector<ItemRec> items; std::vector<ChipRec> chips; std::string message, more; };
 struct bt_page { std::vector<std::pair<std::string, std::string>> fields; bt_list related; };
 
 // "i", "c", "m" and "w" lines (core/js/web.js) into a list and, for a watch page, its fields.
@@ -617,6 +623,7 @@ static void parseLines(const std::string& text, bt_list& l, bt_page* page) {
       r.it.length_seconds = atoi(p[6].c_str()); r.it.live = atoi(p[11].c_str());
       l.items.push_back(std::move(r));
     } else if (p.size() >= 2 && p[0] == "c") l.more = p[1];
+    else if (p.size() >= 4 && p[0] == "h") l.chips.push_back({p[1], p[2], atoi(p[3].c_str())});
     else if (p.size() >= 3 && p[0] == "m") l.message = p[1] + (p[2].empty() ? "" : "\n" + p[2]);
     else if (p.size() >= 3 && p[0] == "w" && page) {
       std::string v;   // \n and \\ escapes (description)
@@ -686,6 +693,16 @@ int bt_list_more(bt_core* c, const bt_list* l, bt_list** out) {
   return runList(c, "more", l->more, out);
 }
 void bt_list_free(bt_list* l) { delete l; }
+int bt_list_chip_count(const bt_list* l) { return l ? (int)l->chips.size() : 0; }
+const char* bt_list_chip(const bt_list* l, int i, int* selected) {
+  if (!l || i < 0 || i >= (int)l->chips.size()) { if (selected) *selected = 0; return ""; }
+  if (selected) *selected = l->chips[i].selected;
+  return l->chips[i].title.c_str();
+}
+int bt_list_chip_open(bt_core* c, const bt_list* l, int i, bt_list** out) {
+  if (!l || i < 0 || i >= (int)l->chips.size()) { t_err = "no such chip"; if (out) *out = nullptr; return 1; }
+  return l->chips[i].token.empty() ? bt_home(c, out) : runList(c, "more", l->chips[i].token, out);
+}
 
 int bt_watch(bt_core* c, const char* video_id, bt_page** out) {
   if (!c || !video_id || !out) return 1;
@@ -723,5 +740,27 @@ int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size) {
   return 0;
 }
 void bt_free(void* p) { free(p); }
+
+// One viewing report: GET the address YouTube's player answer named, with the parameters its player adds.
+static int report(bt_core* c, const bt_video* v, const std::string& base, const std::string& params) {
+  if (!c || !v) return 1;
+  t_err.clear();
+  if (c->cfg.no_reports) return 0;
+  if (base.empty()) { t_err = "no report address for this video"; return 1; }
+  HttpRequest rq; rq.url = base + (base.find('?') == std::string::npos ? "?" : "&") + "ver=2&cpn=" + v->cpn + params; rq.timeoutSec = 30;
+  rq.headers = {"user-agent: " + std::string(bt_video_field(v, "user_agent")), "cookie: " + v->cookie};
+  static thread_local Http http;
+  if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
+  HttpResponse rs;
+  if (!http.perform(rq, rs)) { t_err = "report: " + rs.err; return 1; }
+  if (rs.status / 100 != 2) { t_err = "report: HTTP " + std::to_string(rs.status); return 1; }
+  return 0;
+}
+static std::string secs(double s) { char b[32]; snprintf(b, sizeof b, "%.3f", s < 0 ? 0 : s); return b; }
+int bt_report_start(bt_core* c, const bt_video* v) { return report(c, v, v ? v->reportPlayback : "", ""); }
+int bt_report_watched(bt_core* c, const bt_video* v, double from, double to, double position, int paused, int final) {
+  return report(c, v, v ? v->reportWatchtime : "", "&cmt=" + secs(position) + "&st=" + secs(from) + "&et=" + secs(to) +
+                "&state=" + (paused || final ? "paused" : "playing") + (final ? "&final=1" : ""));
+}
 
 }  // extern "C"

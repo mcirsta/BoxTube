@@ -67,6 +67,9 @@ class MpvItem : public QQuickItem {
   void setStatus(const QString& s) { if (s != m_status) { m_status = s; emit statusChanged(); } }
   void setBusy(bool b) { if (b != m_busy) { m_busy = b; emit busyChanged(); } }
   void play(std::shared_ptr<Playing> p, double start);
+  // Viewing reports (bt_report_*), as YouTube's player sends them: they shape the home page.
+  void reportProgress();
+  void reportStretch(bool paused, bool final);
   static int openStream(void* user, char* uri, struct mpv_stream_cb_info* info);
   QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData*) override;
   void releaseResources() override;
@@ -82,4 +85,5 @@ class MpvItem : public QQuickItem {
   QString m_title, m_channel, m_status, m_streamInfo;
   bool m_busy = false, m_paused = false;
   double m_duration = 0, m_position = 0, m_volume = 100;
+  struct Report { std::shared_ptr<Playing> p; bool started = false; double from = 0, last = 0; qint64 sentMs = 0; } m_report;
 };

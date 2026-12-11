@@ -2,6 +2,7 @@
 // thumbnails and avatars through the core as "image://bt/<encoded url>".
 #pragma once
 #include <QAbstractListModel>
+#include <QStringList>
 #include <QQuickAsyncImageProvider>
 #include <QVector>
 #include <memory>
@@ -16,6 +17,8 @@ class VideoList : public QAbstractListModel {
   Q_PROPERTY(QString message READ message NOTIFY changed)   // the page's own text when it has no videos
   Q_PROPERTY(bool hasMore READ hasMore NOTIFY changed)
   Q_PROPERTY(int count READ count NOTIFY changed)
+  Q_PROPERTY(QStringList chips READ chips NOTIFY changed)        // home page topics: "All", "Music", ...
+  Q_PROPERTY(int selectedChip READ selectedChip NOTIFY changed)
  public:
   struct Video { QString id, title, channel, channelId, avatar, duration, views, published, thumbnail, snippet; int lengthSeconds = 0, live = 0; };
   enum Role { IdRole = Qt::UserRole + 1, TitleRole, ChannelRole, ChannelIdRole, AvatarRole, DurationRole, ViewsRole, PublishedRole,
@@ -29,9 +32,12 @@ class VideoList : public QAbstractListModel {
   QString message() const { return m_message; }
   bool hasMore() const { return m_last && bt_list_has_more(m_last); }
   int count() const { return m_items.size(); }
+  QStringList chips() const { return m_chips; }
+  int selectedChip() const { return m_selectedChip; }
 
   Q_INVOKABLE void home();
   Q_INVOKABLE void search(const QString& query);
+  Q_INVOKABLE void openChip(int index);   // the videos of one topic chip (from the home page's chips)
   Q_INVOKABLE void loadMore();   // the next page, appended; nothing while busy or at the end
   Q_INVOKABLE void clear();
 
@@ -42,11 +48,15 @@ class VideoList : public QAbstractListModel {
   void changed();
 
  private:
-  void start(int kind, const QString& query);   // 0 home, 1 search, 2 more
+  void start(int kind, const QString& query, int chip = -1);   // 0 home, 1 search, 2 more, 3 chip
   void take(std::shared_ptr<void> owner, const bt_list* l, bool append, const QString& error);
   QVector<Video> m_items;
   std::shared_ptr<void> m_owner;   // holds m_last
   const bt_list* m_last = nullptr; // the latest page: where the next one comes from
+  std::shared_ptr<void> m_chipOwner;   // holds m_chipList: the page whose chips are shown
+  const bt_list* m_chipList = nullptr;
+  QStringList m_chips;
+  int m_selectedChip = -1;
   int m_ticket = 0;
   bool m_busy = false;
   QString m_error, m_message;

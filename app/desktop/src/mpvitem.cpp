@@ -1,4 +1,5 @@
 #include "mpvitem.h"
+#include <QDateTime>
 #include "videorenderer.h"
 #include <QGuiApplication>
 #include <QMetaObject>
@@ -132,6 +133,9 @@ void MpvItem::open(const QString& linkOrId) {
 }
 
 void MpvItem::play(std::shared_ptr<Playing> p, double start) {
+  reportStretch(false, true);
+  m_report = Report();
+  m_report.p = p;
   p->seq = ++m_seq;
   { std::lock_guard<std::mutex> lk(m_lock); m_current = p; }
   const QString title = QString::fromUtf8(bt_video_field(p->video, "title"));
@@ -173,6 +177,8 @@ int MpvItem::openStream(void* user, char* uri, mpv_stream_cb_info* info) {
 void MpvItem::stop() {
   ++m_resolving;   // a resolve still running is dropped when it ends
   setBusy(false);
+  reportStretch(false, true);
+  m_report = Report();
   const char* cmd[] = {"stop", nullptr};
   mpv_command(m_mpv, cmd);
   { std::lock_guard<std::mutex> lk(m_lock); m_current.reset(); }
@@ -207,6 +213,37 @@ void MpvItem::setVolume(double v) {
   mpv_set_property_async(m_mpv, 0, "volume", MPV_FORMAT_DOUBLE, &v);
 }
 
+void MpvItem::reportProgress() {
+  Report& r = m_report;
+  if (!r.p || m_paused) return;
+  const double pos = m_position;
+  const qint64 now = QDateTime::currentMSecsSinceEpoch();
+  if (!r.started) {
+    if (pos <= 0) return;
+    r.started = true; r.from = r.last = pos; r.sentMs = now;
+    std::shared_ptr<Playing> p = r.p;
+    std::thread([p] { if (bt_report_start(MpvItem::core(), p->video)) qInfo("viewing report: %s", bt_last_error(MpvItem::core())); }).detach();
+    return;
+  }
+  if (pos < r.last - 1 || pos > r.last + 3) { reportStretch(false, false); r.from = pos; }   // a seek ends a stretch
+  r.last = pos;
+  if (now - r.sentMs >= 30000) reportStretch(false, false);
+}
+
+// The stretch played since the last report [from, last]; final when this viewing is over.
+void MpvItem::reportStretch(bool paused, bool final) {
+  Report& r = m_report;
+  if (!r.p || !r.started) return;
+  const double from = r.from, to = r.last;
+  r.from = r.last; r.sentMs = QDateTime::currentMSecsSinceEpoch();
+  if (to <= from && !final) return;
+  std::shared_ptr<Playing> p = r.p;
+  std::thread([p, from, to, paused, final] {
+    if (bt_report_watched(MpvItem::core(), p->video, from, to, to, paused, final)) qInfo("viewing report: %s", bt_last_error(MpvItem::core()));
+  }).detach();
+  if (final) r.started = false;
+}
+
 void MpvItem::onMpvEvents() {
   for (;;) {
     mpv_event* ev = mpv_wait_event(m_mpv, 0);
@@ -215,9 +252,9 @@ void MpvItem::onMpvEvents() {
       case MPV_EVENT_PROPERTY_CHANGE: {
         mpv_event_property* pr = (mpv_event_property*)ev->data;
         const bool has = pr->format != MPV_FORMAT_NONE && pr->data;
-        if (!strcmp(pr->name, "time-pos")) { m_position = has ? *(double*)pr->data : 0; emit positionChanged(); }
+        if (!strcmp(pr->name, "time-pos")) { m_position = has ? *(double*)pr->data : 0; emit positionChanged(); if (has) reportProgress(); }
         else if (!strcmp(pr->name, "duration")) { m_duration = has ? *(double*)pr->data : 0; emit durationChanged(); }
-        else if (!strcmp(pr->name, "pause")) { m_paused = has && *(int*)pr->data; emit pausedChanged(); }
+        else if (!strcmp(pr->name, "pause")) { m_paused = has && *(int*)pr->data; emit pausedChanged(); if (m_paused) reportStretch(true, false); }
         else if (!strcmp(pr->name, "volume")) { if (has) { m_volume = *(double*)pr->data; emit volumeChanged(); } }
         else if (!strcmp(pr->name, "hwdec-current") && has) qInfo("decoder: %s", *(char**)pr->data);
         break;
@@ -225,6 +262,7 @@ void MpvItem::onMpvEvents() {
       case MPV_EVENT_FILE_LOADED: setStatus(QString()); break;
       case MPV_EVENT_END_FILE: {
         mpv_event_end_file* e = (mpv_event_end_file*)ev->data;
+        if (e->reason == MPV_END_FILE_REASON_EOF) reportStretch(false, true);
         if (e->reason == MPV_END_FILE_REASON_ERROR) setStatus(tr("Playback failed: %1").arg(QString::fromUtf8(mpv_error_string(e->error))));
         break;
       }

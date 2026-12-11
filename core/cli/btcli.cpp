@@ -18,7 +18,7 @@ static double nowMs() { return std::chrono::duration<double, std::milli>(std::ch
 static int sink(void* u, const unsigned char* p, size_t n) { return u && fwrite(p, 1, n, (FILE*)u) != n ? 1 : 0; }
 
 int main(int argc, char** argv) {
-  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId>   [--tv] [--pages N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
+  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId>   [--tv] [--pages N] [--chip N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
   const std::string root = arg(argc, argv, "--root", "."), data = arg(argc, argv, "--data", "build/btdata");
   bt_config cfg{};
   cfg.root_dir = root.c_str(); cfg.data_dir = data.c_str(); cfg.ca_file = arg(argc, argv, "--ca", nullptr);
@@ -39,6 +39,11 @@ int main(int argc, char** argv) {
                *it->channel_avatar ? "" : " (no avatar)");
       }
       if (*bt_list_message(l)) printf("message: %s\n", bt_list_message(l));
+      if (bt_list_chip_count(l)) {
+        printf("chips:");
+        for (int i = 0; i < bt_list_chip_count(l); i++) { int sel = 0; const char* t = bt_list_chip(l, i, &sel); printf(" %d:%s%s", i, t, sel ? "*" : ""); }
+        printf("\n");
+      }
     };
     const bool watch = !strcmp(argv[1], "watch"), search = !strcmp(argv[1], "search");
     if ((search || watch) && argc < 3) { fputs("search needs a query, watch a video id\n", stderr); bt_close(core); return 2; }
@@ -55,6 +60,13 @@ int main(int argc, char** argv) {
       if (search ? bt_search(core, argv[2], &own) : bt_home(core, &own)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
       l = own;
       printf("%d videos in %.0f ms\n", bt_list_count(l), nowMs() - t0);
+      const int chip = atoi(arg(argc, argv, "--chip", "-1"));
+      if (chip >= 0) {   // --chip N: open that topic chip of the home page instead
+        bt_list* c2 = nullptr; const double t1 = nowMs();
+        if (bt_list_chip_open(core, own, chip, &c2)) { fprintf(stderr, "chip failed: %s\n", bt_last_error(core)); bt_list_free(own); bt_close(core); return 1; }
+        printf("chip %d: %d videos in %.0f ms\n", chip, bt_list_count(c2), nowMs() - t1);
+        bt_list_free(own); own = c2; l = own;
+      }
     }
     show(l);
     const bt_item* first = bt_list_count(l) > 0 ? bt_list_item(l, 0) : nullptr;

@@ -138,3 +138,18 @@ API added: `bt_list_has_more` / `bt_list_more` (next page from the continuation 
 | `search "blender open movie" --pages 1 --thumb` | 17 videos in 1455 ms (first call fetches the web page for the client version), next page 18 in 803 ms; thumbnail 35 KB, avatar 1.8 KB |
 | `watch WhWc3b3KhnY --pages 1` | 864 ms: title, 11,048,005 views, Premiered Apr 4, 2019, 382K likes, Blender Studio (verified, 578K subscribers), 1457-character description; 20 related, next page 20 in 456 ms |
 | `home` | 0 videos, message "Try searching to get started" (what youtube.com shows logged out) |
+
+## The home page: viewing reports and topic chips (2026-12-11)
+
+Logged out, youtube.com's home page is a feed built from what this visitor (the anonymous cookie in the session file) has watched; with no history it is only the "Try searching to get started" message. YouTube learns what was watched from its player's viewing reports. Our playback goes through the TV client, which reported nothing, so the home page stayed empty.
+
+The TV player answer names the same report addresses as the web player (`playbackTracking.videostatsPlaybackUrl` and `videostatsWatchtimeUrl` on s.youtube.com). The core keeps them with the resolved video (with the session cookies and a 16-character playback nonce) and sends them on request: `bt_report_start` once playback has begun, `bt_report_watched(from, to, position, paused, final)` for each played stretch. `bt_config.no_reports = 1` turns them off. Starting over with no history means a new session file, and with it a new visitor.
+
+| Check (logged out) | Result |
+|---|---|
+| Web player (`/player`, WEB client) for the report addresses | refused, "The page needs to be reloaded" (needs the web player's own setup); not used |
+| TV player answer | carries both addresses |
+| Reports for 3 videos (start + 120 s of watch time each) | 204 each; the web home then answered 689 KB: 22 videos, a Shorts shelf, 21 chips, next page |
+| The desktop app playing one video for 45 s, then leaving it | home led by that video and similar ones; new chip "Christmas carol" |
+
+Home chips: `bt_list_chip_count` / `bt_list_chip` / `bt_list_chip_open` (`btcli home --chip N`). "All" has no token (it is the home page itself). A chip page (Gaming: 34 videos in 448 ms) comes as one page with no next page, as on youtube.com.

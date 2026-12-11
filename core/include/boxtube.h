@@ -24,6 +24,9 @@ typedef struct bt_config {
   /* Where video lists come from: 0 = the web client, the same results and pages as youtube.com (default);
      1 = the TV client tv_simply: small answers, one page, no watch page data (for small devices). */
   int lists;
+  /* Viewing reports: 0 = sent, as YouTube's own player sends them (default); 1 = never. They are what makes the
+     logged-out home page a feed: YouTube keeps the history with the anonymous visitor of the session file. */
+  int no_reports;
 } bt_config;
 
 typedef struct bt_format {
@@ -45,6 +48,11 @@ const char* bt_last_error(bt_core* c);
 /* client: "tv_simply" (default when NULL) or "tv_samsung". Returns 0 on success. */
 int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** out);
 void bt_video_free(bt_video* v);
+/* Viewing reports for a resolved video, as YouTube's player sends them (see bt_config.no_reports). start: once playback
+   has begun. watched: a stretch [from, to] seconds that was played, position = where playback is now; send one at
+   least every 40 s of playing and when playback pauses or ends (final = 1 when this viewing is over). Any thread. */
+int bt_report_start(bt_core* c, const bt_video* v);
+int bt_report_watched(bt_core* c, const bt_video* v, double from, double to, double position, int paused, int final);
 /* fields: id, title, author, length_seconds, client, player (the version the page names), player_used ("<id>-<build>"
    actually solved with), player_source (cached | built | fallback), sts, user_agent,
    pot ("minted", "cached", "none" or "failed: <reason>"), pot_integrity_bytes (grade; 60 = clean, over 64 = poor) */
@@ -96,6 +104,11 @@ const char* bt_list_message(const bt_list* l);
 int bt_list_has_more(const bt_list* l);
 /* The next page of the same list (web lists only). */
 int bt_list_more(bt_core* c, const bt_list* l, bt_list** out);
+/* Topic chips of the home page ("All", "Music", ...). bt_list_chip_open gives the videos for one; a chip without a
+   page ("All" on the home page itself) gives bt_home. */
+int bt_list_chip_count(const bt_list* l);
+const char* bt_list_chip(const bt_list* l, int index, int* selected);
+int bt_list_chip_open(bt_core* c, const bt_list* l, int index, bt_list** out);
 const bt_item* bt_list_item(const bt_list* l, int index);
 void bt_list_free(bt_list* l);
 

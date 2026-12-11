@@ -4,6 +4,7 @@
 //     kind "search" (arg = query), "home", "watch" (arg = video id), "more" (arg = a "c" token from an earlier answer)
 //   Lines:  i ...            a video (__bt.line format, in page order)
 //           c <token>        the next page exists; pass to "more"
+//           h <title> <token> <selected>  a topic chip (home); token "" = the home page itself, else pass to "more"
 //           m <title> <sub>  the page's message instead of videos (the logged-out home page: "Try searching ...")
 //           w <key> <value>  watch page: title, views, date, relative_date, likes, channel, channel_id, avatar,
 //                            subscribers, verified, description (newlines as \n)
@@ -71,7 +72,7 @@
 
   // ---- videos in page order. Ads, Shorts shelves and playlists are left out for now.
   var SKIP = { adSlotRenderer: 1, searchPyvRenderer: 1, promotedSparklesWebRenderer: 1, gridShelfViewModel: 1, reelShelfRenderer: 1,
-    chipCloudRenderer: 1, feedFilterChipBarRenderer: 1, header: 1, menu: 1, playerOverlays: 1, engagementPanels: 1, topbar: 1 };
+    chipCloudRenderer: 1, menu: 1, playerOverlays: 1, engagementPanels: 1, topbar: 1 };
   function collect(root, ep, lines) {
     var seen = {}, more = "";
     function add(o) { if (!o.id || seen[o.id]) return; seen[o.id] = 1; lines.push(B.line(o)); }
@@ -119,6 +120,12 @@
         else if (key === "continuationItemRenderer") {
           var c = v.continuationEndpoint || (v.button && v.button.buttonRenderer && v.button.buttonRenderer.command);
           if (!more && c && c.continuationCommand && c.continuationCommand.token) more = c.continuationCommand.token;
+        }
+        else if (key === "feedFilterChipBarRenderer") {   // home topics: "All" (the home page itself), "Music", ...
+          for (var n = 0; v.contents && n < v.contents.length; n++) {
+            var ch = v.contents[n].chipCloudChipRenderer, cc = ch && ch.navigationEndpoint && ch.navigationEndpoint.continuationCommand;
+            if (ch) lines.push(["h", B.clean(text(ch.text)), cc && cc.token ? ep + ":" + cc.token : "", ch.isSelected ? 1 : 0].join("\t"));
+          }
         }
         else if (key === "feedNudgeRenderer") lines.push(["m", B.clean(text(v.title)), B.clean(text(v.subtitle))].join("\t"));
         else walk(v);

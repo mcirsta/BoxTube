@@ -109,11 +109,53 @@ ApplicationWindow {
         anchors.fill: parent
         currentIndex: window.page === "home" ? 0 : window.page === "search" ? 1 : 2
 
-        // ---- home: video grid, or the page's own message (logged out: "Try searching to get started")
+        // ---- home: topic chips over the video grid, or the page's own message ("Try searching to get started"
+        //      until this visitor has watched something)
         Item {
+            ListView {
+                id: chipBar
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.leftMargin: 24
+                anchors.rightMargin: 24
+                anchors.topMargin: 12
+                height: homeList.chips.length > 0 ? 32 : 0
+                visible: height > 0
+                orientation: ListView.Horizontal
+                spacing: 12
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: homeList.chips
+                delegate: AbstractButton {
+                    id: chip
+                    required property string modelData
+                    required property int index
+                    readonly property bool selected: index === homeList.selectedChip
+                    height: 32
+                    leftPadding: 12
+                    rightPadding: 12
+                    hoverEnabled: true
+                    onClicked: if (!selected) { grid.positionViewAtBeginning(); homeList.openChip(index) }
+                    background: Rectangle {
+                        radius: 8
+                        color: chip.selected ? Theme.text : chip.hovered ? Theme.hover : Theme.tint
+                    }
+                    contentItem: Label {
+                        text: chip.modelData
+                        color: chip.selected ? Theme.background : Theme.text
+                        font.pixelSize: 14
+                        font.weight: Font.Medium
+                        verticalAlignment: Text.AlignVCenter
+                    }
+                }
+            }
             GridView {
                 id: grid
-                anchors.fill: parent
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.top: chipBar.bottom
                 anchors.leftMargin: 24
                 anchors.topMargin: 24
                 clip: true
@@ -147,7 +189,7 @@ ApplicationWindow {
                     font.pixelSize: 14
                 }
             }
-            BusyIndicator { anchors.centerIn: parent; running: homeList.busy && homeList.count === 0 }
+            BusyIndicator { anchors.centerIn: grid; running: homeList.busy && homeList.count === 0 }
         }
 
         // ---- search results

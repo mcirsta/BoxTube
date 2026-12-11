@@ -7,7 +7,7 @@
 //   bt_state()                -> {"visitorData":..., "jar":{...}} to save
 //   bt_player(sts)            -> playability status ("OK"), throws otherwise
 //   bt_challenges()           -> JS expression that solves every n / signature of this video (for re-recording a slim player)
-//   bt_formats(pot)           -> "v\tkey\tvalue" and "f\t..." lines; pot ("" for none) is added to every URL
+//   bt_formats(pot)           -> "v\tkey\tvalue", "r\tkey\tvalue" (viewing reports) and "f\t..." lines; pot ("" for none) is added to every URL
 //   bt_list(kind, arg, saved) -> "i\t..." lines: search results or the home page (see below)
 (function (g) {
   var UA_WEB = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
@@ -172,6 +172,11 @@
     function v(k, val) { lines.push("v\t" + k + "\t" + clean(val)); }
     v("id", S.vid); v("title", vd.title); v("author", vd.author); v("length_seconds", vd.lengthSeconds || 0);
     v("client", S.key); v("player", S.playerId); v("sts", S.sts); v("user_agent", S.C.ua);
+    // Viewing reports (bt_report_*): the addresses YouTube's player reports to, and the visitor's cookies they go with.
+    var pt = S.pr.playbackTracking || {};
+    if (pt.videostatsPlaybackUrl) lines.push("r\tplayback\t" + clean(pt.videostatsPlaybackUrl.baseUrl));
+    if (pt.videostatsWatchtimeUrl) lines.push("r\twatchtime\t" + clean(pt.videostatsWatchtimeUrl.baseUrl));
+    lines.push("r\tcookie\t" + clean(cookieHeader(S.jar)));
     for (i = 0; i < S.fmts.length; i++) {
       var x = S.fmts[i], f = x.f, url = x.base;
       if (x.nIn) {
