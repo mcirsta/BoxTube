@@ -14,6 +14,7 @@
 #include <string>
 #include <atomic>
 #include <condition_variable>
+#include <deque>
 #include <ctime>
 #include <map>
 #include <mutex>
@@ -514,8 +515,86 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
 }  // extern "C"
 
 // ---------------------------------------------------------------- read-ahead stream
+// A GET for the live stream (playlists, segments) with the client's User-Agent; stop aborts a transfer in progress.
+static bool liveGet(bt_core* c, const std::string& url, const std::string& ua, std::string& body, int& status, std::string& err, const std::atomic<bool>& stop) {
+  HttpRequest rq; rq.url = url; rq.timeoutSec = 30; rq.headers = {"user-agent: " + ua};
+  body.clear(); err.clear(); status = 0;
+  rq.sink = [&](const unsigned char* p, size_t n) { if (stop) return false; body.append((const char*)p, n); return true; };
+  static thread_local Http http;
+  if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
+  HttpResponse rs;
+  const bool ok = http.perform(rq, rs);
+  status = rs.status;
+  if (!ok) err = rs.err;
+  return ok;
+}
+
 struct bt_stream {
   bt_core* c; const bt_video* v; const bt_format* f;
+  // Live (bt_live_open): segments in order, oldest first; read drains the front. ended = the broadcast stopped.
+  bool live = false, ended = false;
+  std::string hls, ua; int maxHeight = 1080;
+  std::deque<std::string> q; size_t qOff = 0;
+  void sleepOpen(int ms) { std::unique_lock<std::mutex> lk(m); cv.wait_for(lk, std::chrono::milliseconds(ms), [this] { return closing.load(); }); }
+  void fail(const std::string& e) { std::lock_guard<std::mutex> lk(m); fatal = e; cv.notify_all(); }
+  // The master playlist gives one variant per height (MPEG-TS, video and audio together). Its own playlist is read once:
+  // it lists hours of segments (4 MB), and segment addresses differ only in their number (/sq/N/), so the worker counts on
+  // from the newest one. A segment not made yet is held by the server for a few seconds, then answered 404.
+  void runLive() {
+    std::string body, err; int status = 0;
+    if (!liveGet(c, hls, ua, body, status, err, closing) || status != 200) return fail("live: master playlist: " + (err.empty() ? "HTTP " + std::to_string(status) : err));
+    std::vector<std::string> lines = split(body, '\n');
+    std::string url, low; int h = 0, lowH = 1 << 30;
+    for (size_t i = 0; i < lines.size(); i++) {
+      if (lines[i].compare(0, 18, "#EXT-X-STREAM-INF:") != 0) continue;
+      const size_t r = lines[i].find("RESOLUTION="), x = r == std::string::npos ? r : lines[i].find('x', r);
+      const int hh = x == std::string::npos ? 0 : atoi(lines[i].c_str() + x + 1);
+      size_t k = i + 1; while (k < lines.size() && (lines[k].empty() || lines[k][0] == '#')) k++;
+      if (k >= lines.size()) break;
+      std::string u = lines[k]; while (!u.empty() && (u.back() == '\r' || u.back() == ' ')) u.pop_back();
+      if (hh <= maxHeight && hh > h) { h = hh; url = u; }
+      if (hh < lowH) { lowH = hh; low = u; }
+    }
+    if (url.empty()) { url = low; h = lowH; }
+    if (url.empty()) return fail("live: no variant in the master playlist");
+    if (!liveGet(c, url, ua, body, status, err, closing) || status != 200) return fail("live: playlist: " + (err.empty() ? "HTTP " + std::to_string(status) : err));
+    std::string newest;
+    for (size_t e = body.size(); e > 0 && newest.empty();) {
+      size_t b = body.rfind('\n', e - 1); b = b == std::string::npos ? 0 : b + 1;
+      std::string l = body.substr(b, e - b); while (!l.empty() && (l.back() == '\r' || l.back() == '\n' || l.back() == ' ')) l.pop_back();
+      if (!l.empty() && l[0] != '#') newest = l;
+      e = b ? b - 1 : 0;
+    }
+    body.clear(); body.shrink_to_fit();
+    const size_t a = newest.find("/sq/");
+    if (a == std::string::npos) return fail("live: no segment number in the playlist");
+    size_t d = a + 4; while (d < newest.size() && isdigit((unsigned char)newest[d])) d++;
+    long long sq = atoll(newest.c_str() + a + 4) - 2;   // three segments behind the newest: a little margin, as players keep
+    if (sq < 0) sq = 0;
+    const std::string head = newest.substr(0, a + 4);
+    std::string tail = newest.substr(d);
+    const size_t du = tail.find("/dur/");   // each segment's own length; optional
+    if (du != std::string::npos) { size_t z = tail.find('/', du + 5); tail.erase(du, (z == std::string::npos ? tail.size() : z) - du); }
+    { std::lock_guard<std::mutex> lk(m); liveHeight = h; }
+    int misses = 0, failures = 0;
+    while (!closing) {
+      { std::unique_lock<std::mutex> lk(m); cv.wait(lk, [this] { return closing || q.size() < 3; }); }
+      if (closing) break;
+      std::string seg;
+      const bool ok = liveGet(c, head + std::to_string(sq) + tail, ua, seg, status, err, closing);
+      if (closing) break;
+      if (ok && status == 200 && !seg.empty()) {
+        std::lock_guard<std::mutex> lk(m); q.push_back(std::move(seg)); sq++; misses = failures = 0; cv.notify_all();
+      } else if (status == 404 || status == 204 || (ok && status == 200)) {
+        if (++misses >= 8) { std::lock_guard<std::mutex> lk(m); ended = true; cv.notify_all(); break; }   // about a minute without a new segment
+        sleepOpen(1000);
+      } else {
+        if (++failures >= 5) return fail("live: segment " + std::to_string(sq) + ": " + (err.empty() ? "HTTP " + std::to_string(status) : err));
+        sleepOpen(500 * failures);
+      }
+    }
+  }
+  int liveHeight = 0;
   long long size = 0, ahead = 8 << 20;
   static const long long CHUNK = 1 << 20;
   std::mutex m; std::condition_variable cv;
@@ -573,6 +652,20 @@ bt_stream* bt_stream_open(bt_core* c, const bt_video* v, const bt_format* f, lon
 long long bt_stream_read(bt_stream* s, void* buf, long long n) {
   if (!s || n < 0) return -1;
   std::unique_lock<std::mutex> lk(s->m);
+  while (s->live) {
+    if (s->cancelled || s->closing) return -1;
+    if (!s->q.empty()) {
+      const std::string& f = s->q.front();
+      const long long avail = (long long)(f.size() - s->qOff), k = n < avail ? n : avail;
+      memcpy(buf, f.data() + s->qOff, (size_t)k);
+      s->qOff += (size_t)k; s->pos += k;
+      if (s->qOff >= f.size()) { s->q.pop_front(); s->qOff = 0; s->cv.notify_all(); }
+      return k;
+    }
+    if (s->ended) return 0;
+    if (!s->fatal.empty()) { t_err = s->fatal; return -1; }
+    s->cv.wait(lk);
+  }
   for (;;) {
     if (s->cancelled || s->closing) return -1;
     const long long p = s->pos.load();
@@ -591,13 +684,24 @@ long long bt_stream_read(bt_stream* s, void* buf, long long n) {
   }
 }
 long long bt_stream_seek(bt_stream* s, long long p) {
-  if (!s || p < 0 || p > s->size) return -1;
+  if (!s || s->live || p < 0 || p > s->size) return -1;
   std::lock_guard<std::mutex> lk(s->m);
   s->pos = p; s->fatal.clear();
   s->cv.notify_all();
   return p;
 }
-long long bt_stream_size(bt_stream* s) { return s ? s->size : -1; }
+long long bt_stream_size(bt_stream* s) { return s && !s->live ? s->size : -1; }
+bt_stream* bt_live_open(bt_core* c, const bt_video* v, int max_height) {
+  if (!c || !v) return nullptr;
+  const std::string* h = v->field("hls");
+  if (!h || h->empty()) { t_err = "not a live stream (no HLS manifest)"; return nullptr; }
+  bt_stream* s = new bt_stream();
+  s->c = c; s->v = v; s->f = nullptr; s->live = true; s->hls = *h; s->ua = bt_video_field(v, "user_agent");
+  s->maxHeight = max_height > 0 ? max_height : 1080;
+  s->worker = std::thread([s] { s->runLive(); });
+  return s;
+}
+int bt_live_height(bt_stream* s) { if (!s) return 0; std::lock_guard<std::mutex> lk(s->m); return s->liveHeight; }
 void bt_stream_cancel(bt_stream* s) { if (!s) return; std::lock_guard<std::mutex> lk(s->m); s->cancelled = true; s->cv.notify_all(); }
 void bt_stream_close(bt_stream* s) {
   if (!s) return;
@@ -609,36 +713,56 @@ void bt_stream_close(bt_stream* s) {
 }  // extern "C"
 
 // ---------------------------------------------------------------- video lists, watch page, pictures
-struct ItemRec { std::string id, title, channel, duration, views, published, thumbnail, channelId, avatar, snippet; int shelf = -1; bt_item it{}; };
+struct ItemRec { std::string id, title, channel, duration, views, published, thumbnail, channelId, avatar, snippet, playlistId; int shelf = -1, type = 0, index = -1; bt_item it{}; };
+struct CommentRec { std::string id, author, channelId, avatar, published, likes, replies, repliesToken, text; int flags = 0, level = 0; bt_comment c{}; };
 struct ChipRec { std::string title, token; int selected = 0; };
 struct ShelfRec { std::string title, kind; };
-struct bt_list { std::vector<ItemRec> items; std::vector<ChipRec> chips; std::vector<ShelfRec> shelves; std::string message, more; };
+struct bt_list { std::vector<ItemRec> items; std::vector<ChipRec> chips; std::vector<ShelfRec> shelves; std::vector<CommentRec> comments;
+                 std::vector<std::pair<std::string, std::string>> fields; std::string message, more; };
 struct TabRec { std::string title, params; int selected = 0; };
-struct bt_page { std::vector<std::pair<std::string, std::string>> fields; std::vector<TabRec> tabs; bt_list related; };
+struct bt_page { std::vector<std::pair<std::string, std::string>> fields; std::vector<TabRec> tabs; bt_list related, playlist; };
 
-// "i", "c", "m" and "w" lines (core/js/web.js) into a list and, for a watch page, its fields.
+static std::string unescape(const std::string& s) {   // \n and \\ escapes (descriptions, comments)
+  std::string v;
+  for (size_t i = 0; i < s.size(); i++) {
+    if (s[i] == '\\' && i + 1 < s.size()) { char n = s[++i]; v += n == 'n' ? '\n' : n; }
+    else v += s[i];
+  }
+  return v;
+}
+static ItemRec itemOf(const std::vector<std::string>& p, int shelf) {
+  ItemRec r; r.id = p[1]; r.title = p[2]; r.channel = p[3]; r.channelId = p[4]; r.avatar = p[5]; r.duration = p[7];
+  r.views = p[8]; r.published = p[9]; r.thumbnail = p[10]; r.snippet = p[12];
+  r.it.length_seconds = atoi(p[6].c_str()); r.it.live = atoi(p[11].c_str()); r.shelf = shelf;
+  if (p.size() >= 16) { r.type = atoi(p[13].c_str()); r.playlistId = p[14]; r.index = atoi(p[15].c_str()); }
+  return r;
+}
+static void finishItems(bt_list& l) {
+  for (ItemRec& r : l.items) {
+    r.it.shelf = r.shelf; r.it.type = r.type; r.it.index = r.index; r.it.playlist_id = r.playlistId.c_str();
+    r.it.id = r.id.c_str(); r.it.title = r.title.c_str(); r.it.channel = r.channel.c_str(); r.it.duration = r.duration.c_str();
+    r.it.views = r.views.c_str(); r.it.published = r.published.c_str(); r.it.thumbnail = r.thumbnail.c_str();
+    r.it.channel_id = r.channelId.c_str(); r.it.channel_avatar = r.avatar.c_str(); r.it.snippet = r.snippet.c_str();
+  }
+}
+
+// Lines of core/js/web.js into a list and, for a page, its fields, tabs and playlist panel.
 static void parseLines(const std::string& text, bt_list& l, bt_page* page) {
   int shelf = -1;
   for (const std::string& line : split(text, '\n')) {
     std::vector<std::string> p = split(line, '\t');
-    if (p.size() >= 13 && p[0] == "i") {
-      ItemRec r; r.id = p[1]; r.title = p[2]; r.channel = p[3]; r.channelId = p[4]; r.avatar = p[5]; r.duration = p[7];
-      r.views = p[8]; r.published = p[9]; r.thumbnail = p[10]; r.snippet = p[12];
-      r.it.length_seconds = atoi(p[6].c_str()); r.it.live = atoi(p[11].c_str()); r.shelf = shelf;
-      l.items.push_back(std::move(r));
+    if (p.size() >= 13 && p[0] == "i") l.items.push_back(itemOf(p, shelf));
+    else if (p.size() >= 13 && p[0] == "q" && page) page->playlist.items.push_back(itemOf(p, -1));
+    else if (p.size() >= 12 && p[0] == "k") {
+      CommentRec r; r.id = p[1]; r.author = p[2]; r.channelId = p[3]; r.avatar = p[4]; r.published = p[5]; r.likes = p[6];
+      r.replies = p[7]; r.repliesToken = p[8]; r.flags = atoi(p[9].c_str()); r.level = atoi(p[10].c_str()); r.text = unescape(p[11]);
+      l.comments.push_back(std::move(r));
     } else if (p.size() >= 2 && p[0] == "c") l.more = p[1];
     else if (p.size() >= 3 && p[0] == "s") { l.shelves.push_back({p[1], p[2]}); shelf = (int)l.shelves.size() - 1; }
     else if (p.size() >= 4 && p[0] == "t" && page) page->tabs.push_back({p[1], p[2], atoi(p[3].c_str())});
     else if (p.size() >= 4 && p[0] == "h") l.chips.push_back({p[1], p[2], atoi(p[3].c_str())});
     else if (p.size() >= 3 && p[0] == "m") l.message = p[1] + (p[2].empty() ? "" : "\n" + p[2]);
-    else if (p.size() >= 3 && p[0] == "w" && page) {
-      std::string v;   // \n and \\ escapes (description)
-      for (size_t i = 0; i < p[2].size(); i++) {
-        if (p[2][i] == '\\' && i + 1 < p[2].size()) { char n = p[2][++i]; v += n == 'n' ? '\n' : n; }
-        else v += p[2][i];
-      }
-      page->fields.push_back({p[1], v});
-    }
+    else if (p.size() >= 3 && p[0] == "w") (page ? page->fields : l.fields).push_back({p[1], unescape(p[2])});
   }
   {   // keep only shelves with videos, numbered in order
     std::vector<int> map(l.shelves.size(), -1); std::vector<ShelfRec> kept;
@@ -646,11 +770,13 @@ static void parseLines(const std::string& text, bt_list& l, bt_page* page) {
     for (ItemRec& r : l.items) if (r.shelf >= 0) r.shelf = map[r.shelf];
     l.shelves = kept;
   }
-  for (ItemRec& r : l.items) {
-    r.it.shelf = r.shelf;
-    r.it.id = r.id.c_str(); r.it.title = r.title.c_str(); r.it.channel = r.channel.c_str(); r.it.duration = r.duration.c_str();
-    r.it.views = r.views.c_str(); r.it.published = r.published.c_str(); r.it.thumbnail = r.thumbnail.c_str();
-    r.it.channel_id = r.channelId.c_str(); r.it.channel_avatar = r.avatar.c_str(); r.it.snippet = r.snippet.c_str();
+  finishItems(l);
+  if (page) finishItems(page->playlist);
+  for (CommentRec& r : l.comments) {
+    r.c.id = r.id.c_str(); r.c.author = r.author.c_str(); r.c.channel_id = r.channelId.c_str(); r.c.avatar = r.avatar.c_str();
+    r.c.published = r.published.c_str(); r.c.likes = r.likes.c_str(); r.c.reply_count = r.replies.c_str(); r.c.text = r.text.c_str();
+    r.c.creator = r.flags & 1 ? 1 : 0; r.c.verified = r.flags & 2 ? 1 : 0; r.c.hearted = r.flags & 4 ? 1 : 0; r.c.pinned = r.flags & 8 ? 1 : 0;
+    r.c.reply = r.level > 0 ? 1 : 0;
   }
 }
 
@@ -706,6 +832,17 @@ int bt_list_more(bt_core* c, const bt_list* l, bt_list** out) {
   return runList(c, "more", l->more, out);
 }
 void bt_list_free(bt_list* l) { delete l; }
+const char* bt_list_field(const bt_list* l, const char* name) {
+  if (!l || !name) return "";
+  for (auto& f : l->fields) if (f.first == name) return f.second.c_str();
+  return "";
+}
+int bt_list_comment_count(const bt_list* l) { return l ? (int)l->comments.size() : 0; }
+const bt_comment* bt_list_comment(const bt_list* l, int i) { return l && i >= 0 && i < (int)l->comments.size() ? &l->comments[i].c : nullptr; }
+int bt_comment_replies(bt_core* c, const bt_list* l, int i, bt_list** out) {
+  if (!l || i < 0 || i >= (int)l->comments.size() || l->comments[i].repliesToken.empty()) { t_err = "no replies"; if (out) *out = nullptr; return 1; }
+  return runList(c, "more", l->comments[i].repliesToken, out);
+}
 int bt_list_shelf_count(const bt_list* l) { return l ? (int)l->shelves.size() : 0; }
 const char* bt_list_shelf(const bt_list* l, int i, const char** kind) {
   const bool ok = l && i >= 0 && i < (int)l->shelves.size();
@@ -723,15 +860,33 @@ int bt_list_chip_open(bt_core* c, const bt_list* l, int i, bt_list** out) {
   return l->chips[i].token.empty() ? bt_home(c, out) : runList(c, "more", l->chips[i].token, out);
 }
 
-int bt_watch(bt_core* c, const char* video_id, bt_page** out) {
-  if (!c || !video_id || !out) return 1;
+static int webPage(bt_core* c, const char* kind, const std::string& arg, bt_page** out) {
+  if (!c || !out) return 1;
   *out = nullptr; t_err.clear();
   std::string v;
-  if (!runPage(c, "bt_web(\"watch\"," + jstr(video_id) + ",$SAVED)", v)) return 1;
+  if (!runPage(c, "bt_web(" + jstr(kind) + "," + jstr(arg) + ",$SAVED)", v)) return 1;
   bt_page* p = new bt_page();
   parseLines(v, p->related, p);
   *out = p;
   return 0;
+}
+int bt_watch(bt_core* c, const char* video_id, bt_page** out) {
+  if (!video_id || !*video_id) { t_err = "no video"; if (out) *out = nullptr; return 1; }
+  return webPage(c, "watch", video_id, out);
+}
+int bt_watch_in(bt_core* c, const char* video_id, const char* playlist_id, int index, bt_page** out) {
+  if (!video_id || !*video_id) { t_err = "no video"; if (out) *out = nullptr; return 1; }
+  return webPage(c, "watch", std::string(video_id) + "\t" + (playlist_id ? playlist_id : "") + "\t" + std::to_string(index), out);
+}
+const bt_list* bt_page_playlist(const bt_page* p) { return p ? &p->playlist : nullptr; }
+int bt_page_comments(bt_core* c, const bt_page* p, bt_list** out) {
+  const char* tok = bt_page_field(p, "_comments");
+  if (!*tok) { t_err = "no comments on this page"; if (out) *out = nullptr; return 1; }
+  return runList(c, "more", tok, out);
+}
+int bt_playlist(bt_core* c, const char* playlist_id, bt_page** out) {
+  if (!playlist_id || !*playlist_id) { t_err = "no playlist"; if (out) *out = nullptr; return 1; }
+  return webPage(c, "playlist", playlist_id, out);
 }
 const char* bt_page_field(const bt_page* p, const char* name) {
   if (!p || !name) return "";

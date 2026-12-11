@@ -3,30 +3,38 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import BoxTube
 
-// youtube.com's pages in a native window: home, search results, watch page. Lists come from the web client, logged out.
+// youtube.com's pages in a native window: home, search results, watch, channel, playlist and Shorts pages. Lists come
+// from the web client, logged out.
 ApplicationWindow {
     id: window
     property string initialLink
-    property string page: "home"   // home | search | watch | channel
+    property string page: "home"   // home | search | watch | channel | playlist | shorts
     property var history: []
     width: 1400
     height: 900
     visible: true
     color: Theme.background
     title: page === "watch" && watchPage.title ? watchPage.title + " - BoxTube"
-         : page === "channel" && channelPage.title ? channelPage.title + " - BoxTube" : "BoxTube"
+         : page === "channel" && channelPage.title ? channelPage.title + " - BoxTube"
+         : page === "playlist" && playlistPage.title ? playlistPage.title + " - BoxTube" : "BoxTube"
 
+    function leave() {   // players stop when their page is left
+        if (page === "watch") watchView.player.stop()
+        if (page === "shorts") shortsView.stop()
+    }
     function show(p) {
         if (p === page) return
-        if (page === "watch") watchView.player.stop()
+        leave()
         history.push(page)
         page = p
     }
     function back() {
         if (history.length === 0) return
-        if (page === "watch") { watchView.player.stop(); watchPage.clear() }
+        leave()
+        if (page === "watch") watchPage.clear()
         page = history.pop()
         if (page === "watch" && watchPage.videoId) watchView.player.open(watchPage.videoId)   // the player stopped on leaving
+        if (page === "shorts") shortsView.play()
     }
     function openLink(link) {   // a link keeps its start time (t=)
         const id = watchView.player.videoId(link)
@@ -43,11 +51,30 @@ ApplicationWindow {
         channelView.scrollTop()
     }
     function openVideo(id) { openLink("https://www.youtube.com/watch?v=" + id) }
+    function openIn(id, list, index) {   // a video of a playlist, with the playlist beside it
+        if (!list) { openVideo(id); return }
+        show("watch")
+        watchView.player.open(id)
+        watchPage.loadIn(id, list, index)
+        watchView.scrollTop()
+    }
+    function openPlaylist(id) {
+        if (!id) return
+        show("playlist")
+        playlistPage.load(id)
+        playlistView.scrollTop()
+    }
+    function openShorts(ids, at) {
+        if (!ids || ids.length === 0) return
+        show("shorts")
+        shortsView.start(ids, at)
+        shortsView.forceActiveFocus()
+    }
     function submit(text) {
         if (watchView.player.isLink(text)) { openLink(text); return }
         if (text.trim().length === 0) return
         show("search")
-        results.positionViewAtBeginning()
+        searchFlick.contentY = 0
         searchList.search(text)
     }
     function goHome() {
@@ -65,8 +92,17 @@ ApplicationWindow {
     VideoList { id: searchList }
     WatchPage { id: watchPage }
     ChannelPage { id: channelPage }
+    PlaylistPage { id: playlistPage }
 
     Shortcut { sequences: [StandardKey.Back, "Alt+Left"]; onActivated: back() }
+    // page up / down as in a browser
+    function scrollPage(d) {
+        const f = [grid, searchFlick, watchView.flick, channelView.flick, playlistView.flick][["home", "search", "watch", "channel", "playlist"].indexOf(page)]
+        if (!f) return
+        f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, f.contentY + d * f.height * 0.9))
+    }
+    Shortcut { sequence: StandardKey.MoveToNextPage; onActivated: scrollPage(1) }
+    Shortcut { sequence: StandardKey.MoveToPreviousPage; onActivated: scrollPage(-1) }
 
     header: Rectangle {
         height: Theme.headerHeight
@@ -116,7 +152,7 @@ ApplicationWindow {
 
     StackLayout {
         anchors.fill: parent
-        currentIndex: window.page === "home" ? 0 : window.page === "search" ? 1 : window.page === "watch" ? 2 : 3
+        currentIndex: ["home", "search", "watch", "channel", "playlist", "shorts"].indexOf(window.page)
 
         // ---- home: topic chips over the video grid, or the page's own message ("Try searching to get started"
         //      until this visitor has watched something)
@@ -145,7 +181,7 @@ ApplicationWindow {
                     leftPadding: 12
                     rightPadding: 12
                     hoverEnabled: true
-                    onClicked: if (!selected) { grid.positionViewAtBeginning(); homeList.openChip(index) }
+                    onClicked: if (!selected) { grid.contentY = 0; homeList.openChip(index) }
                     background: Rectangle {
                         radius: 8
                         color: chip.selected ? Theme.text : chip.hovered ? Theme.hover : Theme.tint
@@ -159,26 +195,28 @@ ApplicationWindow {
                     }
                 }
             }
-            GridView {
+            Flickable {
                 id: grid
                 anchors.left: parent.left
                 anchors.right: parent.right
                 anchors.bottom: parent.bottom
                 anchors.top: chipBar.bottom
-                anchors.leftMargin: 24
                 anchors.topMargin: 24
+                contentWidth: width
+                contentHeight: homeSections.implicitHeight + 48
                 clip: true
-                model: homeList
-                readonly property int columns: Math.max(1, Math.min(5, Math.floor((width - 24) / 340)))
-                cellWidth: Math.floor((width - 24) / columns)
-                cellHeight: (cellWidth - 16) * 9 / 16 + 140
+                boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.vertical: ScrollBar {}
                 onContentYChanged: if (contentY + height > contentHeight - 800) homeList.loadMore()
-                delegate: VideoCard {
-                    width: grid.cellWidth - 16
-                    height: grid.cellHeight
-                    onOpen: id => openVideo(id)
+                Sections {
+                    id: homeSections
+                    x: 24
+                    width: grid.width - 48
+                    list: homeList
+                    onOpen: (id, list, index) => window.openIn(id, list, index)
                     onOpenChannel: id => window.openChannel(id)
+                    onOpenPlaylist: id => window.openPlaylist(id)
+                    onOpenShorts: (ids, at) => window.openShorts(ids, at)
                 }
             }
             Column {
@@ -204,33 +242,31 @@ ApplicationWindow {
 
         // ---- search results
         Item {
-            ListView {
-                id: results
-                anchors.top: parent.top
-                anchors.bottom: parent.bottom
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.topMargin: 16
-                width: rowWidth
+            Flickable {
+                id: searchFlick
+                anchors.fill: parent
+                contentWidth: width
+                contentHeight: searchSections.implicitHeight + 96
                 clip: true
-                spacing: 16
-                readonly property int rowWidth: Math.min(1096, parent.width - 48)
-                model: searchList
-                ScrollBar.vertical: ScrollBar {   // at the window's edge, not the column's
-                    parent: results.parent
-                    anchors.top: results.top
-                    anchors.bottom: results.bottom
-                    anchors.right: parent.right
-                }
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: ScrollBar {}
                 onContentYChanged: if (contentY + height > contentHeight - 800) searchList.loadMore()
-                delegate: SearchRow {
-                    width: results.rowWidth
-                    onOpen: id => openVideo(id)
+                Sections {   // results one per row, with Shorts shelves between them
+                    id: searchSections
+                    x: (searchFlick.width - width) / 2
+                    y: 16
+                    width: Math.min(1096, searchFlick.width - 48)
+                    rows: true
+                    list: searchList
+                    onOpen: (id, list, index) => window.openIn(id, list, index)
                     onOpenChannel: id => window.openChannel(id)
+                    onOpenPlaylist: id => window.openPlaylist(id)
+                    onOpenShorts: (ids, at) => window.openShorts(ids, at)
                 }
-                footer: Item {
-                    width: results.rowWidth
-                    height: 64
-                    BusyIndicator { anchors.centerIn: parent; running: searchList.busy && searchList.count > 0 }
+                BusyIndicator {
+                    x: (searchFlick.width - width) / 2
+                    y: searchSections.y + searchSections.implicitHeight + 8
+                    running: searchList.busy && searchList.count > 0
                 }
             }
             BusyIndicator { anchors.centerIn: parent; running: searchList.busy && searchList.count === 0 }
@@ -246,15 +282,33 @@ ApplicationWindow {
         WatchView {
             id: watchView
             page: watchPage
-            onOpen: id => openVideo(id)
+            onOpen: id => window.openVideo(id)
+            onOpenIn: (id, list, index) => window.openIn(id, list, index)
             onOpenChannel: id => window.openChannel(id)
+            onOpenPlaylist: id => window.openPlaylist(id)
         }
 
         // ---- channel page
         ChannelView {
             id: channelView
             page: channelPage
-            onOpen: id => openVideo(id)
+            onOpen: (id, list, index) => window.openIn(id, list, index)
+            onOpenChannel: id => window.openChannel(id)
+            onOpenPlaylist: id => window.openPlaylist(id)
+            onOpenShorts: (ids, at) => window.openShorts(ids, at)
+        }
+
+        // ---- playlist page
+        PlaylistView {
+            id: playlistView
+            page: playlistPage
+            onOpenIn: (id, list, index) => window.openIn(id, list, index)
+            onOpenChannel: id => window.openChannel(id)
+        }
+
+        // ---- Shorts
+        ShortsView {
+            id: shortsView
             onOpenChannel: id => window.openChannel(id)
         }
     }

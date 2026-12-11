@@ -31,6 +31,8 @@ class MpvItem : public QQuickItem {
   Q_PROPERTY(double position READ position NOTIFY positionChanged)
   Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
   Q_PROPERTY(QString streamInfo READ streamInfo NOTIFY streamInfoChanged)
+  Q_PROPERTY(bool live READ live NOTIFY streamInfoChanged)   // a live broadcast: no seeking, no duration
+  Q_PROPERTY(bool loop READ loop WRITE setLoop NOTIFY loopChanged)   // play the video again at its end (Shorts)
  public:
   explicit MpvItem(QQuickItem* parent = nullptr);
   ~MpvItem() override;
@@ -44,6 +46,9 @@ class MpvItem : public QQuickItem {
   double position() const { return m_position; }
   double volume() const { return m_volume; }
   QString streamInfo() const { return m_streamInfo; }
+  bool live() const { return m_live; }
+  bool loop() const { return m_loop; }
+  void setLoop(bool on);
   void setVolume(double v);
 
   Q_INVOKABLE void open(const QString& linkOrId);
@@ -59,6 +64,8 @@ class MpvItem : public QQuickItem {
  signals:
   void titleChanged(); void statusChanged(); void busyChanged(); void pausedChanged();
   void durationChanged(); void positionChanged(); void volumeChanged(); void streamInfoChanged();
+  void loopChanged();
+  void ended();   // the video played to its end (not when looping)
 
  private slots:
   void onMpvEvents();
@@ -83,6 +90,7 @@ class MpvItem : public QQuickItem {
   int m_seq = 0, m_resolving = 0;
   DecodeCaps m_caps;
   QString m_title, m_channel, m_status, m_streamInfo;
+  bool m_live = false, m_loop = false, m_eof = false;
   bool m_busy = false, m_paused = false;
   double m_duration = 0, m_position = 0, m_volume = 100;
   struct Report { std::shared_ptr<Playing> p; bool started = false; double from = 0, last = 0; qint64 sentMs = 0; } m_report;

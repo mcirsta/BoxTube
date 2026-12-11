@@ -79,6 +79,12 @@ long long bt_stream_seek(bt_stream* s, long long pos);            /* new positio
 long long bt_stream_size(bt_stream* s);
 void bt_stream_cancel(bt_stream* s);                                /* wakes a blocked read, which then returns -1 */
 void bt_stream_close(bt_stream* s);
+/* A live broadcast (bt_video_field(v, "live") is "1"): its HLS variant up to max_height, from a few segments behind the
+   newest, joined into one endless MPEG-TS stream (video and audio together). Not seekable: bt_stream_seek fails and
+   bt_stream_size gives -1. bt_stream_read returns 0 once the broadcast has sent nothing new for about a minute.
+   bt_live_height: the chosen variant's height once known, else 0. */
+bt_stream* bt_live_open(bt_core* c, const bt_video* v, int max_height);
+int bt_live_height(bt_stream* s);
 
 /* Video lists: search results, the home page, related videos. Logged out; see bt_config.lists for the source.
    Playlists, Shorts and ads are left out for now. */
@@ -96,6 +102,10 @@ typedef struct bt_item {
   const char* channel_avatar; /* picture address, "" if not given */
   const char* snippet;     /* description excerpt shown in search results, "" if none */
   int shelf;               /* index of its shelf (bt_list_shelf), -1 when the list has none */
+  int type;                /* 0 video, 1 Short (vertical; thumbnail 9:16), 2 playlist (id ""; playlist_id; views holds the
+                              video count "17 videos", published its second line) */
+  const char* playlist_id; /* a playlist; for a video, the playlist it is listed in (a playlist page), else "" */
+  int index;               /* a video's position in that playlist, from 0; -1 if none */
 } bt_item;
 typedef struct bt_list bt_list;
 int bt_search(bt_core* c, const char* query, bt_list** out);   /* 0 on success */
@@ -108,28 +118,60 @@ int bt_list_has_more(const bt_list* l);
 int bt_list_more(bt_core* c, const bt_list* l, bt_list** out);
 /* Topic chips of the home page ("All", "Music", ...). bt_list_chip_open gives the videos for one; a chip without a
    page ("All" on the home page itself) gives bt_home. */
-/* Shelves: a channel's home tab groups its videos under titles ("Popular videos", ...). kind: "shelf", or "featured"
-   for the channel's featured video (title ""). Only shelves with videos are listed. */
+/* Shelves: titled groups of items. A channel's home tab groups its videos ("Popular videos", ...: kind "shelf"; its
+   featured video: kind "featured", title ""). Other pages have Shorts shelves (kind "shorts") and the home page titled
+   shelves ("shelf") among their results; the results after such a shelf form a run of kind "list" (title ""). Items
+   before the first shelf have shelf -1. Only shelves with items are listed; each page of a list numbers its own. */
 int bt_list_shelf_count(const bt_list* l);
 const char* bt_list_shelf(const bt_list* l, int index, const char** kind);
 int bt_list_chip_count(const bt_list* l);
 const char* bt_list_chip(const bt_list* l, int index, int* selected);
 int bt_list_chip_open(bt_core* c, const bt_list* l, int index, bt_list** out);
 const bt_item* bt_list_item(const bt_list* l, int index);
+/* A list's own fields: comments have "count" ("12,129 Comments", first page only). "" if absent. */
+const char* bt_list_field(const bt_list* l, const char* name);
 void bt_list_free(bt_list* l);
+
+/* Comments (web client), in a bt_list of their own: bt_page_comments opens a watch page's (1 with an error when it
+   has none: turned off, or a live broadcast). Sort order: the list's chips ("Top", "Newest"), opened with
+   bt_list_chip_open. Next pages: bt_list_more. A comment's replies: bt_comment_replies, a list of their own with next
+   pages ("Show more replies") through bt_list_more. */
+typedef struct bt_comment {
+  const char* id;
+  const char* author;       /* "@handle" */
+  const char* channel_id;
+  const char* avatar;
+  const char* published;    /* "7 years ago", "2 days ago (edited)" */
+  const char* likes;        /* "38K", "" for none */
+  const char* reply_count;  /* "184", "" for none */
+  const char* text;         /* with newlines */
+  int creator, verified, hearted, pinned;   /* by the video's creator; verified author; hearted by the creator; pinned */
+  int reply;                /* 1 for a reply */
+} bt_comment;
+int bt_list_comment_count(const bt_list* l);
+const bt_comment* bt_list_comment(const bt_list* l, int index);
+int bt_comment_replies(bt_core* c, const bt_list* l, int index, bt_list** out);
 
 /* The watch page around the player (web client): fields title, views ("11,048,005 views"), short_views, date
    ("Premiered Apr 4, 2019"), relative_date, likes ("382K"), channel, channel_id, avatar, subscribers ("578K subscribers"),
    verified ("1"/"0"), description (full text). Related videos: the first page; bt_list_more gives the next. */
 typedef struct bt_page bt_page;
 int bt_watch(bt_core* c, const char* video_id, bt_page** out);
+/* The watch page of a video in a playlist (index from 0, or -1 to let YouTube find it): fields also playlist_id,
+   playlist_title, playlist_owner, playlist_count, playlist_index; the panel's entries: bt_page_playlist. */
+int bt_watch_in(bt_core* c, const char* video_id, const char* playlist_id, int index, bt_page** out);
+const bt_list* bt_page_playlist(const bt_page* p);   /* empty outside a playlist */
+int bt_page_comments(bt_core* c, const bt_page* p, bt_list** out);
+/* A playlist page: fields playlist_id, title, owner, owner_id, avatar, video_count ("43 videos"), views, updated,
+   description, thumbnail; its videos in bt_page_list (each with playlist_id and index), next pages with bt_list_more. */
+int bt_playlist(bt_core* c, const char* playlist_id, bt_page** out);
 const char* bt_page_field(const bt_page* p, const char* name);
 const bt_list* bt_page_related(const bt_page* p);
 #define bt_page_list bt_page_related   /* a channel page: the videos of its tab */
 
 /* A channel page (web client), opened on its Home tab: fields channel_id, title, handle ("@BlenderStudio"), subscribers
    ("578K subscribers"), video_count ("296 videos"), verified, avatar, banner, description. Its tabs (those shown so far:
-   Home, Videos, Live) open with bt_channel_tab. The tab's videos: bt_page_list, with shelves on Home, sort chips on
+   Home, Videos, Shorts, Live, Playlists) open with bt_channel_tab. The tab's videos: bt_page_list, with shelves on Home, sort chips on
    Videos and Live, next pages with bt_list_more. */
 int bt_channel(bt_core* c, const char* channel_id, bt_page** out);
 int bt_page_tab_count(const bt_page* p);

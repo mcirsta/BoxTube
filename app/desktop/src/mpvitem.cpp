@@ -22,6 +22,7 @@ MpvCore::~MpvCore() { if (handle) mpv_terminate_destroy(handle); }
 struct Playing {
   bt_video* video = nullptr;
   int videoIndex = -1, audioIndex = -1, seq = 0;
+  bool live = false;   // bt://<seq>/live: the core joins the broadcast's HLS segments (bt_live_open)
   ~Playing() { bt_video_free(video); }
 };
 
@@ -75,6 +76,7 @@ MpvItem::MpvItem(QQuickItem* parent) : QQuickItem(parent) {
   mpv_observe_property(m_mpv, 0, "pause", MPV_FORMAT_FLAG);
   mpv_observe_property(m_mpv, 0, "volume", MPV_FORMAT_DOUBLE);
   mpv_observe_property(m_mpv, 0, "hwdec-current", MPV_FORMAT_STRING);
+  mpv_observe_property(m_mpv, 0, "eof-reached", MPV_FORMAT_FLAG);   // keep-open: the end pauses here instead of ending the file
   mpv_set_wakeup_callback(m_mpv, onWakeup, this);
 }
 
@@ -125,8 +127,9 @@ void MpvItem::open(const QString& linkOrId) {
       if (!v) { self->setStatus(err); return; }
       auto p = std::make_shared<Playing>();
       p->video = v;
-      chooseFormats(v, self->m_caps, p->videoIndex, p->audioIndex);
-      if (p->videoIndex < 0) { self->setStatus(tr("No playable video format")); return; }
+      p->live = !strcmp(bt_video_field(v, "live"), "1") && *bt_video_field(v, "hls");
+      if (!p->live) chooseFormats(v, self->m_caps, p->videoIndex, p->audioIndex);
+      if (!p->live && p->videoIndex < 0) { self->setStatus(tr("No playable video format")); return; }
       self->play(p, start);
     }, Qt::QueuedConnection);
   }).detach();
@@ -141,15 +144,18 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start) {
   const QString title = QString::fromUtf8(bt_video_field(p->video, "title"));
   m_title = title; m_channel = QString::fromUtf8(bt_video_field(p->video, "author"));
   emit titleChanged();
-  const bt_format* vf = bt_video_format(p->video, p->videoIndex);
-  const bt_format* af = p->audioIndex >= 0 ? bt_video_format(p->video, p->audioIndex) : nullptr;
-  m_streamInfo = QStringLiteral("%1 %2%3").arg(QString::fromUtf8(vf->quality), QString::fromUtf8(vf->codecs),
-                                               af ? QStringLiteral(" + ") + QString::fromUtf8(af->codecs) : QString());
+  const bt_format* vf = p->live ? nullptr : bt_video_format(p->video, p->videoIndex);
+  const bt_format* af = !p->live && p->audioIndex >= 0 ? bt_video_format(p->video, p->audioIndex) : nullptr;
+  m_live = p->live;
+  m_streamInfo = p->live ? QStringLiteral("HLS, up to %1p").arg(m_caps.maxHeight)
+                         : QStringLiteral("%1 %2%3").arg(QString::fromUtf8(vf->quality), QString::fromUtf8(vf->codecs),
+                                                         af ? QStringLiteral(" + ") + QString::fromUtf8(af->codecs) : QString());
   emit streamInfoChanged();
   const QByteArray base = "bt://" + QByteArray::number(p->seq);
-  mpv_set_option_string(m_mpv, "audio-files", af ? (base + "/a").constData() : "");
-  mpv_set_option_string(m_mpv, "start", start > 0 ? QByteArray::number(start, 'f', 0).constData() : "none");
-  const QByteArray url = base + "/v";
+  if (af) mpv_set_option_string(m_mpv, "audio-files", (base + "/a").constData());
+  else { const char* clr[] = {"change-list", "audio-files", "clr", "", nullptr}; mpv_command(m_mpv, clr); }   // "" would be one empty file
+  mpv_set_option_string(m_mpv, "start", start > 0 && !p->live ? QByteArray::number(start, 'f', 0).constData() : "none");
+  const QByteArray url = base + (p->live ? "/live" : "/v");
   const char* cmd[] = {"loadfile", url.constData(), "replace", nullptr};
   mpv_command(m_mpv, cmd);
   mpv_set_property_string(m_mpv, "pause", "no");
@@ -164,6 +170,13 @@ int MpvItem::openStream(void* user, char* uri, mpv_stream_cb_info* info) {
   std::shared_ptr<Playing> p;
   { std::lock_guard<std::mutex> lk(self->m_lock); p = self->m_current; }
   if (!p || p->seq != seq) return MPV_ERROR_LOADING_FAILED;
+  if (u.endsWith("/live")) {   // endless and not seekable: no seek or size callbacks
+    bt_stream* s = bt_live_open(core(), p->video, self->m_caps.maxHeight);
+    if (!s) return MPV_ERROR_LOADING_FAILED;
+    info->cookie = new Cookie{p, s};
+    info->read_fn = readFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;
+    return 0;
+  }
   const int idx = u.endsWith("/a") ? p->audioIndex : p->videoIndex;
   const bt_format* f = bt_video_format(p->video, idx);
   if (!f) return MPV_ERROR_LOADING_FAILED;
@@ -183,7 +196,7 @@ void MpvItem::stop() {
   mpv_command(m_mpv, cmd);
   { std::lock_guard<std::mutex> lk(m_lock); m_current.reset(); }
   m_title.clear(); m_channel.clear(); emit titleChanged();
-  m_streamInfo.clear(); emit streamInfoChanged();
+  m_streamInfo.clear(); m_live = false; emit streamInfoChanged();
   setStatus(QString());
 }
 
@@ -196,6 +209,13 @@ bool MpvItem::isLink(const QString& text) const {
   QString id; double start = 0;
   const QString s = text.trimmed();
   return (s.contains(QLatin1String("youtube.com/")) || s.contains(QLatin1String("youtu.be/"))) && parseLink(s, id, start);
+}
+
+void MpvItem::setLoop(bool on) {
+  if (on == m_loop) return;
+  m_loop = on;
+  mpv_set_property_string(m_mpv, "loop-file", on ? "inf" : "no");
+  emit loopChanged();
 }
 
 void MpvItem::togglePause() {
@@ -257,6 +277,11 @@ void MpvItem::onMpvEvents() {
         else if (!strcmp(pr->name, "pause")) { m_paused = has && *(int*)pr->data; emit pausedChanged(); if (m_paused) reportStretch(true, false); }
         else if (!strcmp(pr->name, "volume")) { if (has) { m_volume = *(double*)pr->data; emit volumeChanged(); } }
         else if (!strcmp(pr->name, "hwdec-current") && has) qInfo("decoder: %s", *(char**)pr->data);
+        else if (!strcmp(pr->name, "eof-reached")) {
+          const bool eof = has && *(int*)pr->data;
+          if (eof && !m_eof && m_current) { reportStretch(false, true); emit ended(); }
+          m_eof = eof;
+        }
         break;
       }
       case MPV_EVENT_FILE_LOADED: setStatus(QString()); break;

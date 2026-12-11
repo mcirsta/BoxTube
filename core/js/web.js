@@ -2,14 +2,24 @@
 // session (visitor data and cookies: one visitor, like one browser) and helpers (__bt). Playback stays on the TV path.
 //   bt_web(kind, arg, savedJson) -> lines; then bt_state() is saved
 //     kind "search" (arg = query), "home", "watch" (arg = video id), "channel" (arg = channel id [\t tab params]), "more" (arg = a "c" token from an earlier answer)
-//   Lines:  i ...            a video (__bt.line format, in page order)
+//     kind "playlist" (arg = playlist id), "watch" with arg "<video id>\t<playlist id>[\t<index>]" (a video in a playlist)
+//   Lines:  i ...            a video, Short or playlist (__bt.line format, in page order)
+//           q ...            watch page in a playlist: an entry of the playlist panel (same format)
+//           k <id> <author> <channel id> <avatar> <published> <likes> <replies> <replies token> <flags> <level> <text>
+//                            a comment; flags: 1 by the creator, 2 verified author, 4 hearted by the creator, 8 pinned;
+//                            level 1 = a reply; text with \n escapes
 //           c <token>        the next page exists; pass to "more"
-//           h <title> <token> <selected>  a topic chip (home); token "" = the home page itself, else pass to "more"
-//           s <title> <kind>  a shelf (channel home tab): the videos after it belong to it; kind "shelf" or "featured"
+//           h <title> <token> <selected>  a chip: home topics, a channel's sort order, comment order (Top, Newest);
+//                            token "" = the home page itself, else pass to "more"
+//           s <title> <kind>  a shelf: the items after it belong to it; kind "shelf", "featured" (a channel's video),
+//                            "shorts", or "list" (back to the page's own run of results, title "")
 //           t <title> <params> <selected>  a channel tab
 //           m <title> <sub>  the page's message instead of videos (the logged-out home page: "Try searching ...")
-//           w <key> <value>  watch page: title, views, date, relative_date, likes, channel, channel_id, avatar,
-//                            subscribers, verified, description (newlines as \n)
+//           w <key> <value>  page fields (newlines as \n). Watch page: title, views, date, relative_date, likes, channel,
+//                            channel_id, avatar, subscribers, verified, description, _comments (the comments' page
+//                            token), in a playlist playlist_id, playlist_title, playlist_owner, playlist_count,
+//                            playlist_index. Playlist page: title, owner, owner_id, avatar, video_count, views,
+//                            updated, description, thumbnail. Comments: count ("12,129 Comments").
 (function (g) {
   var B = g.__bt, VERSION_FALLBACK = "2.20261210.01.00", WEEK = 7 * 24 * 3600 * 1000;
 
@@ -69,16 +79,66 @@
     for (var i = 0; i < r.cookies.length; i++) { var m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]); if (m) S.jar[m[1]] = m[2]; }
     var j = JSON.parse(r.body);
     if (!S.visitorData && j.responseContext && j.responseContext.visitorData) S.visitorData = j.responseContext.visitorData;
+    // Newer parts of the page (comments) keep their data in an entity table; the layout points at it by key.
+    ENT = {};
+    var mu = j.frameworkUpdates && j.frameworkUpdates.entityBatchUpdate && j.frameworkUpdates.entityBatchUpdate.mutations;
+    for (i = 0; mu && i < mu.length; i++) if (mu[i].entityKey && mu[i].payload) ENT[mu[i].entityKey] = mu[i].payload;
     return j;
   }
+  var ENT = {};
+  function esc(s) { return String(s == null ? "" : s).replace(/\t/g, " ").replace(/\r/g, "").replace(/\\/g, "\\\\").replace(/\n/g, "\\n"); }
+  function token(o) {   // first continuation token inside o
+    var found = "";
+    (function walk(x) {
+      if (found || !x || typeof x !== "object") return;
+      if (x.continuationCommand && x.continuationCommand.token) { found = x.continuationCommand.token; return; }
+      for (var k in x) walk(x[k]);
+    })(o);
+    return found;
+  }
+  function watchEndpoint(o) {   // first watch link inside o (a playlist entry's list and index)
+    var found = null;
+    (function walk(x) {
+      if (found || !x || typeof x !== "object") return;
+      if (x.watchEndpoint && x.watchEndpoint.videoId) { found = x.watchEndpoint; return; }
+      for (var k in x) walk(x[k]);
+    })(o);
+    return found || {};
+  }
 
-  // ---- videos in page order. Ads, Shorts shelves and playlists are left out for now.
-  var SKIP = { adSlotRenderer: 1, searchPyvRenderer: 1, promotedSparklesWebRenderer: 1, gridShelfViewModel: 1, reelShelfRenderer: 1,
+  // ---- videos, Shorts, playlists and comments in page order. Ads are left out.
+  var SKIP = { adSlotRenderer: 1, searchPyvRenderer: 1, promotedSparklesWebRenderer: 1,
     chipCloudRenderer: 1, menu: 1, playerOverlays: 1, engagementPanels: 1, topbar: 1 };
   // shelves: a channel's home tab groups its videos in titled shelves ("s" lines; the same video may be in several).
+  // Shorts shelves and the home page's titled shelves are listed on every page.
   function collect(root, ep, lines, shelves) {
     var seen = {}, more = "";
-    function add(o) { if (!o.id || seen[o.id]) return; seen[o.id] = 1; lines.push(B.line(o)); }
+    function add(o) { var key = (o.type || 0) + ":" + (o.id || o.playlistId); if (!(o.id || o.playlistId) || seen[key]) return; seen[key] = 1; lines.push(B.line(o)); }
+    function shelf(title, content, kind) {   // a titled run of items; kind "shorts" when they are Shorts
+      var at = lines.length, k, shorts = 0;
+      var outer = seen;   // a shelf may repeat what the page shows elsewhere
+      lines.push(""); seen = {};
+      walk(content);
+      if (!shelves) seen = outer;
+      for (k = at + 1; k < lines.length; k++) if (lines[k].charAt(0) === "i" && lines[k].split("\t")[13] === "1") shorts++;
+      lines[at] = ["s", B.clean(title), kind || (shorts ? "shorts" : "shelf")].join("\t");
+      if (!shelves) lines.push("s\t\tlist");
+    }
+    function short(s) {   // shortsLockupViewModel (reelItemRenderer on older pages)
+      var rw = s.onTap && s.onTap.innertubeCommand && s.onTap.innertubeCommand.reelWatchEndpoint, md = s.overlayMetadata || {};
+      var tv = s.thumbnailViewModel && s.thumbnailViewModel.thumbnailViewModel, row = md.secondRow && md.secondRow.metadataParts;
+      add({ type: 1, id: rw ? rw.videoId : s.videoId, title: text(md.primaryText) || text(s.headline), views: row ? text(row[0].text) : text(md.secondaryText) || text(s.viewCountText),
+        thumbnail: tv && tv.image ? pick(tv.image.sources, 405) : pick(s.thumbnail && s.thumbnail.thumbnails, 405) });
+    }
+    function comment(vm, replies) {   // commentViewModel: the text and counts are in the entity table
+      var e = vm && ENT[vm.commentKey] && ENT[vm.commentKey].commentEntityPayload;
+      if (!e) return;
+      var p = e.properties || {}, a = e.author || {}, tb = e.toolbar || {}, st = ENT[vm.toolbarStateKey], rt = replies ? token(replies) : "";
+      var hearted = st && st.engagementToolbarStateEntityPayload && st.engagementToolbarStateEntityPayload.heartState === "TOOLBAR_HEART_STATE_HEARTED";
+      var flags = (a.isCreator ? 1 : 0) | (a.isVerified || a.isArtist ? 2 : 0) | (hearted ? 4 : 0) | (vm.pinnedText || p.pinnedText ? 8 : 0);
+      lines.push(["k", B.clean(p.commentId), B.clean(a.displayName), B.clean(a.channelId), B.clean(a.avatarThumbnailUrl), B.clean(p.publishedTime),
+        B.clean(tb.likeCountNotliked), B.clean(tb.replyCount), rt ? ep + ":" + rt : "", flags, p.replyLevel || 0, esc(p.content && p.content.content)].join("\t"));
+    }
     function videoRenderer(v) {   // search, home, older watch pages
       var live = 0, k, b, o;
       for (k = 0; v.badges && k < v.badges.length; k++) { b = v.badges[k].metadataBadgeRenderer; if (b && /LIVE/.test(b.style || "")) live = 1; }
@@ -94,25 +154,41 @@
         lengthSeconds: seconds(duration), duration: duration, views: text(v.shortViewCountText) || text(v.viewCountText), published: text(v.publishedTimeText),
         thumbnail: pick(v.thumbnail && v.thumbnail.thumbnails, 720, true), live: live, snippet: snip });
     }
-    function lockup(l) {   // the newer layout: related videos on the watch page
-      if (l.contentType !== "LOCKUP_CONTENT_TYPE_VIDEO") return;
+    function lockup(l) {   // the newer layout: related videos, playlists (search, a channel's Playlists tab, a playlist's videos)
+      var playlist = l.contentType === "LOCKUP_CONTENT_TYPE_PLAYLIST";
+      if (l.contentType !== "LOCKUP_CONTENT_TYPE_VIDEO" && !playlist) return;
+      if (playlist && /^RD/.test(l.contentId || "")) return;   // mixes: endless, made for the viewer; not a page of their own
       var md = (l.metadata && l.metadata.lockupMetadataViewModel) || {}, rows = (md.metadata && md.metadata.contentMetadataViewModel && md.metadata.contentMetadataViewModel.metadataRows) || [];
-      var tv = l.contentImage && l.contentImage.thumbnailViewModel, live = 0, duration = "", k, m, b;
+      var ct = l.contentImage && l.contentImage.collectionThumbnailViewModel;
+      var tv = ct ? ct.primaryThumbnail && ct.primaryThumbnail.thumbnailViewModel : l.contentImage && l.contentImage.thumbnailViewModel, live = 0, duration = "", k, m, b;
+      var we = watchEndpoint(l.rendererContext);
       for (k = 0; tv && tv.overlays && k < tv.overlays.length; k++) {
         var bo = tv.overlays[k].thumbnailBottomOverlayViewModel || tv.overlays[k].thumbnailOverlayBadgeViewModel;
-        for (m = 0; bo && bo.badges && m < bo.badges.length; m++) {
-          b = bo.badges[m].thumbnailBadgeViewModel;
+        var bl = bo && (bo.badges || bo.thumbnailBadges);   // thumbnailOverlayBadgeViewModel names its list thumbnailBadges
+        for (m = 0; bl && m < bl.length; m++) {
+          b = bl[m].thumbnailBadgeViewModel;
           if (!b) continue;
           if (/LIVE/.test(b.badgeStyle || "")) live = 1; else if (/UPCOMING/.test(b.badgeStyle || "")) live = 2; else if (!duration) duration = b.text || "";
         }
       }
       function row(i) { var r = rows[i], out = [], n; for (n = 0; r && r.metadataParts && n < r.metadataParts.length; n++) out.push(text(r.metadataParts[n].text)); return out; }
       var one = rows.length < 2, r1 = one ? row(0) : row(1), avatar = md.image && md.image.decoratedAvatarViewModel && md.image.decoratedAvatarViewModel.avatar;
+      if (playlist) {   // "17 videos" on the picture; the rows: owner, then "View full playlist" or "Updated ..."
+        // the owner: the part of the first row that links to a channel ("Blender Guru" of "Blender Guru · Playlist"; a
+        // channel's own Playlists tab has only "Playlist" there, linking to the playlist)
+        var oid = "", owner = "", parts = rows[0] && rows[0].metadataParts || [];
+        for (k = 0; k < parts.length && !oid; k++) { var pid = browseId(parts[k]); if (/^UC/.test(pid)) { oid = pid; owner = text(parts[k].text); } }
+        add({ type: 2, playlistId: l.contentId, title: text(md.title), channel: owner, channelId: oid, views: duration,
+          published: rows.length > 1 ? row(1).join(" · ") : "", thumbnail: tv && tv.image ? pick(tv.image.sources, 720, true) : "" });
+        return;
+      }
       add({ id: l.contentId, title: text(md.title), channel: one ? "" : row(0).join(" "), channelId: browseId(md.image), avatar: avatar && avatar.avatarViewModel ? pick(avatar.avatarViewModel.image.sources, 68) : "",
         lengthSeconds: seconds(duration), duration: live ? "" : duration, views: r1[0] || "", published: r1.slice(1).join(" · "),
-        thumbnail: tv && tv.image ? pick(tv.image.sources, 720, true) : "", live: live, snippet: "" });
+        thumbnail: tv && tv.image ? pick(tv.image.sources, 720, true) : "", live: live, snippet: "",
+        playlistId: we.playlistId || "", index: we.playlistId && we.index != null ? we.index : -1 });
     }
-    (function walk(o) {
+    walk(root);
+    function walk(o) {
       if (!o || typeof o !== "object") return;
       if (Array.isArray(o)) { for (var a = 0; a < o.length; a++) walk(o[a]); return; }
       for (var key in o) {
@@ -120,6 +196,21 @@
         var v = o[key];
         if (key === "videoRenderer" || key === "compactVideoRenderer" || key === "gridVideoRenderer") videoRenderer(v);
         else if (key === "lockupViewModel") lockup(v);
+        else if (key === "shortsLockupViewModel" || key === "reelItemRenderer") short(v);
+        else if (key === "commentThreadRenderer") comment(v.commentViewModel && v.commentViewModel.commentViewModel, v.replies);
+        else if (key === "commentViewModel" && v.commentKey) comment(v, null);   // a reply
+        else if (key === "commentsHeaderRenderer") { lines.push(["w", "count", B.clean(text(v.countText))].join("\t")); walk(v.sortMenu); }
+        else if (key === "sortFilterSubMenuRenderer") {   // comment order: "Top", "Newest"
+          for (var si = 0; v.subMenuItems && si < v.subMenuItems.length; si++) {
+            var it = v.subMenuItems[si], st = token(it.serviceEndpoint);
+            lines.push(["h", B.clean(it.title), st ? ep + ":" + st : "", it.selected ? 1 : 0].join("\t"));
+          }
+        }
+        else if (key === "gridShelfViewModel" || key === "reelShelfRenderer") {   // Shorts in search results and on a channel's home
+          var hd = v.header && v.header.sectionHeaderViewModel;
+          shelf(hd ? text(hd.headline) : text(v.title), v.contents || v.items, "");
+        }
+        else if (key === "richShelfRenderer") shelf(text(v.title), v.contents, "");   // home page: "Shorts", "Top live games", ...
         else if (shelves && key === "shelfRenderer") { lines.push(["s", B.clean(text(v.title)), "shelf"].join("\t")); seen = {}; walk(v.content); }
         else if (shelves && key === "channelVideoPlayerRenderer") {   // the featured video at the top of a channel
           lines.push("s\t\tfeatured"); seen = {};
@@ -143,13 +234,15 @@
         else if (key === "feedNudgeRenderer") lines.push(["m", B.clean(text(v.title)), B.clean(text(v.subtitle))].join("\t"));
         else walk(v);
       }
-    })(root);
+    }
     if (more) lines.push("c\t" + ep + ":" + more);
   }
 
-  function watch(S, vid, lines) {
+  function watch(S, arg, lines) {
+    var a = String(arg).split("\t"), vid = a[0], body = { videoId: vid, contentCheckOk: true, racyCheckOk: true };
     if (!/^[\w-]{11}$/.test(vid)) throw new Error("not a video id: " + vid);
-    var j = call(S, "next", { videoId: vid, contentCheckOk: true, racyCheckOk: true });
+    if (a[1]) { body.playlistId = a[1]; if (a[2] !== undefined && a[2] !== "" && +a[2] >= 0) body.index = +a[2]; }
+    var j = call(S, "next", body);
     var res = j.contents && j.contents.twoColumnWatchNextResults;
     if (!res) throw new Error("no watch page in the answer");
     var parts = (res.results && res.results.results && res.results.results.contents) || [], p = {}, s = {}, k;
@@ -181,7 +274,56 @@
     w("subscribers", text(owner.subscriberCountText));
     w("verified", verified ? 1 : 0);
     w("description", text(s.attributedDescription || s.description).replace(/\\/g, "\\\\").replace(/\n/g, "\\n"));
+    for (k = 0; k < parts.length; k++) {   // comments come on their own page; none for live broadcasts or when turned off
+      var is = parts[k].itemSectionRenderer;
+      if (is && is.sectionIdentifier === "comment-item-section" && token(is)) w("_comments", "next:" + token(is));
+    }
+    var pl = res.playlist && res.playlist.playlist;
+    if (pl) {   // the playlist panel beside the player
+      w("playlist_id", pl.playlistId);
+      w("playlist_title", text(pl.title) || text(pl.titleText));
+      w("playlist_owner", text(pl.ownerName) || text(pl.shortBylineText));
+      w("playlist_count", pl.totalVideos || (pl.contents || []).length);
+      w("playlist_index", pl.currentIndex != null ? pl.currentIndex : pl.localCurrentIndex != null ? pl.localCurrentIndex : -1);
+      for (k = 0; pl.contents && k < pl.contents.length; k++) {
+        var e = pl.contents[k].playlistPanelVideoRenderer;
+        if (!e || !e.videoId) continue;   // unavailable entries
+        var ee = (e.navigationEndpoint && e.navigationEndpoint.watchEndpoint) || {};
+        lines.push("q" + B.line({ id: e.videoId, title: text(e.title), channel: text(e.longBylineText || e.shortBylineText), channelId: browseId(e.longBylineText),
+          duration: text(e.lengthText), lengthSeconds: seconds(text(e.lengthText)), thumbnail: pick(e.thumbnail && e.thumbnail.thumbnails, 336),
+          playlistId: pl.playlistId, index: ee.index != null ? ee.index : k }).slice(1));
+      }
+    }
     collect(res.secondaryResults, "next", lines);
+  }
+
+  // A playlist page: header fields and its videos (each with the playlist id and its index, to play it in the playlist).
+  function playlist(S, id, lines) {
+    if (!/^[\w-]{10,}$/.test(id)) throw new Error("not a playlist id: " + id);
+    var j = call(S, "browse", { browseId: "VL" + id });
+    function w(key, value) { lines.push(["w", key, B.clean(String(value == null ? "" : value))].join("\t")); }
+    var h = (j.header && j.header.pageHeaderRenderer && j.header.pageHeaderRenderer.content && j.header.pageHeaderRenderer.content.pageHeaderViewModel) || {};
+    var rows = (h.metadata && h.metadata.contentMetadataViewModel && h.metadata.contentMetadataViewModel.metadataRows) || [], parts = [], owner = "", ownerId = "", avatar = "", k, n;
+    for (k = 0; k < rows.length; k++) for (n = 0; rows[k].metadataParts && n < rows[k].metadataParts.length; n++) {
+      var mp = rows[k].metadataParts[n], av = mp.avatarStack && mp.avatarStack.avatarStackViewModel;
+      if (av) {   // "by Blender" with the owner's picture
+        owner = text(av.text).replace(/^by /, ""); ownerId = browseId(av.text);
+        var a0 = av.avatars && av.avatars[0] && av.avatars[0].avatarViewModel;
+        if (a0) avatar = absolute(pick(a0.image.sources, 48));
+      } else parts.push(text(mp.text));
+    }
+    if (!owner) for (k = 0; k < parts.length; k++) if (/^by /.test(parts[k])) owner = parts[k].slice(3);
+    var desc = h.description && h.description.descriptionPreviewViewModel ? text(h.description.descriptionPreviewViewModel.description) : "";
+    w("playlist_id", id);
+    w("title", h.title && h.title.dynamicTextViewModel ? text(h.title.dynamicTextViewModel.text) : text(j.metadata && j.metadata.playlistMetadataRenderer && j.metadata.playlistMetadataRenderer.title));
+    w("owner", owner); w("owner_id", ownerId); w("avatar", avatar);
+    w("video_count", parts.filter(function (x) { return /\bvideos?\b/.test(x); })[0] || "");
+    w("views", parts.filter(function (x) { return /\bviews?\b/.test(x); })[0] || "");
+    w("updated", parts.filter(function (x) { return /^(Updated|Last updated)/.test(x); })[0] || "");
+    w("description", desc.replace(/\\/g, "\\\\").replace(/\n/g, "\\n"));
+    var hero = h.heroImage && h.heroImage.contentPreviewImageViewModel && h.heroImage.contentPreviewImageViewModel.image;
+    w("thumbnail", hero ? absolute(pick(hero.sources, 720)) : "");
+    collect(j.contents, "browse", lines);
   }
 
   // A channel: header ("w" lines), its tabs ("t <title> <params> <selected>": the ones shown here: home, videos, live)
@@ -214,7 +356,7 @@
       var t = tabs[k].tabRenderer, be = t && t.endpoint && t.endpoint.browseEndpoint;
       if (!t || !be || !be.params) continue;
       var raw = decodeURIComponent(be.params), what = "";
-      try { what = /featured|videos|streams/.exec(atobSafe(raw)) || ""; } catch (e) {}
+      try { what = /featured|videos|shorts|streams|playlists/.exec(atobSafe(raw)) || ""; } catch (e) {}
       if (t.selected) content = t.content;
       if (what) lines.push(["t", B.clean(t.title), raw, t.selected ? 1 : 0].join("\t"));
     }
@@ -239,6 +381,7 @@
     else if (kind === "home") collect(call(S, "browse", { browseId: "FEwhat_to_watch" }).contents, "browse", lines);
     else if (kind === "watch") watch(S, String(arg), lines);
     else if (kind === "channel") channel(S, arg, lines);
+    else if (kind === "playlist") playlist(S, String(arg), lines);
     else if (kind === "more") {
       var a = String(arg), i = a.indexOf(":");
       if (i < 0) throw new Error("bad page token");

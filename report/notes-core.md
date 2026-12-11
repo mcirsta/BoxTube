@@ -174,3 +174,22 @@ Pictures failed now and then with mbedTLS errors: "not correctly signed by the t
 - On Linux and ARM, `MBEDTLS_THREADING_PTHREAD` does the same.
 
 The Windows root store on this PC also lacks Google's GTS roots: Windows adds roots only when it needs them, and mbedTLS can't fetch them. So on Windows the core now trusts the store plus `core/certs/cacert.pem`, which is Mozilla's root list from curl.se (see `core/certs/README.md`). This applies only when no `ca_file` is given.
+
+## Comments, playlists, Shorts and live (2026-12-11)
+
+**Comments.** The watch page carries the comments' first token (page field `_comments`). `bt_page_comments` opens it; `bt_list_more` pages on, `bt_list_chip_open` switches the order (Top / Newest, from `sortFilterSubMenuRenderer`), `bt_list_field(l, "count")` gives "12,129 Comments". A comment is a `commentViewModel` whose text, author and counts live in a separate entity (`frameworkUpdates.entityBatchUpdate.mutations`, matched by `commentKey`); the creator's heart is in the toolbar-state entity. `bt_comment` holds author, channel, avatar, age, likes, reply count, text and the flags creator, verified, hearted, pinned. `bt_comment_replies` opens one comment's replies, which page like any list. `btcli comments <id> [--chip N] [--replies N] [--pages N]`.
+
+**Playlists.** `bt_playlist(id)` is the playlist page (web `browse` with "VL" + id): title, owner and owner id, avatar, video count, views, updated, description, picture, and the numbered videos. `bt_watch_in(video, playlist, index)` is the watch page in a playlist: page fields `playlist_*` and the panel's entries (`bt_page_playlist`). YouTube corrects a wrong index. Playlists also appear in lists (`bt_item.type` 2, `playlist_id`; the video count is in `views`). Mixes (`RD...`) are left out: they are endless and made for the viewer. A playlist's owner is the part of the first row that links to a channel; a channel's own Playlists tab has only "Playlist" there.
+
+**Shorts.** Shorts shelves (`shortsLockupViewModel`, `reelItemRenderer`) are kept now: shelf kind "shorts", items of type 1. Within a page, results after a shelf form a run of kind "list", so a client lays the page out in order. Channels add the Shorts and Playlists tabs. A Short plays like any video.
+
+**Live.** The TV player answer of a live broadcast has an HLS address and no formats. Its path carries an `n` value that must be transformed like the one in stream addresses (otherwise segments answer 403), and the PO token goes on as `/pot/<token>`. The media playlist is 4 MB (a 4-hour window), so the core reads it once and then builds segment addresses itself from the sequence number (`/sq/N/`). `bt_live_open` streams the variant up to a height, starting two segments behind the newest. A segment not yet made is held by the server about 7.6 s, then answered 404, so the core retries every second; 8 misses in a row end the stream.
+
+| Check (logged out) | Result |
+|---|---|
+| Comments, CLI | 20 in 1178 ms, "12,129 Comments", Top / Newest; 9 replies in 178 ms with a next page |
+| Playlist page | 509 ms, 43 numbered videos, header complete |
+| Watch in a playlist | 43 entries in the panel, current index set |
+| Search with Shorts and playlists | 23 results, a playlist, a Shorts shelf of 5, then the next run |
+| Channel tabs | Home, Videos, Shorts (48), Live, Playlists (15) |
+| Live (CBS News, 720p) | first bytes after 1.46 s, 4.2 MB in 5.2 s; mpv sees H.264 1280x720 60 fps + AAC |

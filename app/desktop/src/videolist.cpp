@@ -6,6 +6,8 @@
 #include <QRunnable>
 #include <QThreadPool>
 #include <QUrl>
+#include <QHash>
+#include <cstring>
 #include <thread>
 
 static QString u8(const char* s) { return QString::fromUtf8(s ? s : ""); }
@@ -26,6 +28,9 @@ QVariant VideoList::data(const QModelIndex& index, int role) const {
     case SnippetRole: return v.snippet;
     case LiveRole: return v.live;
     case ShelfRole: return v.shelf;
+    case TypeRole: return v.type;
+    case PlaylistIdRole: return v.playlistId;
+    case PositionRole: return v.position;
     default: return {};
   }
 }
@@ -33,7 +38,8 @@ QVariant VideoList::data(const QModelIndex& index, int role) const {
 QHash<int, QByteArray> VideoList::roleNames() const {
   return {{IdRole, "videoId"}, {TitleRole, "title"}, {ChannelRole, "channel"}, {ChannelIdRole, "channelId"}, {AvatarRole, "avatar"},
           {DurationRole, "duration"}, {ViewsRole, "views"}, {PublishedRole, "published"}, {ThumbnailRole, "thumbnail"},
-          {SnippetRole, "snippet"}, {LiveRole, "live"}, {ShelfRole, "shelf"}};
+          {SnippetRole, "snippet"}, {LiveRole, "live"}, {ShelfRole, "shelf"}, {TypeRole, "type"}, {PlaylistIdRole, "playlistId"},
+          {PositionRole, "playlistIndex"}};
 }
 
 void VideoList::home() { start(0, QString()); }
@@ -51,7 +57,7 @@ void VideoList::clear() {
   beginResetModel(); m_items.clear(); endResetModel();
   m_owner.reset(); m_last = nullptr; m_busy = false; m_error.clear(); m_message.clear();
   m_chipOwner.reset(); m_chipList = nullptr; m_chips.clear(); m_selectedChip = -1;
-  m_shelves.clear(); m_shelfKinds.clear();
+  m_shelves.clear(); m_shelfKinds.clear(); m_sections->reset({}, {});
   emit changed();
 }
 
@@ -87,19 +93,35 @@ void VideoList::start(int kind, const QString& query, int chip) {
 }
 
 void VideoList::take(std::shared_ptr<void> owner, const bt_list* l, bool append, const QString& error) {
+  // Sections: each page numbers its own shelves; here every item gets a section of the whole list, in page order.
+  // Results outside a shelf (and the core's "list" runs) continue the plain run before them, or start one.
+  if (!append) { m_shelves.clear(); m_shelfKinds.clear(); }
+  QHash<int, int> map;
+  int last = m_shelves.size() - 1;
   QVector<Video> add;
   for (int i = 0; i < bt_list_count(l); i++) {
     const bt_item* it = bt_list_item(l, i);
+    const char* kind = "";
+    const QString title = it->shelf >= 0 ? u8(bt_list_shelf(l, it->shelf, &kind)) : QString();
+    int sec;
+    if (it->shelf < 0 || !strcmp(kind, "list")) {
+      if (last >= 0 && m_shelfKinds[last] == QLatin1String("list")) sec = last;
+      else { m_shelves << QString(); m_shelfKinds << QStringLiteral("list"); sec = m_shelves.size() - 1; }
+    } else {
+      if (!map.contains(it->shelf)) { m_shelves << title; m_shelfKinds << u8(kind); map[it->shelf] = m_shelves.size() - 1; }
+      sec = map[it->shelf];
+    }
+    last = sec;
     add.push_back({u8(it->id), u8(it->title), u8(it->channel), u8(it->channel_id), u8(it->channel_avatar), u8(it->duration), u8(it->views),
-                   u8(it->published), u8(it->thumbnail), u8(it->snippet), it->length_seconds, it->live, it->shelf});
+                   u8(it->published), u8(it->thumbnail), u8(it->snippet), u8(it->playlist_id), it->length_seconds, it->live, sec, it->type, it->index});
   }
   if (append) {
+    m_sections->append(m_shelves, m_shelfKinds);
     if (!add.isEmpty()) { beginInsertRows({}, m_items.size(), m_items.size() + add.size() - 1); m_items += add; endInsertRows(); }
   } else {
+    m_sections->reset(m_shelves, m_shelfKinds);
     beginResetModel(); m_items = add; endResetModel();
     m_message = u8(bt_list_message(l));
-    m_shelves.clear(); m_shelfKinds.clear();
-    for (int i = 0; i < bt_list_shelf_count(l); i++) { const char* k = ""; m_shelves << u8(bt_list_shelf(l, i, &k)); m_shelfKinds << u8(k); }
   }
   if (bt_list_chip_count(l) > 0) {   // a page with its own chips (the home page): these are the ones shown
     m_chips.clear(); m_selectedChip = -1;
@@ -111,23 +133,26 @@ void VideoList::take(std::shared_ptr<void> owner, const bt_list* l, bool append,
   emit changed();
 }
 
-void WatchPage::load(const QString& videoId) {
+void WatchPage::load(const QString& videoId) { loadIn(videoId, QString(), -1); }
+void WatchPage::loadIn(const QString& videoId, const QString& playlistId, int index) {
   if (videoId.isEmpty()) return;
   const int ticket = ++m_ticket;
   m_id = videoId; m_page.reset(); m_error.clear(); m_busy = true;
-  m_related->clear();
+  m_related->clear(); m_comments->clear();
+  if (playlistId.isEmpty()) m_playlist->clear();   // in a playlist the panel stays until the next page replaces it
   emit changed();
   QPointer<WatchPage> self(this);
-  const QByteArray id = videoId.toUtf8();
-  std::thread([self, ticket, id] {
+  const QByteArray id = videoId.toUtf8(), list = playlistId.toUtf8();
+  std::thread([self, ticket, id, list, index] {
     bt_page* p = nullptr;
-    const int rc = bt_watch(MpvItem::core(), id.constData(), &p);
+    const int rc = list.isEmpty() ? bt_watch(MpvItem::core(), id.constData(), &p) : bt_watch_in(MpvItem::core(), id.constData(), list.constData(), index, &p);
     const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
     std::shared_ptr<bt_page> page(p, bt_page_free);
     QMetaObject::invokeMethod(qApp, [self, ticket, page, err] {
       if (!self || ticket != self->m_ticket) return;
       self->m_page = page; self->m_error = err; self->m_busy = false;
       self->m_related->reset(page, page ? bt_page_related(page.get()) : nullptr, err);
+      self->m_playlist->reset(page, page ? bt_page_playlist(page.get()) : nullptr, QString());
       emit self->changed();
     }, Qt::QueuedConnection);
   }).detach();
@@ -174,7 +199,132 @@ void ChannelPage::clear() {
 void WatchPage::clear() {
   ++m_ticket;
   m_id.clear(); m_page.reset(); m_error.clear(); m_busy = false;
-  m_related->clear();
+  m_related->clear(); m_playlist->clear(); m_comments->clear();
+  emit changed();
+}
+
+QVariantMap VideoList::videoAt(int row) const {
+  if (row < 0 || row >= m_items.size()) return {};
+  const Video& v = m_items.at(row);
+  return {{"videoId", v.id}, {"playlistId", v.playlistId}, {"playlistIndex", v.position}, {"type", v.type}};
+}
+
+QStringList ShelfFilter::shortIds() const {
+  QStringList ids;
+  for (int i = 0; i < rowCount(); i++) { const QModelIndex x = index(i, 0); if (x.data(VideoList::TypeRole).toInt() == 1) ids << x.data(VideoList::IdRole).toString(); }
+  return ids;
+}
+
+// ---- comments
+QVariant CommentList::data(const QModelIndex& index, int role) const {
+  if (!index.isValid() || index.row() >= m_rows.size()) return {};
+  const Row& r = m_rows.at(index.row());
+  switch (role) {
+    case IdRole: return r.id; case AuthorRole: return r.author; case ChannelIdRole: return r.channelId; case AvatarRole: return r.avatar;
+    case PublishedRole: return r.published; case LikesRole: return r.likes; case ReplyCountRole: return r.replyCount; case TextRole: return r.text;
+    case CreatorRole: return r.creator; case VerifiedRole: return r.verified; case HeartedRole: return r.hearted; case PinnedRole: return r.pinned;
+    case ReplyRole: return r.reply;
+    default: return {};
+  }
+}
+QHash<int, QByteArray> CommentList::roleNames() const {
+  return {{IdRole, "commentId"}, {AuthorRole, "author"}, {ChannelIdRole, "channelId"}, {AvatarRole, "avatar"}, {PublishedRole, "published"},
+          {LikesRole, "likes"}, {ReplyCountRole, "replyCount"}, {TextRole, "text"}, {CreatorRole, "creator"}, {VerifiedRole, "verified"},
+          {HeartedRole, "hearted"}, {PinnedRole, "pinned"}, {ReplyRole, "reply"}};
+}
+void CommentList::loadFor(WatchPage* page) {
+  const std::shared_ptr<bt_page> p = page ? page->page() : nullptr;
+  if (!p || !*bt_page_field(p.get(), "_comments")) return;
+  m_loaded = true; m_title.clear(); m_chips.clear(); m_selectedChip = -1; m_chipOwner.reset(); m_chipList = nullptr;
+  start([p](bt_list** out) { return bt_page_comments(MpvItem::core(), p.get(), out); }, false, p);
+}
+void CommentList::loadReplies(CommentList* from, int row) {
+  if (!from || row < 0 || row >= from->m_rows.size()) return;
+  const Row r = from->m_rows.at(row);
+  m_loaded = true;
+  start([r](bt_list** out) { return bt_comment_replies(MpvItem::core(), r.list, r.at, out); }, false, r.owner);
+}
+void CommentList::loadMore() {
+  if (m_busy || !hasMore()) return;
+  const bt_list* l = m_last;
+  start([l](bt_list** out) { return bt_list_more(MpvItem::core(), l, out); }, true, m_owner);
+}
+void CommentList::openChip(int index) {
+  if (!m_chipList || index < 0 || index >= m_chips.size() || index == m_selectedChip) return;
+  m_selectedChip = index;
+  const bt_list* l = m_chipList;
+  start([l, index](bt_list** out) { return bt_list_chip_open(MpvItem::core(), l, index, out); }, false, m_chipOwner);
+}
+void CommentList::clear() {
+  ++m_ticket;
+  beginResetModel(); m_rows.clear(); endResetModel();
+  m_owner.reset(); m_last = nullptr; m_chipOwner.reset(); m_chipList = nullptr; m_chips.clear(); m_selectedChip = -1;
+  m_busy = false; m_loaded = false; m_error.clear(); m_title.clear();
+  emit changed();
+}
+void CommentList::start(Job job, bool append, std::shared_ptr<void> keep) {
+  const int ticket = ++m_ticket;
+  if (!append) { beginResetModel(); m_rows.clear(); endResetModel(); m_owner.reset(); m_last = nullptr; }
+  m_busy = true; m_error.clear();
+  emit changed();
+  QPointer<CommentList> self(this);
+  std::thread([self, ticket, job, keep, append] {
+    bt_list* l = nullptr;
+    const int rc = job(&l);
+    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    std::shared_ptr<void> owner(l, [](void* p) { bt_list_free((bt_list*)p); });
+    QMetaObject::invokeMethod(qApp, [self, ticket, owner, l, err, append] {
+      if (!self || ticket != self->m_ticket) return;
+      self->m_busy = false;
+      self->take(owner, l, append, err);
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+void CommentList::take(std::shared_ptr<void> owner, const bt_list* l, bool append, const QString& error) {
+  QVector<Row> add;
+  for (int i = 0; i < bt_list_comment_count(l); i++) {
+    const bt_comment* c = bt_list_comment(l, i);
+    add.push_back({u8(c->id), u8(c->author), u8(c->channel_id), u8(c->avatar), u8(c->published), u8(c->likes), u8(c->reply_count), u8(c->text),
+                   c->creator != 0, c->verified != 0, c->hearted != 0, c->pinned != 0, c->reply != 0, owner, l, i});
+  }
+  if (!add.isEmpty()) { beginInsertRows({}, m_rows.size(), m_rows.size() + add.size() - 1); m_rows += add; endInsertRows(); }
+  if (*bt_list_field(l, "count")) m_title = u8(bt_list_field(l, "count"));
+  if (bt_list_chip_count(l) > 0) {
+    m_chips.clear(); m_selectedChip = -1;
+    for (int i = 0; i < bt_list_chip_count(l); i++) { int sel = 0; m_chips << u8(bt_list_chip(l, i, &sel)); if (sel) m_selectedChip = i; }
+    m_chipOwner = owner; m_chipList = l;
+  }
+  if (l || !append) { m_owner = std::move(owner); m_last = l; }
+  m_error = error;
+  emit changed();
+}
+
+// ---- playlist page
+void PlaylistPage::load(const QString& playlistId) {
+  if (playlistId.isEmpty()) return;
+  const int ticket = ++m_ticket;
+  m_id = playlistId; m_page.reset(); m_error.clear(); m_busy = true;
+  m_videos->clear();
+  emit changed();
+  QPointer<PlaylistPage> self(this);
+  const QByteArray id = playlistId.toUtf8();
+  std::thread([self, ticket, id] {
+    bt_page* p = nullptr;
+    const int rc = bt_playlist(MpvItem::core(), id.constData(), &p);
+    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    std::shared_ptr<bt_page> page(p, bt_page_free);
+    QMetaObject::invokeMethod(qApp, [self, ticket, page, err] {
+      if (!self || ticket != self->m_ticket) return;
+      self->m_page = page; self->m_error = err; self->m_busy = false;
+      self->m_videos->reset(page, page ? bt_page_list(page.get()) : nullptr, err);
+      emit self->changed();
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+void PlaylistPage::clear() {
+  ++m_ticket;
+  m_id.clear(); m_page.reset(); m_error.clear(); m_busy = false;
+  m_videos->clear();
   emit changed();
 }
 

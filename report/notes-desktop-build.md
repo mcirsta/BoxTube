@@ -115,3 +115,14 @@ The home page is the web feed: topic chips above a grid of cards (avatar, title,
 ## Channel page (2026-12-11)
 
 `ChannelView.qml` lays out the channel as youtube.com does: banner, avatar, name, handle / subscribers / video count, a description that opens on a click, tabs, then shelves (Home: the featured video, then rows of cards) or a grid with sort chips (Videos, Live) and infinite scroll. Channel names and avatars on cards and search rows, and the channel row on the watch page, open it. Going back to the watch page starts the video again.
+
+## Comments, playlists, Shorts and live (2026-12-11)
+
+- **Sections.** `Sections.qml` lays out any list in page order: the page's own results as a grid (rows on the search page), Shorts shelves as a row of tall cards, titled shelves as a row of cards, a channel's featured video. Home, search and channel pages all use it. `VideoList` gives every item a section of the whole list, so sections continue across appended pages; cards are `VideoCard`, `ShortCard` or `PlaylistCard`, chosen by the item's type.
+- **Comments** under the description, loaded once the reader scrolls toward them: count, Top / Newest, one row per comment (`CommentRow.qml`, `CommentBody.qml`) with avatar, age, text with "Read more", likes, the creator's heart, and replies that open in place with "Show more replies". More comments load at the end of the page.
+- **Playlists.** `PlaylistView.qml`: the playlist's card (picture, title, owner, counts, Play all, description) beside its numbered videos. Watching from a playlist shows the panel above the related videos (title, owner, position, entries with the current one marked), and the next entry starts when a video ends (the player's `ended` signal, from mpv's `eof-reached`).
+- **Shorts.** `ShortsView.qml` plays one Short at a time, tall and looping, with its title, channel and likes; the wheel, the arrow keys or the buttons go to the previous or next Short of the shelf it was opened from.
+- **Live.** The player streams HLS through the core (`bt://<n>/live`); there is no timeline, and "LIVE" replaces the time.
+- Page Up / Page Down scroll the page, as in a browser.
+
+Checked in the app (logged out, input posted to the window): search results with playlist cards; a channel's Home shelves, Shorts tab (grid, sort chips) and Playlists tab; a Short playing (d3d11va) and Down going to the next; the playlist page; a video opened from it with the panel at 3 / 21; comments with replies and Newest; the next entry (4 / 21) starting at the end of a video. A live broadcast played in the app earlier; the "LIVE" label itself was not seen, because the window was closed before that check.

@@ -4,16 +4,17 @@ import QtQuick.Layouts
 import BoxTube
 
 // A channel, laid out as on youtube.com: banner, avatar and name, handle / subscribers / video count, description,
-// tabs; the Home tab as shelves of videos, the Videos and Live tabs as a grid with sort chips.
+// tabs; the Home tab as shelves, the Videos, Shorts, Live and Playlists tabs as a grid with sort chips.
 Item {
     id: root
     required property ChannelPage page
-    signal open(string videoId)
+    signal open(string videoId, string playlistId, int playlistIndex)
     signal openChannel(string channelId)
+    signal openPlaylist(string playlistId)
+    signal openShorts(var ids, int at)
     readonly property int contentWidth: Math.min(1284, width - 48)
-    readonly property int columns: Math.max(1, Math.min(4, Math.floor((contentWidth + 16) / 300)))
-    readonly property int cardWidth: Math.floor((contentWidth + 16) / columns) - 16
 
+    property alias flick: flick
     function scrollTop() { flick.contentY = 0 }
 
     Flickable {
@@ -24,7 +25,7 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
-        onContentYChanged: if (root.page.videos.shelves.length === 0 && contentY + height > contentHeight - 800) root.page.videos.loadMore()
+        onContentYChanged: if (contentY + height > contentHeight - 800) root.page.videos.loadMore()
 
         ColumnLayout {
             id: column
@@ -154,109 +155,15 @@ Item {
                 }
             }
 
-            // Home tab: the featured video, then one row of cards per shelf
-            Repeater {
-                model: root.page.videos.shelves
-                delegate: ColumnLayout {
-                    id: shelf
-                    required property string modelData
-                    required property int index
-                    readonly property bool featured: root.page.videos.shelfKinds[index] === "featured"
-                    Layout.fillWidth: true
-                    spacing: 12
-                    ShelfFilter { id: shelfVideos; sourceModel: root.page.videos; shelf: shelf.index }
-                    Label {
-                        visible: !shelf.featured
-                        text: shelf.modelData
-                        color: Theme.text
-                        font.pixelSize: 20
-                        font.weight: Font.Bold
-                    }
-                    // featured: large thumbnail beside title, views and description
-                    Repeater {
-                        model: shelf.featured ? shelfVideos : null
-                        delegate: AbstractButton {
-                            id: feat
-                            required property string videoId
-                            required property string title
-                            required property string views
-                            required property string published
-                            required property string thumbnail
-                            required property string snippet
-                            Layout.fillWidth: true
-                            onClicked: root.open(videoId)
-                            contentItem: RowLayout {
-                                spacing: 24
-                                Thumbnail {
-                                    Layout.preferredWidth: Math.min(424, root.contentWidth * 0.4)
-                                    Layout.preferredHeight: Layout.preferredWidth * 9 / 16
-                                    url: feat.thumbnail
-                                    radius: 12
-                                }
-                                ColumnLayout {
-                                    Layout.alignment: Qt.AlignTop
-                                    Layout.fillWidth: true
-                                    spacing: 8
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: feat.title
-                                        color: Theme.text
-                                        font.pixelSize: 18
-                                        wrapMode: Text.Wrap
-                                    }
-                                    Label {
-                                        text: [feat.views, feat.published].filter(s => s.length > 0).join(" • ")
-                                        color: Theme.secondary
-                                        font.pixelSize: 14
-                                    }
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: feat.snippet
-                                        color: Theme.text
-                                        font.pixelSize: 14
-                                        wrapMode: Text.Wrap
-                                        maximumLineCount: 6
-                                        elide: Text.ElideRight
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    ListView {
-                        visible: !shelf.featured
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: visible ? 140 + (210 - 0) * 9 / 16 + 8 : 0
-                        orientation: ListView.Horizontal
-                        spacing: 8
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        model: shelf.featured ? null : shelfVideos
-                        ScrollBar.horizontal: ScrollBar { policy: ScrollBar.AsNeeded }
-                        delegate: VideoCard {
-                            width: 210
-                            height: ListView.view ? ListView.view.height : 0
-                            onOpen: id => root.open(id)
-                            onOpenChannel: id => root.openChannel(id)
-                        }
-                    }
-                    Rectangle { Layout.fillWidth: true; Layout.topMargin: 8; height: 1; color: Theme.border }
-                }
-            }
-
-            // Videos and Live tabs: a grid
-            Flow {
+            // the tab's videos: Home as shelves (featured video, rows of cards, Shorts), the other tabs as a grid
+            Sections {
                 Layout.fillWidth: true
-                visible: root.page.videos.shelves.length === 0
-                spacing: 16
-                Repeater {
-                    model: root.page.videos.shelves.length === 0 ? root.page.videos : null
-                    delegate: VideoCard {
-                        width: root.cardWidth
-                        height: root.cardWidth * 9 / 16 + 120
-                        onOpen: id => root.open(id)
-                        onOpenChannel: id => root.openChannel(id)
-                    }
-                }
+                list: root.page.videos
+                maxColumns: 4
+                onOpen: (id, list, index) => root.open(id, list, index)
+                onOpenChannel: id => root.openChannel(id)
+                onOpenPlaylist: id => root.openPlaylist(id)
+                onOpenShorts: (ids, at) => root.openShorts(ids, at)
             }
 
             BusyIndicator {

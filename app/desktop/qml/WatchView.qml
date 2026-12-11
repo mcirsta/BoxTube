@@ -3,17 +3,39 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import BoxTube
 
-// Watch page: the player with its controls over the picture, title, channel row, description, related videos
-// (a column on the right, or below on a narrow window).
+// Watch page: the player with its controls over the picture, title, channel row, description, comments; the playlist
+// being played and related videos (a column on the right, or below on a narrow window).
 Item {
     id: root
     property alias player: player
     required property WatchPage page
     signal open(string videoId)
+    signal openIn(string videoId, string playlistId, int playlistIndex)   // a video of the playlist being played
     signal openChannel(string channelId)
+    signal openPlaylist(string playlistId)
     readonly property bool wide: width >= 1000
 
+    // In a playlist the next video starts at the end of this one.
+    Connections {
+        target: player
+        function onEnded() {
+            if (!root.page.playlistId) return
+            for (let i = 0; i < root.page.playlist.count; i++) {
+                const v = root.page.playlist.videoAt(i)
+                if (v.playlistIndex > root.page.playlistIndex) { root.openIn(v.videoId, root.page.playlistId, v.playlistIndex); return }
+            }
+        }
+    }
+
+    property alias flick: flick
     function scrollTop() { flick.contentY = 0 }
+    // comments are asked for once the reader scrolls toward them, as on youtube.com
+    function maybeLoadComments() {
+        if (root.page.hasComments && !root.page.comments.loaded && !root.page.busy
+            && flick.contentY + flick.height > comments.mapToItem(layout, 0, 0).y - 400)
+            root.page.comments.loadFor(root.page)
+    }
+    Connections { target: root.page; function onChanged() { Qt.callLater(root.maybeLoadComments) } }
     function clock(s) {
         s = Math.max(0, Math.floor(s))
         const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60
@@ -33,7 +55,12 @@ Item {
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         ScrollBar.vertical: ScrollBar {}
-        onContentYChanged: if (contentY + height > contentHeight - 800) root.page.related.loadMore()
+        onContentYChanged: {
+            root.maybeLoadComments()
+            if (contentY + height <= contentHeight - 800) return
+            root.page.related.loadMore()
+            if (root.page.comments.loaded) root.page.comments.loadMore()
+        }
 
         GridLayout {
             id: layout
@@ -106,6 +133,7 @@ Item {
                         }
                         Slider {
                             id: seekBar
+                            visible: !player.live
                             anchors.left: parent.left
                             anchors.right: parent.right
                             anchors.bottom: buttons.top
@@ -176,8 +204,9 @@ Item {
                                 onMoved: player.volume = value
                             }
                             Label {
-                                text: root.clock(player.position) + " / " + root.clock(player.duration)
-                                color: "white"
+                                text: player.live ? qsTr("LIVE") : root.clock(player.position) + " / " + root.clock(player.duration)
+                                color: player.live ? "#ff4e45" : "white"
+                                font.bold: player.live
                                 font.pixelSize: 13
                             }
                             Item { Layout.fillWidth: true }
@@ -270,7 +299,7 @@ Item {
                         Label {
                             Layout.fillWidth: true
                             text: about.open ? [root.page.views, root.page.date].filter(s => s).join("  ")
-                                             : [root.page.shortViews, root.page.relativeDate].filter(s => s).join("  ")
+                                             : [root.page.shortViews || root.page.views, root.page.relativeDate || root.page.date].filter(s => s).join("  ")   // live: only the long forms
                             color: Theme.text
                             font.pixelSize: 14
                             font.weight: Font.Medium
@@ -307,6 +336,65 @@ Item {
                     text: root.page.error
                     color: Theme.secondary
                 }
+
+                // ---- comments: count and order, then one row per comment with its replies
+                ColumnLayout {
+                    id: comments
+                    Layout.fillWidth: true
+                    Layout.topMargin: 12
+                    visible: root.page.hasComments
+                    spacing: 20
+                    RowLayout {
+                        spacing: 24
+                        visible: root.page.comments.title.length > 0
+                        Label {
+                            text: root.page.comments.title
+                            color: Theme.text
+                            font.pixelSize: 20
+                            font.weight: Font.Bold
+                        }
+                        Repeater {   // Top comments, Newest first
+                            model: root.page.comments.chips
+                            delegate: AbstractButton {
+                                id: order
+                                required property string modelData
+                                required property int index
+                                readonly property bool selected: index === root.page.comments.selectedChip
+                                height: 32
+                                leftPadding: 12
+                                rightPadding: 12
+                                hoverEnabled: true
+                                onClicked: root.page.comments.openChip(index)
+                                background: Rectangle { radius: 8; color: order.selected ? Theme.text : order.hovered ? Theme.hover : Theme.tint }
+                                contentItem: Label {
+                                    text: order.modelData
+                                    color: order.selected ? Theme.background : Theme.text
+                                    font.pixelSize: 14
+                                    font.weight: Font.Medium
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: root.page.comments
+                        delegate: CommentRow {
+                            Layout.fillWidth: true
+                            source: root.page.comments
+                            onOpenChannel: id => root.openChannel(id)
+                        }
+                    }
+                    BusyIndicator {
+                        Layout.alignment: Qt.AlignHCenter
+                        running: root.page.comments.busy
+                        visible: running
+                    }
+                    Label {
+                        visible: root.page.comments.error.length > 0
+                        text: root.page.comments.error
+                        color: Theme.secondary
+                    }
+                }
             }
 
             // ---- related videos
@@ -316,11 +404,132 @@ Item {
                 Layout.maximumWidth: root.wide ? Theme.relatedWidth : 100000
                 Layout.fillWidth: !root.wide
                 spacing: 8
+
+                // ---- the playlist being played: title, owner and position, its videos with the current one marked
+                Rectangle {
+                    visible: root.page.playlistId.length > 0
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 520
+                    Layout.bottomMargin: 16
+                    radius: 12
+                    color: Theme.background
+                    border.color: Theme.border
+                    clip: true
+                    ColumnLayout {
+                        anchors.fill: parent
+                        anchors.margins: 1
+                        spacing: 0
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: panelHead.implicitHeight + 24
+                            color: Theme.tint
+                            radius: 11
+                            ColumnLayout {
+                                id: panelHead
+                                x: 16; y: 12
+                                width: parent.width - 32
+                                spacing: 4
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: root.page.playlistTitle
+                                    color: Theme.text
+                                    font.pixelSize: 20
+                                    font.weight: Font.Bold
+                                    elide: Text.ElideRight
+                                    TapHandler { onTapped: root.openPlaylist(root.page.playlistId) }
+                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: [root.page.playlistOwner, root.page.playlistCount > 0 ? (root.page.playlistIndex + 1) + " / " + root.page.playlistCount : ""]
+                                          .filter(s => s.length > 0).join(" - ")
+                                    color: Theme.secondary
+                                    font.pixelSize: 12
+                                    elide: Text.ElideRight
+                                }
+                            }
+                        }
+                        ListView {
+                            id: panel
+                            Layout.fillWidth: true
+                            Layout.fillHeight: true
+                            clip: true
+                            boundsBehavior: Flickable.StopAtBounds
+                            model: root.page.playlist
+                            ScrollBar.vertical: ScrollBar {}
+                            onCountChanged: positionCurrent.restart()
+                            Timer {   // the current video in view once the entries are laid out
+                                id: positionCurrent
+                                interval: 0
+                                onTriggered: {
+                                    for (let i = 0; i < panel.count; i++)
+                                    if (root.page.playlist.videoAt(i).playlistIndex === root.page.playlistIndex) { panel.positionViewAtIndex(i, ListView.Center); break }
+                                }
+                            }
+                            delegate: AbstractButton {
+                                id: entry
+                                required property string videoId
+                                required property string title
+                                required property string channel
+                                required property string duration
+                                required property string thumbnail
+                                required property int playlistIndex
+                                readonly property bool current: playlistIndex === root.page.playlistIndex
+                                width: ListView.view.width
+                                height: 72
+                                hoverEnabled: true
+                                onClicked: if (!current) root.openIn(videoId, root.page.playlistId, playlistIndex)
+                                background: Rectangle { color: entry.current ? "#e9e9f6" : entry.hovered ? Theme.tint : "transparent" }
+                                contentItem: RowLayout {
+                                    spacing: 8
+                                    Label {
+                                        Layout.preferredWidth: 24
+                                        horizontalAlignment: Text.AlignHCenter
+                                        text: entry.current ? "▶" : entry.playlistIndex + 1
+                                        color: Theme.secondary
+                                        font.pixelSize: 12
+                                    }
+                                    Thumbnail {
+                                        Layout.preferredWidth: 100
+                                        Layout.preferredHeight: 56
+                                        url: entry.thumbnail
+                                        duration: entry.duration
+                                        radius: 8
+                                    }
+                                    ColumnLayout {
+                                        Layout.fillWidth: true
+                                        spacing: 2
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: entry.title
+                                            color: Theme.text
+                                            font.pixelSize: 14
+                                            font.weight: Font.Medium
+                                            wrapMode: Text.Wrap
+                                            maximumLineCount: 2
+                                            elide: Text.ElideRight
+                                        }
+                                        Label {
+                                            Layout.fillWidth: true
+                                            text: entry.channel
+                                            color: Theme.secondary
+                                            font.pixelSize: 12
+                                            elide: Text.ElideRight
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Repeater {
                     model: root.page.related
                     delegate: RelatedRow {
+                        required property int type
+                        required property string playlistId
                         Layout.fillWidth: true
-                        onOpen: id => root.open(id)
+                        onOpen: id => type === 2 ? root.openPlaylist(playlistId) : root.open(id)
                     }
                 }
                 BusyIndicator {

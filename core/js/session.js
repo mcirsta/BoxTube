@@ -129,7 +129,8 @@
   g.__bt = { http: http, cookieHeader: cookieHeader, clean: clean, UA_WEB: UA_WEB,
     session: function (saved) { S = { C: CLIENTS.tv_simply, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "", web: saved && saved.web ? saved.web : null }; return S; },
     // One list line: i id title channel channelId avatar lengthSeconds duration views published thumbnail live snippet
-    line: function (o) { return ["i", o.id, clean(o.title), clean(o.channel), clean(o.channelId), clean(o.avatar), o.lengthSeconds || 0, clean(o.duration), clean(o.views), clean(o.published), clean(o.thumbnail), o.live || 0, clean(o.snippet)].join("\t"); } };
+    line: function (o) { return ["i", o.id, clean(o.title), clean(o.channel), clean(o.channelId), clean(o.avatar), o.lengthSeconds || 0, clean(o.duration), clean(o.views), clean(o.published), clean(o.thumbnail), o.live || 0, clean(o.snippet),
+      o.type || 0, clean(o.playlistId), o.index == null ? -1 : o.index].join("\t"); } };   // type: 0 video, 1 Short, 2 playlist
 
   g.bt_player = function (sts) {
     var C = S.C, client = { clientName: C.name, clientVersion: C.version, userAgent: C.ua }, k;
@@ -153,12 +154,15 @@
       if (!base) continue;
       S.fmts.push({ f: f, base: base, sIn: sIn, sp: sp, nIn: qget(base, "n"), muxed: muxed.indexOf(f) >= 0 });
     }
+    var hn = /\/n\/([^\/]+)/.exec(sd.hlsManifestUrl || "");   // a live manifest carries n in its path, solved like the formats'
+    S.hlsN = hn ? hn[1] : "";
     if (!S.fmts.length) throw new Error("no direct format URLs for this client (" + all.length + " formats listed)");
     return ps.status;
   };
 
   g.bt_challenges = function () {
     var seen = {}, out = [], i, x;
+    if (S && S.hlsN) { seen["n" + S.hlsN] = 1; out.push("yt_solve('n'," + JSON.stringify(S.hlsN) + ")"); }
     for (i = 0; S && S.fmts && i < S.fmts.length; i++) {
       x = S.fmts[i];
       if (x.nIn && !seen["n" + x.nIn]) { seen["n" + x.nIn] = 1; out.push("yt_solve('n'," + JSON.stringify(x.nIn) + ")"); }
@@ -171,6 +175,17 @@
     var vd = S.pr.videoDetails || {}, nDone = {}, sDone = {}, lines = [], i;
     function v(k, val) { lines.push("v\t" + k + "\t" + clean(val)); }
     v("id", S.vid); v("title", vd.title); v("author", vd.author); v("length_seconds", vd.lengthSeconds || 0);
+    // Live: no byte lengths; the HLS manifest lists muxed MPEG-TS segments (bt_live_open), the DASH one numbered segments.
+    var sd = S.pr.streamingData || {};
+    var hls = sd.hlsManifestUrl || "";
+    if (hls && S.hlsN) {
+      if (!(S.hlsN in nDone)) nDone[S.hlsN] = yt_solve("n", S.hlsN);
+      if (typeof nDone[S.hlsN] !== "string" || nDone[S.hlsN] === S.hlsN) throw new Error("n was not transformed (live manifest)");
+      hls = hls.replace("/n/" + S.hlsN + "/", "/n/" + nDone[S.hlsN] + "/");
+    }
+    if (hls && pot) hls = hls.replace(/\/$/, "") + "/pot/" + pot;   // the playlists pass n and the token on to every segment
+    v("live", vd.isLive ? 1 : vd.isUpcoming ? 2 : 0); v("hls", hls);
+    v("dash", sd.dashManifestUrl || "");
     v("client", S.key); v("player", S.playerId); v("sts", S.sts); v("user_agent", S.C.ua);
     // Viewing reports (bt_report_*): the addresses YouTube's player reports to, and the visitor's cookies they go with.
     var pt = S.pr.playbackTracking || {};

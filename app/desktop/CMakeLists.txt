@@ -15,7 +15,8 @@ qt_add_executable(boxtube WIN32
   src/main.cpp src/mpvitem.cpp src/mpvitem.h src/formats.cpp src/formats.h src/videorenderer.cpp src/videorenderer.h src/videolist.cpp src/videolist.h)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(boxtube URI BoxTube VERSION 1.0 QML_FILES qml/Main.qml qml/Theme.qml qml/RoundedImage.qml qml/Thumbnail.qml
-  qml/SearchBar.qml qml/VideoCard.qml qml/SearchRow.qml qml/RelatedRow.qml qml/WatchView.qml qml/ChannelView.qml)
+  qml/SearchBar.qml qml/VideoCard.qml qml/SearchRow.qml qml/RelatedRow.qml qml/WatchView.qml qml/ChannelView.qml
+  qml/Sections.qml qml/ShortCard.qml qml/PlaylistCard.qml qml/CommentBody.qml qml/CommentRow.qml qml/PlaylistView.qml qml/ShortsView.qml)
 
 target_include_directories(boxtube PRIVATE src ${BT_ROOT}/third_party/mpv-0.42.0/include)
 target_link_libraries(boxtube PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::OpenGL boxtube_core

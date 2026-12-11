@@ -18,7 +18,7 @@ static double nowMs() { return std::chrono::duration<double, std::milli>(std::ch
 static int sink(void* u, const unsigned char* p, size_t n) { return u && fwrite(p, 1, n, (FILE*)u) != n ? 1 : 0; }
 
 int main(int argc, char** argv) {
-  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId>   [--tv] [--pages N] [--chip N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
+  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId> [--list <playlistId> [--index N]] | channel <channelId> [--tab N] | playlist <playlistId> | comments <videoId> [--replies N]   [--tv] [--pages N] [--chip N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
   const std::string root = arg(argc, argv, "--root", "."), data = arg(argc, argv, "--data", "build/btdata");
   bt_config cfg{};
   cfg.root_dir = root.c_str(); cfg.data_dir = data.c_str(); cfg.ca_file = arg(argc, argv, "--ca", nullptr);
@@ -30,14 +30,42 @@ int main(int argc, char** argv) {
   if (!core) { fputs("cannot open the core\n", stderr); return 1; }
 
   double t0 = nowMs();
-  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel")) {
+  if (!strcmp(argv[1], "comments")) {   // a watch page's comments: --chip N (sort order), --replies N (that comment's replies), --pages N
+    if (argc < 3) { fputs("comments needs a video id\n", stderr); bt_close(core); return 2; }
+    auto show = [](const bt_list* l) {
+      if (*bt_list_field(l, "count")) printf("count: %s\n", bt_list_field(l, "count"));
+      for (int i = 0; i < bt_list_comment_count(l); i++) {
+        const bt_comment* c = bt_list_comment(l, i); std::string t = c->text; for (char& ch : t) if (ch == '\n') ch = '/';
+        printf("%2d %s%-22s %-14s %5s likes %4s replies%s%s%s%s  %.70s\n", i, c->reply ? "  " : "", c->author, c->published, c->likes, c->reply_count,
+               c->creator ? " [creator]" : "", c->verified ? " [verified]" : "", c->hearted ? " [hearted]" : "", c->pinned ? " [pinned]" : "", t.c_str());
+      }
+      if (bt_list_chip_count(l)) { printf("order:"); for (int i = 0; i < bt_list_chip_count(l); i++) { int sel = 0; const char* t = bt_list_chip(l, i, &sel); printf(" %d:%s%s", i, t, sel ? "*" : ""); } printf("\n"); }
+    };
+    bt_page* page = nullptr; bt_list* l = nullptr;
+    if (bt_watch(core, argv[2], &page) || bt_page_comments(core, page, &l)) { fprintf(stderr, "comments failed: %s\n", bt_last_error(core)); bt_page_free(page); bt_close(core); return 1; }
+    printf("%d comments in %.0f ms (watch page and comments)\n", bt_list_comment_count(l), nowMs() - t0);
+    const int chip = atoi(arg(argc, argv, "--chip", "-1")), rep = atoi(arg(argc, argv, "--replies", "-1"));
+    if (chip >= 0) { bt_list* l2 = nullptr; const double t1 = nowMs(); if (bt_list_chip_open(core, l, chip, &l2)) { fprintf(stderr, "order failed: %s\n", bt_last_error(core)); } else { printf("order %d: %d comments in %.0f ms\n", chip, bt_list_comment_count(l2), nowMs() - t1); bt_list_free(l); l = l2; } }
+    show(l);
+    if (rep >= 0) { bt_list* r = nullptr; const double t1 = nowMs(); if (bt_comment_replies(core, l, rep, &r)) printf("replies failed: %s\n", bt_last_error(core)); else { printf("replies of %d: %d in %.0f ms, more: %d\n", rep, bt_list_comment_count(r), nowMs() - t1, bt_list_has_more(r)); show(r); bt_list_free(r); } }
+    for (int n = atoi(arg(argc, argv, "--pages", "0")); n > 0 && bt_list_has_more(l); n--) {
+      bt_list* next = nullptr; const double t1 = nowMs();
+      if (bt_list_more(core, l, &next)) { printf("next page failed: %s\n", bt_last_error(core)); break; }
+      printf("next page: %d comments in %.0f ms\n", bt_list_comment_count(next), nowMs() - t1); show(next); bt_list_free(l); l = next;
+    }
+    bt_list_free(l); bt_page_free(page); bt_close(core);
+    return 0;
+  }
+  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel") || !strcmp(argv[1], "playlist")) {
     // Lists (web client; --tv for tv_simply), --pages N follows next pages, --thumb fetches the first picture.
     auto show = [](const bt_list* l) {
       for (int i = 0; i < bt_list_count(l); i++) {
         const bt_item* it = bt_list_item(l, i);
-        if (bt_list_shelf_count(l) && (i == 0 || bt_list_item(l, i - 1)->shelf != it->shelf)) { const char* k = ""; const char* t = bt_list_shelf(l, it->shelf, &k); printf("-- %s (%s)\n", t, k); }
-        printf("%s  %-8s %-12s %-14s %s | %s%s\n", it->id, it->live == 1 ? "LIVE" : it->live == 2 ? "upcoming" : it->duration, it->views, it->published, it->title, it->channel,
-               *it->channel_avatar ? "" : " (no avatar)");
+        if (bt_list_shelf_count(l) && it->shelf >= 0 && (i == 0 || bt_list_item(l, i - 1)->shelf != it->shelf)) { const char* k = ""; const char* t = bt_list_shelf(l, it->shelf, &k); printf("-- %s (%s)\n", t, k); }
+        printf("%s %s  %-8s %-12s %-14s %s | %s%s", it->type == 1 ? "S" : it->type == 2 ? "P" : " ", it->type == 2 ? it->playlist_id : it->id,
+               it->live == 1 ? "LIVE" : it->live == 2 ? "upcoming" : it->duration, it->views, it->published, it->title, it->channel, *it->channel_avatar || it->type ? "" : " (no avatar)");
+        if (it->index >= 0) printf(" #%d", it->index);
+        printf("\n");
       }
       if (*bt_list_message(l)) printf("message: %s\n", bt_list_message(l));
       if (bt_list_chip_count(l)) {
@@ -46,11 +74,13 @@ int main(int argc, char** argv) {
         printf("\n");
       }
     };
-    const bool watch = !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel"), channel = !strcmp(argv[1], "channel"), search = !strcmp(argv[1], "search");
+    const bool watch = !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel") || !strcmp(argv[1], "playlist"), channel = !strcmp(argv[1], "channel"), search = !strcmp(argv[1], "search");
+    const bool playlist = !strcmp(argv[1], "playlist"); const char* list = arg(argc, argv, "--list", nullptr);
     if ((search || watch) && argc < 3) { fputs("search needs a query, watch a video id\n", stderr); bt_close(core); return 2; }
     bt_list* own = nullptr; bt_page* page = nullptr; const bt_list* l = nullptr;
     if (watch) {
-      if (channel ? bt_channel(core, argv[2], &page) : bt_watch(core, argv[2], &page)) { fprintf(stderr, "page failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+      if (channel ? bt_channel(core, argv[2], &page) : playlist ? bt_playlist(core, argv[2], &page)
+          : list ? bt_watch_in(core, argv[2], list, atoi(arg(argc, argv, "--index", "-1")), &page) : bt_watch(core, argv[2], &page)) { fprintf(stderr, "page failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
       const int tab = atoi(arg(argc, argv, "--tab", "-1"));
       if (channel && tab >= 0) {   // --tab N: open that tab of the channel instead
         bt_page* p2 = nullptr;
@@ -58,13 +88,16 @@ int main(int argc, char** argv) {
         bt_page_free(page); page = p2;
       }
       printf("page in %.0f ms\n", nowMs() - t0);
-      for (const char* k : {"title", "views", "short_views", "date", "relative_date", "likes", "channel", "channel_id", "handle", "avatar", "banner", "subscribers", "video_count", "verified"})
+      for (const char* k : {"title", "views", "short_views", "date", "relative_date", "likes", "channel", "channel_id", "handle", "avatar", "banner", "subscribers", "video_count", "verified", "owner", "owner_id", "updated", "thumbnail",
+                            "playlist_id", "playlist_title", "playlist_owner", "playlist_count", "playlist_index"})
         if (*bt_page_field(page, k)) printf("  %-13s %.150s\n", k, bt_page_field(page, k));
       for (int i = 0; i < bt_page_tab_count(page); i++) { int sel = 0; const char* t = bt_page_tab(page, i, &sel); printf("  tab %d: %s%s\n", i, t, sel ? " *" : ""); }
       const std::string d = bt_page_field(page, "description");
       printf("  description   %zu characters: %.160s...\n", d.size(), d.c_str());
+      if (*bt_page_field(page, "_comments")) printf("  comments      yes\n");
+      if (bt_list_count(bt_page_playlist(page))) { printf("playlist panel: %d entries\n", bt_list_count(bt_page_playlist(page))); const bt_list* pl = bt_page_playlist(page); for (int i = 0; i < bt_list_count(pl) && i < 4; i++) printf("  #%d %s %s %s\n", bt_list_item(pl, i)->index, bt_list_item(pl, i)->id, bt_list_item(pl, i)->duration, bt_list_item(pl, i)->title); }
       l = bt_page_related(page);
-      printf("related: %d videos\n", bt_list_count(l));
+      printf("%s: %d\n", playlist ? "videos" : channel ? "items" : "related", bt_list_count(l));
     } else {
       if (search ? bt_search(core, argv[2], &own) : bt_home(core, &own)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
       l = own;
@@ -105,6 +138,7 @@ int main(int argc, char** argv) {
   double tResolve = nowMs() - t0;
   printf("title    %s\nauthor   %s\nlength   %s s\nclient   %s\nplayer   %s (%s; page names %s), sts %s\nresolve  %.0f ms\npot      %s (integrity token %s bytes)\n", bt_video_field(v, "title"), bt_video_field(v, "author"), bt_video_field(v, "length_seconds"),
          bt_video_field(v, "client"), bt_video_field(v, "player_used"), bt_video_field(v, "player_source"), bt_video_field(v, "player"), bt_video_field(v, "sts"), tResolve, bt_video_field(v, "pot"), bt_video_field(v, "pot_integrity_bytes"));
+  if (*bt_video_field(v, "live") && strcmp(bt_video_field(v, "live"), "0")) printf("live     %s\nhls      %s\ndash     %s\n", bt_video_field(v, "live"), bt_video_field(v, "hls"), bt_video_field(v, "dash"));
   const int n = bt_video_format_count(v), wantItag = atoi(arg(argc, argv, "--itag", "0"));
   const bt_format* pick = nullptr;
   printf("formats  %d\n", n);
@@ -115,7 +149,19 @@ int main(int argc, char** argv) {
   }
   const double mb = atof(arg(argc, argv, "--mb", "0"));
   int rc = 0;
-  if (mb > 0) {
+  if (mb > 0 && !strcmp(bt_video_field(v, "live"), "1")) {   // live: read the joined stream (bt_live_open)
+    const char* outPath = arg(argc, argv, "--out", nullptr);
+    FILE* out = outPath ? fopen(outPath, "wb") : nullptr;
+    double t1 = nowMs();
+    bt_stream* s = bt_live_open(core, v, 720);
+    long long want = (long long)(mb * 1048576.0), total = 0, k = 0; static char buf[1 << 16];
+    double first = 0;
+    while (s && total < want && (k = bt_stream_read(s, buf, sizeof buf)) > 0) { if (!first) first = nowMs() - t1; if (out) fwrite(buf, 1, (size_t)k, out); total += k; }
+    if (k < 0 || !s) { fprintf(stderr, "live failed: %s\n", bt_last_error(core)); rc = 1; }
+    printf("live     %dp: %lld bytes in %.0f ms, first bytes after %.0f ms%s%s\n", bt_live_height(s), total, nowMs() - t1, first, outPath ? ", saved to " : "", outPath ? outPath : "");
+    bt_stream_close(s);
+    if (out) fclose(out);
+  } else if (mb > 0) {
     if (!pick) { fputs("no format to fetch\n", stderr); rc = 1; }
     else {
       const char* outPath = arg(argc, argv, "--out", nullptr);
