@@ -52,6 +52,7 @@ class MpvItem : public QQuickItem {
   Q_INVOKABLE void stop();
   // A YouTube address with a video in it (watch?v=, youtu.be/, /shorts/, /embed/, /live/); a bare id is not one.
   Q_INVOKABLE bool isLink(const QString& text) const;
+  Q_INVOKABLE QString videoId(const QString& linkOrId) const;   // "" if none
 
   static bt_core* core();
 

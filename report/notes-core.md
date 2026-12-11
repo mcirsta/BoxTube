@@ -126,3 +126,15 @@ candidate if more search pages are wanted. The home page follows the connection'
 16:9 picture up to 480 pixels wide (about 30 KB), fetched through the core; only i.ytimg.com and *.ggpht.com.
 Checked with `btcli search <query> --thumb` and `btcli home` (645 and 724 ms) and in the desktop app (home grid,
 search, opening a result).
+
+## Web lists, paging and the watch page (2026-12-11)
+
+Lists now come from the web client (`WEB`, logged out) by default, so search, related videos and the home page match youtube.com; `bt_config.lists = 1` keeps the one-page tv_simply lists for small devices. Code: `core/js/web.js` (`bt_web`), sharing session.js's visitor and cookies through `__bt`. The web client version comes from the page (`INNERTUBE_CLIENT_VERSION`, refreshed weekly, kept in the session file).
+
+API added: `bt_list_has_more` / `bt_list_more` (next page from the continuation token), `bt_list_message` (the page's own text when it has no videos), `bt_item` channel_id / channel_avatar / snippet, `bt_watch` + `bt_page_field` + `bt_page_related` + `bt_page_free`. Ads, Shorts shelves and playlists are left out. `bt_image` accepts any `*.ytimg.com`, `*.ggpht.com` and `yt3.googleusercontent.com`.
+
+| Check (btcli, logged out) | Result |
+|---|---|
+| `search "blender open movie" --pages 1 --thumb` | 17 videos in 1455 ms (first call fetches the web page for the client version), next page 18 in 803 ms; thumbnail 35 KB, avatar 1.8 KB |
+| `watch WhWc3b3KhnY --pages 1` | 864 ms: title, 11,048,005 views, Premiered Apr 4, 2019, 382K likes, Blender Studio (verified, 578K subscribers), 1457-character description; 20 related, next page 20 in 456 ms |
+| `home` | 0 videos, message "Try searching to get started" (what youtube.com shows logged out) |

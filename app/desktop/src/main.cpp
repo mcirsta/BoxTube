@@ -25,6 +25,8 @@ static QString findRoot() {
 }
 
 int main(int argc, char* argv[]) {
+  // The pages draw their own controls; the native Windows style would ignore that.
+  if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
   QGuiApplication app(argc, argv);
   QGuiApplication::setApplicationName("BoxTube");
   std::setlocale(LC_NUMERIC, "C");   // libmpv requires it

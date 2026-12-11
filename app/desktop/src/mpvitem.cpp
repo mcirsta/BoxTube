@@ -181,6 +181,11 @@ void MpvItem::stop() {
   setStatus(QString());
 }
 
+QString MpvItem::videoId(const QString& linkOrId) const {
+  QString id; double start = 0;
+  return parseLink(linkOrId, id, start) ? id : QString();
+}
+
 bool MpvItem::isLink(const QString& text) const {
   QString id; double start = 0;
   const QString s = text.trimmed();

@@ -19,6 +19,7 @@ Decided 2026-12-11: libmpv for playback, libcurl + mbedTLS for networking in the
 | SPIRV-Cross | vulkan-sdk-1.4.363.0 (C API 0.68) | github.com/KhronosGroup/SPIRV-Cross tag archive, into `third_party/SPIRV-Cross-1.4.363` |
 | Meson 1.12.1 | PyPI, into `tools/python` | |
 | NASM 3.02 | nasm.us, into `tools/nasm` | |
+| Qt Image Formats | 6.12.1 (bundled libwebp) | download.qt.io `qtimageformats-everywhere-src-6.12.1.tar.xz`, 1.8 MB, sha256 checked; only the WebP plugin is built (`scripts/build-webp-win.cmd`) |
 
 Wraps `ffmpeg.wrap` and `libplacebo.wrap` are written by hand in `mpv-0.42.0/subprojects` (wrap-git, depth 1);
 fetch with `python -I -m mesonbuild.mesonmain subprojects download -j 1` (the parallel fetch hits a lock error
@@ -97,3 +98,11 @@ graph shows that texture as it is: no copy and no flip.
 Checked on this PC (Radeon RX 550), aqz-KE-bpKQ, 1080p60 H.264 + Opus: correct orientation and colours on both;
 start at a link's `t=`; seek by clicking the timeline (to 25% and 90%); pause holds the position; volume; the
 window closes in 270 ms without a crash record. Clicks were posted to the app window's message queue.
+
+## Pages like youtube.com (2026-12-11)
+
+The desktop app shows the web client's pages: search results as a list with infinite scroll, the watch page (player, title, channel with avatar and subscribers, likes, description that opens, related videos on the right or below on a narrow window, also with infinite scroll), and the home page, which logged out is YouTube's own "Try searching to get started" message. QML files: `Main.qml`, `SearchBar.qml`, `SearchRow.qml`, `VideoCard.qml`, `WatchView.qml`, `RelatedRow.qml`, `Thumbnail.qml`, `RoundedImage.qml`, `Theme.qml`.
+
+- The app uses Qt's Basic control style (set in `main.cpp`): the native Windows style ignores custom backgrounds.
+- Web thumbnails (`hq720.jpg?sqp=...`) are WebP, about 15 KB against 88 KB for the same picture as JPEG, so the app ships `qwebp.dll`. Avatars are JPEG/PNG.
+- Checked in the app: search "blender open movie" and "big buck bunny" with thumbnails and avatars, scroll to page 2, open a result (Spring played, watch page complete, related videos shown).

@@ -67,18 +67,19 @@
     var visitorData = vm[1];
     try { visitorData = JSON.parse('"' + vm[1] + '"'); } catch (e) {}
     if (saved && saved.visitorData) visitorData = saved.visitorData;
-    S = { C: C, key: clientKey, vid: vid, jar: jar, visitorData: visitorData, playerId: pm[1], pr: null, fmts: null, sts: 0 };
+    var web = saved && saved.web ? saved.web : null, wv = /"INNERTUBE_CLIENT_VERSION":"([^"]+)"/.exec(page);
+    if (C.boot === "watch" && wv) web = { version: wv[1], at: Date.now() };
+    S = { C: C, key: clientKey, vid: vid, jar: jar, visitorData: visitorData, web: web, playerId: pm[1], pr: null, fmts: null, sts: 0 };
     return [pm[1], VARIANTS[C.variant], C.variant, C.ua].join("\n");
   };
 
   // Video lists from tv_simply: kind "search" (arg = query) or "home". One page: tv_simply sends no continuation
   // (about 20 search results, 24 home videos). Uses and updates the same saved session as bt_boot.
-  //   -> one line per video: "i\tid\ttitle\tchannel\tlengthSeconds\tduration\tviews\tpublished\tthumbnail\tlive"
-  //      live: 0 = recorded, 1 = live now, 2 = upcoming
+  //   -> one line per video in the __bt.line format (live: 0 = recorded, 1 = live now, 2 = upcoming)
   g.bt_list = function (kind, arg, savedJson) {
     var C = CLIENTS.tv_simply, saved = null;
     try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
-    S = { C: C, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "" };
+    g.__bt.session(saved);
     var client = { clientName: C.name, clientVersion: C.version, userAgent: C.ua, hl: "en", timeZone: "UTC", utcOffsetMinutes: 0 };
     if (S.visitorData) client.visitorData = S.visitorData;
     var body = { context: { client: client } }, ep;
@@ -111,8 +112,8 @@
         if (!duration && !live) duration = text(o.text);
       }
       for (k = 0; v.badges && k < v.badges.length; k++) { o = v.badges[k].metadataBadgeRenderer; if (o && /LIVE/.test(o.style || "")) live = 1; }
-      lines.push(["i", v.videoId, clean(text(v.title)), clean(text(v.longBylineText) || text(v.shortBylineText)), live ? 0 : seconds(duration),
-        clean(live ? "" : duration), clean(text(v.shortViewCountText) || text(v.viewCountText)), clean(text(v.publishedTimeText)), clean(thumb(v)), live].join("\t"));
+      lines.push(g.__bt.line({ id: v.videoId, title: text(v.title), channel: text(v.longBylineText) || text(v.shortBylineText), lengthSeconds: live ? 0 : seconds(duration),
+        duration: live ? "" : duration, views: text(v.shortViewCountText) || text(v.viewCountText), published: text(v.publishedTimeText), thumbnail: thumb(v), live: live }));
     }
     (function walk(o) {   // every video in page order, whatever shelves hold them
       if (!o || typeof o !== "object") return;
@@ -122,7 +123,13 @@
     return lines.join("\n");
   };
 
-  g.bt_state = function () { return JSON.stringify({ visitorData: S.visitorData, jar: S.jar }); };
+  g.bt_state = function () { var o = { visitorData: S.visitorData, jar: S.jar }; if (S.web) o.web = S.web; return JSON.stringify(o); };
+
+  // Shared with web.js.
+  g.__bt = { http: http, cookieHeader: cookieHeader, clean: clean, UA_WEB: UA_WEB,
+    session: function (saved) { S = { C: CLIENTS.tv_simply, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "", web: saved && saved.web ? saved.web : null }; return S; },
+    // One list line: i id title channel channelId avatar lengthSeconds duration views published thumbnail live snippet
+    line: function (o) { return ["i", o.id, clean(o.title), clean(o.channel), clean(o.channelId), clean(o.avatar), o.lengthSeconds || 0, clean(o.duration), clean(o.views), clean(o.published), clean(o.thumbnail), o.live || 0, clean(o.snippet)].join("\t"); } };
 
   g.bt_player = function (sts) {
     var C = S.C, client = { clientName: C.name, clientVersion: C.version, userAgent: C.ua }, k;

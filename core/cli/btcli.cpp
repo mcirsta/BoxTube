@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <vector>
 
 static const char* arg(int argc, char** argv, const char* k, const char* d) {
   for (int i = 2; i + 1 < argc; i++) if (!strcmp(argv[i], k)) return argv[i + 1];
@@ -17,34 +18,65 @@ static double nowMs() { return std::chrono::duration<double, std::milli>(std::ch
 static int sink(void* u, const unsigned char* p, size_t n) { return u && fwrite(p, 1, n, (FILE*)u) != n ? 1 : 0; }
 
 int main(int argc, char** argv) {
-  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home   [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
+  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId>   [--tv] [--pages N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
   const std::string root = arg(argc, argv, "--root", "."), data = arg(argc, argv, "--data", "build/btdata");
   bt_config cfg{};
   cfg.root_dir = root.c_str(); cfg.data_dir = data.c_str(); cfg.ca_file = arg(argc, argv, "--ca", nullptr);
   cfg.log = flag(argc, argv, "--quiet") ? nullptr : logLine;
   const char* pm = arg(argc, argv, "--pot", "needed");   // needed | never | always
   cfg.pot_mode = !strcmp(pm, "never") ? 1 : !strcmp(pm, "always") ? 2 : 0;
+  cfg.lists = flag(argc, argv, "--tv") ? 1 : 0;
   bt_core* core = bt_open(&cfg);
   if (!core) { fputs("cannot open the core\n", stderr); return 1; }
 
   double t0 = nowMs();
-  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home")) {   // video lists; --thumb also fetches the first picture
-    bt_list* l = nullptr;
-    const bool search = !strcmp(argv[1], "search");
-    if (search && argc < 3) { fputs("search needs a query\n", stderr); bt_close(core); return 2; }
-    if (search ? bt_search(core, argv[2], &l) : bt_home(core, &l)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
-    printf("%d videos in %.0f ms\n", bt_list_count(l), nowMs() - t0);
-    for (int i = 0; i < bt_list_count(l); i++) {
-      const bt_item* it = bt_list_item(l, i);
-      printf("%s  %-8s %-14s %-16s %s | %s\n", it->id, it->live == 1 ? "LIVE" : it->live == 2 ? "upcoming" : it->duration, it->views, it->published, it->title, it->channel);
+  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "watch")) {
+    // Lists (web client; --tv for tv_simply), --pages N follows next pages, --thumb fetches the first picture.
+    auto show = [](const bt_list* l) {
+      for (int i = 0; i < bt_list_count(l); i++) {
+        const bt_item* it = bt_list_item(l, i);
+        printf("%s  %-8s %-12s %-14s %s | %s%s\n", it->id, it->live == 1 ? "LIVE" : it->live == 2 ? "upcoming" : it->duration, it->views, it->published, it->title, it->channel,
+               *it->channel_avatar ? "" : " (no avatar)");
+      }
+      if (*bt_list_message(l)) printf("message: %s\n", bt_list_message(l));
+    };
+    const bool watch = !strcmp(argv[1], "watch"), search = !strcmp(argv[1], "search");
+    if ((search || watch) && argc < 3) { fputs("search needs a query, watch a video id\n", stderr); bt_close(core); return 2; }
+    bt_list* own = nullptr; bt_page* page = nullptr; const bt_list* l = nullptr;
+    if (watch) {
+      if (bt_watch(core, argv[2], &page)) { fprintf(stderr, "watch page failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+      printf("watch page in %.0f ms\n", nowMs() - t0);
+      for (const char* k : {"title", "views", "short_views", "date", "relative_date", "likes", "channel", "channel_id", "avatar", "subscribers", "verified"}) printf("  %-13s %s\n", k, bt_page_field(page, k));
+      const std::string d = bt_page_field(page, "description");
+      printf("  description   %zu characters: %.160s...\n", d.size(), d.c_str());
+      l = bt_page_related(page);
+      printf("related: %d videos\n", bt_list_count(l));
+    } else {
+      if (search ? bt_search(core, argv[2], &own) : bt_home(core, &own)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+      l = own;
+      printf("%d videos in %.0f ms\n", bt_list_count(l), nowMs() - t0);
     }
-    if (flag(argc, argv, "--thumb") && bt_list_count(l) > 0) {
-      unsigned char* data = nullptr; size_t size = 0; const double t1 = nowMs();
-      if (bt_image(core, bt_list_item(l, 0)->thumbnail, &data, &size)) printf("thumbnail failed: %s\n", bt_last_error(core));
-      else printf("thumbnail %s: %zu bytes in %.0f ms, starts %02x %02x %02x %02x\n", bt_list_item(l, 0)->thumbnail, size, nowMs() - t1, data[0], data[1], data[2], data[3]);
-      bt_free(data);
+    show(l);
+    const bt_item* first = bt_list_count(l) > 0 ? bt_list_item(l, 0) : nullptr;
+    if (flag(argc, argv, "--thumb") && first) {
+      for (const char* u : {first->thumbnail, first->channel_avatar}) {
+        if (!*u) continue;
+        unsigned char* data = nullptr; size_t size = 0; const double t1 = nowMs();
+        if (bt_image(core, u, &data, &size)) printf("picture failed: %s\n", bt_last_error(core));
+        else printf("picture %.90s: %zu bytes in %.0f ms\n", u, size, nowMs() - t1);
+        bt_free(data);
+      }
     }
-    bt_list_free(l); bt_close(core);
+    std::vector<bt_list*> pages;
+    for (int n = atoi(arg(argc, argv, "--pages", "0")); n > 0 && bt_list_has_more(l); n--) {
+      bt_list* next = nullptr; const double t1 = nowMs();
+      if (bt_list_more(core, l, &next)) { printf("next page failed: %s\n", bt_last_error(core)); break; }
+      printf("next page: %d videos in %.0f ms\n", bt_list_count(next), nowMs() - t1);
+      show(next);
+      pages.push_back(next); l = next;
+    }
+    for (bt_list* p : pages) bt_list_free(p);
+    bt_list_free(own); bt_page_free(page); bt_close(core);
     return 0;
   }
   bt_video* v = nullptr;

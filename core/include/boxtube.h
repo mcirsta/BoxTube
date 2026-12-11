@@ -21,6 +21,9 @@ typedef struct bt_config {
      0 = when needed (default): minted only after a download is refused for longer than the early-refusal window,
          then kept and attached while fresh; 1 = never; 2 = always (minted at resolve; resolve fails without it). */
   int pot_mode;
+  /* Where video lists come from: 0 = the web client, the same results and pages as youtube.com (default);
+     1 = the TV client tv_simply: small answers, one page, no watch page data (for small devices). */
+  int lists;
 } bt_config;
 
 typedef struct bt_format {
@@ -68,8 +71,8 @@ long long bt_stream_size(bt_stream* s);
 void bt_stream_cancel(bt_stream* s);                                /* wakes a blocked read, which then returns -1 */
 void bt_stream_close(bt_stream* s);
 
-/* Video lists (search results, home page) from the logged-out TV session; one page each for now
-   (tv_simply sends about 20 search results and 24 home videos, without a next page). */
+/* Video lists: search results, the home page, related videos. Logged out; see bt_config.lists for the source.
+   Playlists, Shorts and ads are left out for now. */
 typedef struct bt_item {
   const char* id;
   const char* title;
@@ -77,18 +80,36 @@ typedef struct bt_item {
   const char* duration;    /* "7:45", "" for live and upcoming */
   const char* views;       /* "11M views", as YouTube words it */
   const char* published;   /* "7 years ago" */
-  const char* thumbnail;   /* 16:9 picture up to 480 pixels wide; fetch with bt_image */
+  const char* thumbnail;   /* 16:9 picture (up to 720 pixels wide on the web lists); fetch with bt_image */
   int length_seconds;      /* 0 if unknown or live */
   int live;                /* 0 = recorded, 1 = live now, 2 = upcoming */
+  const char* channel_id;  /* "UC...", "" if not given */
+  const char* channel_avatar; /* picture address, "" if not given */
+  const char* snippet;     /* description excerpt shown in search results, "" if none */
 } bt_item;
 typedef struct bt_list bt_list;
 int bt_search(bt_core* c, const char* query, bt_list** out);   /* 0 on success */
 int bt_home(bt_core* c, bt_list** out);
 int bt_list_count(const bt_list* l);
+/* The page's own message when it has no videos ("Try searching to get started\nStart watching videos ..."), else "". */
+const char* bt_list_message(const bt_list* l);
+int bt_list_has_more(const bt_list* l);
+/* The next page of the same list (web lists only). */
+int bt_list_more(bt_core* c, const bt_list* l, bt_list** out);
 const bt_item* bt_list_item(const bt_list* l, int index);
 void bt_list_free(bt_list* l);
 
-/* Picture bytes (JPEG, WebP) for thumbnails: https://i.ytimg.com/ and https://*.ggpht.com/ only. Any thread.
+/* The watch page around the player (web client): fields title, views ("11,048,005 views"), short_views, date
+   ("Premiered Apr 4, 2019"), relative_date, likes ("382K"), channel, channel_id, avatar, subscribers ("578K subscribers"),
+   verified ("1"/"0"), description (full text). Related videos: the first page; bt_list_more gives the next. */
+typedef struct bt_page bt_page;
+int bt_watch(bt_core* c, const char* video_id, bt_page** out);
+const char* bt_page_field(const bt_page* p, const char* name);
+const bt_list* bt_page_related(const bt_page* p);
+void bt_page_free(bt_page* p);
+
+/* Picture bytes (JPEG, WebP) for thumbnails and avatars: https on hosts ending .ytimg.com or .ggpht.com, and
+   yt3.googleusercontent.com only. Any thread.
    Returns 0 on success; *data is freed with bt_free. */
 int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size);
 void bt_free(void* p);

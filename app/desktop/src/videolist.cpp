@@ -8,6 +8,8 @@
 #include <QUrl>
 #include <thread>
 
+static QString u8(const char* s) { return QString::fromUtf8(s ? s : ""); }
+
 QVariant VideoList::data(const QModelIndex& index, int role) const {
   if (!index.isValid() || index.row() >= m_items.size()) return {};
   const Video& v = m_items.at(index.row());
@@ -15,52 +17,109 @@ QVariant VideoList::data(const QModelIndex& index, int role) const {
     case IdRole: return v.id;
     case TitleRole: return v.title;
     case ChannelRole: return v.channel;
+    case ChannelIdRole: return v.channelId;
+    case AvatarRole: return v.avatar;
     case DurationRole: return v.duration;
     case ViewsRole: return v.views;
     case PublishedRole: return v.published;
     case ThumbnailRole: return v.thumbnail;
+    case SnippetRole: return v.snippet;
     case LiveRole: return v.live;
     default: return {};
   }
 }
 
 QHash<int, QByteArray> VideoList::roleNames() const {
-  return {{IdRole, "videoId"}, {TitleRole, "title"}, {ChannelRole, "channel"}, {DurationRole, "duration"}, {ViewsRole, "views"},
-          {PublishedRole, "published"}, {ThumbnailRole, "thumbnail"}, {LiveRole, "live"}};
+  return {{IdRole, "videoId"}, {TitleRole, "title"}, {ChannelRole, "channel"}, {ChannelIdRole, "channelId"}, {AvatarRole, "avatar"},
+          {DurationRole, "duration"}, {ViewsRole, "views"}, {PublishedRole, "published"}, {ThumbnailRole, "thumbnail"},
+          {SnippetRole, "snippet"}, {LiveRole, "live"}};
 }
 
-void VideoList::home() { load(false, QString()); }
+void VideoList::home() { start(0, QString()); }
+void VideoList::search(const QString& query) { const QString q = query.trimmed(); if (!q.isEmpty()) start(1, q); }
+void VideoList::loadMore() { if (!m_busy && hasMore()) start(2, QString()); }
 
-void VideoList::search(const QString& query) {
-  const QString q = query.trimmed();
-  if (!q.isEmpty()) load(true, q);
+void VideoList::clear() {
+  ++m_ticket;
+  beginResetModel(); m_items.clear(); endResetModel();
+  m_owner.reset(); m_last = nullptr; m_busy = false; m_error.clear(); m_message.clear();
+  emit changed();
 }
 
-void VideoList::load(bool search, const QString& query) {
+void VideoList::reset(std::shared_ptr<void> owner, const bt_list* first, const QString& error) {
+  ++m_ticket;
+  m_busy = false;
+  take(std::move(owner), first, false, error);
+}
+
+void VideoList::start(int kind, const QString& query) {
   const int ticket = ++m_ticket;
-  if (!m_busy) { m_busy = true; emit busyChanged(); }
+  if (kind != 2) { beginResetModel(); m_items.clear(); endResetModel(); m_owner.reset(); m_last = nullptr; m_message.clear(); }
+  m_busy = true; m_error.clear();
+  emit changed();
   QPointer<VideoList> self(this);
   const QByteArray q = query.toUtf8();
-  std::thread([self, ticket, search, q] {
+  const std::shared_ptr<void> keep = m_owner;   // the page "more" continues from stays alive while it runs
+  const bt_list* from = m_last;
+  std::thread([self, ticket, kind, q, keep, from] {
     bt_list* l = nullptr;
-    const int rc = search ? bt_search(MpvItem::core(), q.constData(), &l) : bt_home(MpvItem::core(), &l);
-    const QString err = rc ? QString::fromUtf8(bt_last_error(MpvItem::core())) : QString();
-    QVector<Video> items;
-    for (int i = 0; i < bt_list_count(l); i++) {
-      const bt_item* it = bt_list_item(l, i);
-      items.push_back({QString::fromUtf8(it->id), QString::fromUtf8(it->title), QString::fromUtf8(it->channel), QString::fromUtf8(it->duration),
-                       QString::fromUtf8(it->views), QString::fromUtf8(it->published), QString::fromUtf8(it->thumbnail), it->length_seconds, it->live});
-    }
-    bt_list_free(l);
-    QMetaObject::invokeMethod(qApp, [self, ticket, items, err] {
+    const int rc = kind == 0 ? bt_home(MpvItem::core(), &l) : kind == 1 ? bt_search(MpvItem::core(), q.constData(), &l)
+                                                                       : bt_list_more(MpvItem::core(), from, &l);
+    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    std::shared_ptr<void> owner(l, [](void* p) { bt_list_free((bt_list*)p); });
+    QMetaObject::invokeMethod(qApp, [self, ticket, kind, owner, l, err] {
       if (!self || ticket != self->m_ticket) return;   // gone, or a newer request
-      self->beginResetModel();
-      self->m_items = items;
-      self->endResetModel();
-      self->m_busy = false; emit self->busyChanged();
-      if (err != self->m_error) { self->m_error = err; emit self->errorChanged(); }
+      self->m_busy = false;
+      self->take(owner, l, kind == 2, err);
     }, Qt::QueuedConnection);
   }).detach();
+}
+
+void VideoList::take(std::shared_ptr<void> owner, const bt_list* l, bool append, const QString& error) {
+  QVector<Video> add;
+  for (int i = 0; i < bt_list_count(l); i++) {
+    const bt_item* it = bt_list_item(l, i);
+    add.push_back({u8(it->id), u8(it->title), u8(it->channel), u8(it->channel_id), u8(it->channel_avatar), u8(it->duration), u8(it->views),
+                   u8(it->published), u8(it->thumbnail), u8(it->snippet), it->length_seconds, it->live});
+  }
+  if (append) {
+    if (!add.isEmpty()) { beginInsertRows({}, m_items.size(), m_items.size() + add.size() - 1); m_items += add; endInsertRows(); }
+  } else {
+    beginResetModel(); m_items = add; endResetModel();
+    m_message = u8(bt_list_message(l));
+  }
+  if (l || !append) { m_owner = std::move(owner); m_last = l; }   // a failed "more" keeps the page it came from
+  m_error = error;
+  emit changed();
+}
+
+void WatchPage::load(const QString& videoId) {
+  if (videoId.isEmpty()) return;
+  const int ticket = ++m_ticket;
+  m_id = videoId; m_page.reset(); m_error.clear(); m_busy = true;
+  m_related->clear();
+  emit changed();
+  QPointer<WatchPage> self(this);
+  const QByteArray id = videoId.toUtf8();
+  std::thread([self, ticket, id] {
+    bt_page* p = nullptr;
+    const int rc = bt_watch(MpvItem::core(), id.constData(), &p);
+    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    std::shared_ptr<bt_page> page(p, bt_page_free);
+    QMetaObject::invokeMethod(qApp, [self, ticket, page, err] {
+      if (!self || ticket != self->m_ticket) return;
+      self->m_page = page; self->m_error = err; self->m_busy = false;
+      self->m_related->reset(page, page ? bt_page_related(page.get()) : nullptr, err);
+      emit self->changed();
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
+void WatchPage::clear() {
+  ++m_ticket;
+  m_id.clear(); m_page.reset(); m_error.clear(); m_busy = false;
+  m_related->clear();
+  emit changed();
 }
 
 namespace {
@@ -72,7 +131,7 @@ class ThumbnailResponse : public QQuickImageResponse, public QRunnable {
   void run() override {
     unsigned char* data = nullptr; size_t size = 0;
     const QByteArray url = m_url.toUtf8();
-    if (bt_image(MpvItem::core(), url.constData(), &data, &size)) m_error = QString::fromUtf8(bt_last_error(MpvItem::core()));
+    if (bt_image(MpvItem::core(), url.constData(), &data, &size)) m_error = u8(bt_last_error(MpvItem::core()));
     else {
       m_image = QImage::fromData(data, int(size));
       if (m_image.isNull()) m_error = QStringLiteral("picture could not be decoded");
@@ -89,7 +148,7 @@ class ThumbnailResponse : public QQuickImageResponse, public QRunnable {
 };
 
 QThreadPool* thumbnailPool() {   // a few downloads at a time; each thread keeps its own connection
-  static QThreadPool* pool = [] { auto* p = new QThreadPool; p->setMaxThreadCount(4); return p; }();
+  static QThreadPool* pool = [] { auto* p = new QThreadPool; p->setMaxThreadCount(6); return p; }();
   return pool;
 }
 }  // namespace

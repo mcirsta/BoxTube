@@ -124,7 +124,7 @@ struct Runtime {
   void destroy() { delete e; e = nullptr; }
 };
 static const std::vector<std::string> CORE_JS = {"harness/js/shim.js", "harness/js/driver.js"};
-static const std::vector<std::string> SESSION_JS = {"harness/js/shim.js", "harness/js/driver.js", "core/js/session.js"};
+static const std::vector<std::string> SESSION_JS = {"harness/js/shim.js", "harness/js/driver.js", "core/js/session.js", "core/js/web.js"};
 static const std::vector<std::string> BG_JS = {"harness/js/shim.js", "harness/js/dom-data.js", "harness/js/dom-ifaces.js", "harness/js/dom.js", "harness/js/driver.js", "core/js/pot.js"};
 static const char* SIG_IN_EXPR = "(function(){var s='';for(var i=0;i<0x6b;i++)s+=String.fromCharCode(i);return s})()";
 static const char* PROBE_N = "yt_solve('n','rYKKd90cGmViBQaX')";
@@ -602,32 +602,61 @@ void bt_stream_close(bt_stream* s) {
 
 }  // extern "C"
 
-// ---------------------------------------------------------------- video lists and pictures
-struct ItemRec { std::string id, title, channel, duration, views, published, thumbnail; bt_item it{}; };
-struct bt_list { std::vector<ItemRec> items; };
+// ---------------------------------------------------------------- video lists, watch page, pictures
+struct ItemRec { std::string id, title, channel, duration, views, published, thumbnail, channelId, avatar, snippet; bt_item it{}; };
+struct bt_list { std::vector<ItemRec> items; std::string message, more; };
+struct bt_page { std::vector<std::pair<std::string, std::string>> fields; bt_list related; };
+
+// "i", "c", "m" and "w" lines (core/js/web.js) into a list and, for a watch page, its fields.
+static void parseLines(const std::string& text, bt_list& l, bt_page* page) {
+  for (const std::string& line : split(text, '\n')) {
+    std::vector<std::string> p = split(line, '\t');
+    if (p.size() >= 13 && p[0] == "i") {
+      ItemRec r; r.id = p[1]; r.title = p[2]; r.channel = p[3]; r.channelId = p[4]; r.avatar = p[5]; r.duration = p[7];
+      r.views = p[8]; r.published = p[9]; r.thumbnail = p[10]; r.snippet = p[12];
+      r.it.length_seconds = atoi(p[6].c_str()); r.it.live = atoi(p[11].c_str());
+      l.items.push_back(std::move(r));
+    } else if (p.size() >= 2 && p[0] == "c") l.more = p[1];
+    else if (p.size() >= 3 && p[0] == "m") l.message = p[1] + (p[2].empty() ? "" : "\n" + p[2]);
+    else if (p.size() >= 3 && p[0] == "w" && page) {
+      std::string v;   // \n and \\ escapes (description)
+      for (size_t i = 0; i < p[2].size(); i++) {
+        if (p[2][i] == '\\' && i + 1 < p[2].size()) { char n = p[2][++i]; v += n == 'n' ? '\n' : n; }
+        else v += p[2][i];
+      }
+      page->fields.push_back({p[1], v});
+    }
+  }
+  for (ItemRec& r : l.items) {
+    r.it.id = r.id.c_str(); r.it.title = r.title.c_str(); r.it.channel = r.channel.c_str(); r.it.duration = r.duration.c_str();
+    r.it.views = r.views.c_str(); r.it.published = r.published.c_str(); r.it.thumbnail = r.thumbnail.c_str();
+    r.it.channel_id = r.channelId.c_str(); r.it.channel_avatar = r.avatar.c_str(); r.it.snippet = r.snippet.c_str();
+  }
+}
+
+// One script job in the shared session (same visitor and cookies as playback).
+static bool runPage(bt_core* c, const std::string& expr, std::string& out) {
+  std::lock_guard<std::recursive_mutex> lock(c->mu);
+  Runtime rt;
+  if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return false; }
+  const std::string sessFile = c->data + "/session-tv_simply.json";
+  std::string saved; host_read(sessFile, saved);
+  std::string call = expr;
+  const size_t at = call.find("$SAVED");
+  if (at != std::string::npos) call.replace(at, 6, jstr(saved));
+  if (!rt.run(call, out)) { t_err = rt.err.substr(0, rt.err.find('\n')); return false; }
+  std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
+  return true;
+}
 
 static int runList(bt_core* c, const char* kind, const std::string& arg, bt_list** out) {
   if (!c || !out) return 1;
   *out = nullptr; t_err.clear();
-  std::lock_guard<std::recursive_mutex> lock(c->mu);
-  Runtime rt; std::string v;
-  if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
-  const std::string sessFile = c->data + "/session-tv_simply.json";   // the playback session: same visitor and cookies
-  std::string saved; host_read(sessFile, saved);
-  if (!rt.run("bt_list(" + jstr(kind) + "," + jstr(arg) + "," + jstr(saved) + ")", v)) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
-  std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
+  const std::string fn = c->cfg.lists == 1 ? "bt_list" : "bt_web";
+  std::string v;
+  if (!runPage(c, fn + "(" + jstr(kind) + "," + jstr(arg) + ",$SAVED)", v)) return 1;
   bt_list* l = new bt_list();
-  for (const std::string& line : split(v, '\n')) {
-    std::vector<std::string> p = split(line, '\t');
-    if (p.size() < 10 || p[0] != "i") continue;
-    ItemRec r; r.id = p[1]; r.title = p[2]; r.channel = p[3]; r.duration = p[5]; r.views = p[6]; r.published = p[7]; r.thumbnail = p[8];
-    r.it.length_seconds = atoi(p[4].c_str()); r.it.live = atoi(p[9].c_str());
-    l->items.push_back(std::move(r));
-  }
-  for (ItemRec& r : l->items) {
-    r.it.id = r.id.c_str(); r.it.title = r.title.c_str(); r.it.channel = r.channel.c_str(); r.it.duration = r.duration.c_str();
-    r.it.views = r.views.c_str(); r.it.published = r.published.c_str(); r.it.thumbnail = r.thumbnail.c_str();
-  }
+  parseLines(v, *l, nullptr);
   *out = l;
   return 0;
 }
@@ -637,8 +666,8 @@ static bool imageHost(const std::string& url) {
   if (url.compare(0, p.size(), p) != 0) return false;
   const size_t end = url.find_first_of("/?#", p.size());
   const std::string host = url.substr(p.size(), end == std::string::npos ? std::string::npos : end - p.size());
-  const std::string g = ".ggpht.com";
-  return host == "i.ytimg.com" || (host.size() > g.size() && host.compare(host.size() - g.size(), g.size(), g) == 0);
+  auto endsWith = [&](const std::string& s) { return host.size() > s.size() && host.compare(host.size() - s.size(), s.size(), s) == 0; };
+  return endsWith(".ytimg.com") || endsWith(".ggpht.com") || host == "yt3.googleusercontent.com";
 }
 
 extern "C" {
@@ -650,7 +679,31 @@ int bt_search(bt_core* c, const char* query, bt_list** out) {
 int bt_home(bt_core* c, bt_list** out) { return runList(c, "home", "", out); }
 int bt_list_count(const bt_list* l) { return l ? (int)l->items.size() : 0; }
 const bt_item* bt_list_item(const bt_list* l, int i) { return l && i >= 0 && i < (int)l->items.size() ? &l->items[i].it : nullptr; }
+const char* bt_list_message(const bt_list* l) { return l ? l->message.c_str() : ""; }
+int bt_list_has_more(const bt_list* l) { return l && !l->more.empty(); }
+int bt_list_more(bt_core* c, const bt_list* l, bt_list** out) {
+  if (!l || l->more.empty()) { t_err = "no further page"; if (out) *out = nullptr; return 1; }
+  return runList(c, "more", l->more, out);
+}
 void bt_list_free(bt_list* l) { delete l; }
+
+int bt_watch(bt_core* c, const char* video_id, bt_page** out) {
+  if (!c || !video_id || !out) return 1;
+  *out = nullptr; t_err.clear();
+  std::string v;
+  if (!runPage(c, "bt_web(\"watch\"," + jstr(video_id) + ",$SAVED)", v)) return 1;
+  bt_page* p = new bt_page();
+  parseLines(v, p->related, p);
+  *out = p;
+  return 0;
+}
+const char* bt_page_field(const bt_page* p, const char* name) {
+  if (!p || !name) return "";
+  for (auto& f : p->fields) if (f.first == name) return f.second.c_str();
+  return "";
+}
+const bt_list* bt_page_related(const bt_page* p) { return p ? &p->related : nullptr; }
+void bt_page_free(bt_page* p) { delete p; }
 
 int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size) {
   if (!c || !url || !data || !size) return 1;

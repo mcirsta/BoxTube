@@ -3,241 +3,197 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import BoxTube
 
+// youtube.com's pages in a native window: home, search results, watch page. Lists come from the web client, logged out.
 ApplicationWindow {
     id: window
     property string initialLink
-    property bool watching: false
-    width: 1280
-    height: 800
+    property string page: "home"   // home | search | watch
+    property var history: []
+    width: 1400
+    height: 900
     visible: true
-    title: watching && player.title ? player.title + " - BoxTube" : "BoxTube"
+    color: Theme.background
+    title: page === "watch" && watchPage.title ? watchPage.title + " - BoxTube" : "BoxTube"
 
-    function clock(s) {
-        s = Math.max(0, Math.floor(s))
-        const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, sec = s % 60
-        const mm = h > 0 && m < 10 ? "0" + m : "" + m
-        return (h > 0 ? h + ":" : "") + mm + ":" + (sec < 10 ? "0" + sec : sec)
+    function show(p) {
+        if (p === page) return
+        if (page === "watch") watchView.player.stop()
+        history.push(page)
+        page = p
     }
-    function watch(link) {
-        watching = true
-        player.open(link)
+    function back() {
+        if (history.length === 0) return
+        if (page === "watch") { watchView.player.stop(); watchPage.clear() }
+        page = history.pop()
     }
-    function browse() {
-        player.stop()
-        watching = false
+    function openLink(link) {   // a link keeps its start time (t=)
+        const id = watchView.player.videoId(link)
+        if (!id) return
+        if (page !== "watch") { history.push(page); page = "watch" }
+        watchView.player.open(link)
+        watchPage.load(id)
+        watchView.scrollTop()
     }
+    function openVideo(id) { openLink("https://www.youtube.com/watch?v=" + id) }
     function submit(text) {
-        if (player.isLink(text)) { watch(text); return }
+        if (watchView.player.isLink(text)) { openLink(text); return }
         if (text.trim().length === 0) return
-        browse()
-        videos.search(text)
+        show("search")
+        results.positionViewAtBeginning()
+        searchList.search(text)
+    }
+    function goHome() {
+        searchBar.text = ""
+        show("home")
+        homeList.home()
     }
 
     Component.onCompleted: {
-        if (initialLink) watch(initialLink)
-        videos.home()
+        homeList.home()
+        if (initialLink) openLink(initialLink)
     }
 
-    VideoList { id: videos }
+    VideoList { id: homeList }
+    VideoList { id: searchList }
+    WatchPage { id: watchPage }
 
-    header: ToolBar {
+    Shortcut { sequences: [StandardKey.Back, "Alt+Left"]; onActivated: back() }
+
+    header: Rectangle {
+        height: Theme.headerHeight
+        color: Theme.background
         RowLayout {
             anchors.fill: parent
-            anchors.leftMargin: 8
-            anchors.rightMargin: 8
-            spacing: 8
-            ToolButton {
-                text: qsTr("Home")
-                onClicked: { browse(); search.text = ""; videos.home() }
+            anchors.leftMargin: 16
+            anchors.rightMargin: 16
+            spacing: 16
+            AbstractButton {
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: 40
+                visible: window.history.length > 0 || window.page !== "home"
+                onClicked: window.history.length > 0 ? back() : goHome()
+                background: Rectangle { radius: 20; color: parent.hovered ? Theme.hover : "transparent" }
+                contentItem: Label { text: "←"; font.pixelSize: 22; color: Theme.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                hoverEnabled: true
             }
-            TextField {
-                id: search
-                Layout.fillWidth: true
-                Layout.maximumWidth: 640
-                Layout.alignment: Qt.AlignHCenter
-                placeholderText: qsTr("Search or paste a YouTube link")
-                selectByMouse: true
-                onAccepted: submit(text)
+            AbstractButton {
+                onClicked: goHome()
+                contentItem: Label {
+                    text: "BoxTube"
+                    color: Theme.text
+                    font.pixelSize: 20
+                    font.weight: Font.Bold
+                    font.letterSpacing: -0.5
+                }
             }
-            ToolButton {
-                text: qsTr("Search")
-                enabled: search.text.trim().length > 0
-                onClicked: submit(search.text)
+            Item { Layout.fillWidth: true }
+            SearchBar {
+                id: searchBar
+                Layout.preferredWidth: Math.min(640, window.width * 0.5)
+                onSubmitted: text => submit(text)
             }
+            Item { Layout.fillWidth: true }
+            Item { Layout.preferredWidth: 120 }
         }
+    }
+
+    // mouse "back" button, as in a browser
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.BackButton
+        onClicked: back()
+        z: 10
     }
 
     StackLayout {
         anchors.fill: parent
-        currentIndex: watching ? 1 : 0
+        currentIndex: window.page === "home" ? 0 : window.page === "search" ? 1 : 2
 
-        // ---- video grid: home page or search results
+        // ---- home: video grid, or the page's own message (logged out: "Try searching to get started")
         Item {
             GridView {
                 id: grid
                 anchors.fill: parent
-                anchors.margins: 12
+                anchors.leftMargin: 24
+                anchors.topMargin: 24
                 clip: true
-                model: videos
-                readonly property int columns: Math.max(1, Math.floor(width / 300))
-                cellWidth: Math.floor(width / columns)
-                cellHeight: cellWidth * 9 / 16 + 92
+                model: homeList
+                readonly property int columns: Math.max(1, Math.min(5, Math.floor((width - 24) / 340)))
+                cellWidth: Math.floor((width - 24) / columns)
+                cellHeight: (cellWidth - 16) * 9 / 16 + 140
                 ScrollBar.vertical: ScrollBar {}
-                delegate: ItemDelegate {
-                    width: grid.cellWidth
+                onContentYChanged: if (contentY + height > contentHeight - 800) homeList.loadMore()
+                delegate: VideoCard {
+                    width: grid.cellWidth - 16
                     height: grid.cellHeight
-                    padding: 6
-                    onClicked: watch("https://www.youtube.com/watch?v=" + videoId)
-                    contentItem: ColumnLayout {
-                        spacing: 4
-                        Rectangle {
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: width * 9 / 16
-                            radius: 8
-                            color: palette.mid
-                            clip: true
-                            Image {
-                                anchors.fill: parent
-                                source: "image://bt/" + encodeURIComponent(thumbnail)
-                                sourceSize.width: Math.ceil(parent.width * Screen.devicePixelRatio)
-                                fillMode: Image.PreserveAspectCrop
-                                asynchronous: true
-                            }
-                            Label {
-                                visible: text.length > 0
-                                text: live === 1 ? qsTr("LIVE") : live === 2 ? qsTr("Upcoming") : duration
-                                anchors.right: parent.right
-                                anchors.bottom: parent.bottom
-                                anchors.margins: 6
-                                leftPadding: 4; rightPadding: 4; topPadding: 1; bottomPadding: 1
-                                color: "white"
-                                font.pixelSize: 12
-                                font.bold: true
-                                background: Rectangle { radius: 3; color: live === 1 ? "#cc0000" : "#cc000000" }
-                            }
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: title
-                            font.bold: true
-                            wrapMode: Text.Wrap
-                            maximumLineCount: 2
-                            elide: Text.ElideRight
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: channel
-                            opacity: 0.7
-                            elide: Text.ElideRight
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: [views, published].filter(s => s.length > 0).join(" · ")
-                            opacity: 0.7
-                            elide: Text.ElideRight
-                        }
-                        Item { Layout.fillHeight: true }
-                    }
+                    onOpen: id => openVideo(id)
                 }
             }
-            BusyIndicator {
+            Column {
                 anchors.centerIn: parent
-                running: videos.busy
+                spacing: 8
+                visible: !homeList.busy && homeList.count === 0 && (homeList.message.length > 0 || homeList.error.length > 0)
+                Label {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: homeList.error || homeList.message.split("\n")[0]
+                    color: Theme.text
+                    font.pixelSize: 24
+                    font.weight: Font.Bold
+                }
+                Label {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    text: homeList.error ? "" : homeList.message.split("\n").slice(1).join(" ")
+                    color: Theme.secondary
+                    font.pixelSize: 14
+                }
             }
+            BusyIndicator { anchors.centerIn: parent; running: homeList.busy && homeList.count === 0 }
+        }
+
+        // ---- search results
+        Item {
+            ListView {
+                id: results
+                anchors.top: parent.top
+                anchors.bottom: parent.bottom
+                anchors.horizontalCenter: parent.horizontalCenter
+                anchors.topMargin: 16
+                width: rowWidth
+                clip: true
+                spacing: 16
+                readonly property int rowWidth: Math.min(1096, parent.width - 48)
+                model: searchList
+                ScrollBar.vertical: ScrollBar {   // at the window's edge, not the column's
+                    parent: results.parent
+                    anchors.top: results.top
+                    anchors.bottom: results.bottom
+                    anchors.right: parent.right
+                }
+                onContentYChanged: if (contentY + height > contentHeight - 800) searchList.loadMore()
+                delegate: SearchRow {
+                    width: results.rowWidth
+                    onOpen: id => openVideo(id)
+                }
+                footer: Item {
+                    width: results.rowWidth
+                    height: 64
+                    BusyIndicator { anchors.centerIn: parent; running: searchList.busy && searchList.count > 0 }
+                }
+            }
+            BusyIndicator { anchors.centerIn: parent; running: searchList.busy && searchList.count === 0 }
             Label {
                 anchors.centerIn: parent
-                visible: !videos.busy && videos.error.length > 0
-                text: videos.error
-                wrapMode: Text.Wrap
-                width: Math.min(implicitWidth, parent.width - 40)
-                horizontalAlignment: Text.AlignHCenter
+                visible: !searchList.busy && searchList.count === 0 && searchList.error.length > 0
+                text: searchList.error
+                color: Theme.secondary
             }
         }
 
         // ---- watch page
-        ColumnLayout {
-            spacing: 0
-            Rectangle {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: "black"
-                MpvItem {
-                    id: player
-                    anchors.fill: parent
-                }
-                BusyIndicator {
-                    anchors.centerIn: parent
-                    running: player.busy
-                }
-                Label {
-                    anchors.centerIn: parent
-                    visible: !player.busy && text.length > 0 && text !== qsTr("Loading")
-                    text: player.status
-                    color: "white"
-                    font.pixelSize: 18
-                    wrapMode: Text.Wrap
-                    width: Math.min(implicitWidth, parent.width - 40)
-                    horizontalAlignment: Text.AlignHCenter
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onClicked: player.togglePause()
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.margins: 8
-                spacing: 8
-                Button {
-                    text: player.paused ? qsTr("Play") : qsTr("Pause")
-                    onClicked: player.togglePause()
-                }
-                Label { text: window.clock(player.position) }
-                Slider {
-                    Layout.fillWidth: true
-                    from: 0
-                    to: Math.max(player.duration, 1)
-                    value: pressed ? value : player.position
-                    onPressedChanged: if (!pressed) player.seek(value)
-                }
-                Label { text: window.clock(player.duration) }
-                Label { text: player.streamInfo; opacity: 0.6 }
-                Slider {
-                    Layout.preferredWidth: 110
-                    from: 0
-                    to: 100
-                    value: player.volume
-                    onMoved: player.volume = value
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Layout.leftMargin: 12
-                Layout.rightMargin: 12
-                Layout.bottomMargin: 12
-                spacing: 12
-                Button {
-                    text: qsTr("Back")
-                    onClicked: browse()
-                }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 2
-                    Label {
-                        Layout.fillWidth: true
-                        text: player.title
-                        font.pixelSize: 18
-                        font.bold: true
-                        elide: Text.ElideRight
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: player.channel
-                        opacity: 0.7
-                        elide: Text.ElideRight
-                    }
-                }
-            }
+        WatchView {
+            id: watchView
+            page: watchPage
+            onOpen: id => openVideo(id)
         }
     }
 }

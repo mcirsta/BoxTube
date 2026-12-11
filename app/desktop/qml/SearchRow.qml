@@ -1,0 +1,83 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+// Search result: large thumbnail on the left; title, views and age, channel, description excerpt on the right.
+AbstractButton {
+    id: root
+    required property string videoId
+    required property string title
+    required property string channel
+    required property string avatar
+    required property string duration
+    required property string views
+    required property string published
+    required property string thumbnail
+    required property string snippet
+    required property int live
+    signal open(string videoId)
+    onClicked: open(videoId)
+    implicitHeight: row.implicitHeight
+
+    contentItem: RowLayout {
+        id: row
+        spacing: 16
+        Thumbnail {
+            id: thumb
+            Layout.alignment: Qt.AlignTop
+            Layout.preferredWidth: Math.min(500, Math.max(240, root.width * 0.4))
+            Layout.preferredHeight: Layout.preferredWidth * 9 / 16
+            url: root.thumbnail
+            duration: root.duration
+            live: root.live
+            radius: 12
+        }
+        ColumnLayout {
+            Layout.alignment: Qt.AlignTop
+            Layout.fillWidth: true
+            spacing: 6
+            Label {
+                Layout.fillWidth: true
+                text: root.title
+                color: Theme.text
+                font.pixelSize: 18
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+            Label {
+                Layout.fillWidth: true
+                text: [root.views, root.published].filter(s => s.length > 0).join(" • ")
+                color: Theme.secondary
+                font.pixelSize: 12
+            }
+            RowLayout {
+                Layout.topMargin: 6
+                Layout.bottomMargin: 6
+                spacing: 8
+                RoundedImage {
+                    Layout.preferredWidth: 24
+                    Layout.preferredHeight: 24
+                    url: root.avatar
+                    radius: 12
+                    visible: root.avatar.length > 0
+                }
+                Label {
+                    text: root.channel
+                    color: Theme.secondary
+                    font.pixelSize: 12
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                visible: text.length > 0
+                text: root.snippet
+                color: Theme.secondary
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+                elide: Text.ElideRight
+            }
+        }
+    }
+}
