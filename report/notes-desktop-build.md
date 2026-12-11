@@ -60,3 +60,13 @@ What had to be changed to build with this toolchain:
 mbedTLS does not read the Windows certificate store; the test used the Windows roots exported to a PEM file.
 The app has to ship a CA bundle. Sizes: `curl.exe` 1.5 MB, `mpv-2.dll` 30.6 MB (FFmpeg untrimmed).
 Not tested: libmpv's render API and stream callbacks from our own code; VP9, AV1 (no dav1d), Opus, AAC.
+
+## AV1 (decided 2026-12-11)
+
+Hardware only. FFmpeg's native `av1` decoder is in the build and works only through a hardware decoder
+(D3D11VA here; VA-API, V4L2, MediaCodec elsewhere). No software AV1: dav1d is not built and will not be added.
+The format choice must offer AV1 only when the player layer reports a hardware AV1 decoder; otherwise VP9 or H.264.
+
+Check on this PC: itag 398 (AV1 720p60) fetched by `btcli`; mpv tried `av1-d3d11va-copy` and the GPU refused
+(no AV1 decoder in this hardware); software decoding fails as expected. The hardware path was therefore not
+seen working.
