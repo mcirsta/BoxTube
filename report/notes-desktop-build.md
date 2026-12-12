@@ -247,3 +247,30 @@ The standalone `mpv.exe` of the build played the same stream without Qt: the fir
 - Watch page keys (Qt `Shortcut`s; a text field being typed in keeps its keys): Space/K pause, J/L 10 s, Left/Right 5 s, Up/Down volume 5, M mute, F fullscreen, C subtitles, Home/End, 0-9 a tenth of the video, comma/period a frame back/on while paused (mpv `frame-back-step`/`frame-step`), < and > speed (shown on the picture for 1 s). A key shows the control bar for 2 s. Each key has one spelling: Qt matches Shift+period as ">", "Shift+>" and "Shift+." alike, and a press matching two shortcuts is dropped as ambiguous, which is why "<"/">" listed with "Shift+,"/"Shift+." did nothing. A mute button (speaker) sits left of the volume slider. Shortcuts fire only in the focused window, so posted keys to a background test window do nothing; the user checked all keys by hand.
 - Settings kept between runs: `<data>/BoxTube/BoxTube.ini` (QSettings INI, set in main.cpp, so the BOXTUBE_DATA test profile keeps its own). [player] volume, muted, quality (a height; 0 Auto), subtitleLanguage, subtitles (wanted on later videos), speed, streamDetails; [window] place, size, maximized (only restored on a screen that still holds it); [appearance] mode. Checked: the file is written, and the window came back where it was closed.
 - Appearance: the "⋮" header button, "Use device theme" (default) / Dark / Light. `Qt.styleHints.colorScheme` is set (undefined for the device's), Theme's colours follow it (youtube.com's dark greys), and the controls take the theme through the window palette. Checked on the watch and home pages. The window frame gets DWMWA_USE_IMMERSIVE_DARK_MODE (read back as 1), but Windows 10 only redraws the title bar on the window's next activation, so a background window keeps a light bar until then.
+
+## TV sections on the signed-in home (2026-12-13)
+
+- Looked at SmartTube (MediaServiceCore, shallow clones in build/research, read only): signed in it uses the TV client for everything, with the same TV token; its home is the same TV "default" page; its extra menu entries are TV pages: FEtopics_music/gaming/news/sports/live/movies, Shorts and a channel list from FEsubscriptions, FEkids_home, FEmy_videos. The web client only logged out (Trending, a Shorts feed).
+- The official TV app's own menu for the account (TVHTML5 `guide`): Search, Home (FEtopics: about the same shelves as "default", no chips), Shorts, Subscriptions, Library, Music, Gaming, News, Sports, Podcasts, Settings. youtube.com's personal chips exist only on the signed-in website.
+- Signed-in home now carries chips Home, Music, Gaming, News, Sports, Live, Podcasts (tv.js: "h" lines with "tv:topic:<FEtopics_...>" tokens; the topic pages are personal inside: "Artist mixes for you", "Gameplay for you to unwind"). Checked in the app: Home, Music (artist mixes as playlists), Podcasts.
+- Channels left out: the TV subscriptions page gives each channel only as a filter tab (FEsubscriptions + params, no channel id, the one channel listed twice); a list would need a request per channel.
+
+## Web sign-in through the person's own browser (2026-12-13)
+
+For youtube.com's own signed-in home (personal chips such as "Electric vehicles", "Uplifting Trance", "Watched",
+"New to you"), which the TV token cannot give. Behaviour learnt from Grayjay's YouTube plugin (AGPL: read only,
+nothing copied): youtube.com's cookies plus the SAPISIDHASH authorization header on WEB requests, x-goog-authuser 0,
+home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookies.
+
+- `bt_web_signin` / `btcli websignin` (core/src/bt_chrome.cpp): opens the default browser if it is Chrome, Edge,
+  Brave or Vivaldi (else the first installed), with an empty profile of its own, on Google's sign-in page.
+- First try drove the window over `--remote-debugging-pipe` while signing in: Google refused, "This browser or app
+  may not be secure". Now the window is plain (nothing attached); the person signs in and closes it, then the same
+  profile is opened `--headless` with the pipe, `Storage.getCookies` is read, and the profile is deleted.
+- A relative `--user-data-dir` made Chrome hand the page to the already running Chrome: the path must be absolute.
+- The youtube.com cookies and the browser's User-Agent are saved DPAPI-encrypted (`web-account.bin`). web.js sends
+  them (session.js `webHttp`) with a SAPISIDHASH computed per request (own SHA-1, checked against Node's), and saves
+  any cookie YouTube changes in its answers. The anonymous visitor id is left out while signed in.
+- Checked: `btcli home` signed in gave 42 videos with 21 personal chips; chip "Electric vehicles" gave 24 videos.
+- Not done yet: RotateCookies renewal (only cookies YouTube sets on answers are kept), a sign-in entry in the app,
+  Firefox (it has no DevTools pipe).

@@ -58,7 +58,7 @@
   function webSession(saved) {
     var S = B.session(saved);
     if (S.web && S.web.version && S.visitorData && Date.now() - S.web.at < WEEK) return S;
-    var r = B.http("GET", "https://www.youtube.com/?hl=en", { "user-agent": B.UA_WEB, "accept-language": "en-US,en;q=0.9", cookie: B.cookieHeader(S.jar) });
+    var r = B.webHttp("GET", "https://www.youtube.com/?hl=en", { "user-agent": B.UA_WEB, "accept-language": "en-US,en;q=0.9", cookie: B.cookieHeader(S.jar) });
     if (r.status === 200) {
       for (var i = 0; i < r.cookies.length; i++) { var m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]); if (m) S.jar[m[1]] = m[2]; }
       var v = /"INNERTUBE_CLIENT_VERSION":"([^"]+)"/.exec(r.body), vd = /"VISITOR_DATA":"([^"]+)"/.exec(r.body);
@@ -70,9 +70,9 @@
   }
   function call(S, ep, body) {
     var client = { clientName: "WEB", clientVersion: S.web.version, hl: "en", userAgent: B.UA_WEB };
-    if (S.visitorData) client.visitorData = S.visitorData;
+    if (S.visitorData && !B.webAuth()) client.visitorData = S.visitorData;   // signed in, the account is the visitor
     body.context = { client: client };
-    var r = B.http("POST", "https://www.youtube.com/youtubei/v1/" + ep + "?prettyPrint=false", {
+    var r = B.webHttp("POST", "https://www.youtube.com/youtubei/v1/" + ep + "?prettyPrint=false", {
       "content-type": "application/json", "user-agent": B.UA_WEB, origin: "https://www.youtube.com", "x-youtube-client-name": "1",
       "x-youtube-client-version": S.web.version, "x-goog-visitor-id": S.visitorData, cookie: B.cookieHeader(S.jar) }, JSON.stringify(body));
     if (r.status !== 200) throw new Error(ep + " request HTTP " + r.status + B.why(r));

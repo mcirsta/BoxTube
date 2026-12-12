@@ -78,7 +78,7 @@ void VideoList::reset(std::shared_ptr<void> owner, const bt_list* first, const Q
 void VideoList::start(int kind, const QString& query, int chip) {
   const int ticket = ++m_ticket;
   if (kind != 2) { beginResetModel(); m_items.clear(); endResetModel(); m_owner.reset(); m_last = nullptr; m_message.clear(); }
-  if (kind == 0) { m_chipOwner.reset(); m_chipList = nullptr; m_chips.clear(); m_selectedChip = -1; }   // the signed-in home has none
+  if (kind == 0) { m_chipOwner.reset(); m_chipList = nullptr; m_chips.clear(); m_selectedChip = -1; }   // the new home brings its own
   m_busy = true; m_error.clear();
   emit changed();
   QPointer<VideoList> self(this);

@@ -1,5 +1,6 @@
-// The YouTube account for QML (opt-in): sign-in with a code entered in the person's own browser, the account's
-// name and picture, sign-out. Logged out is the default; the core keeps the account in its data directory.
+// The YouTube account for QML (opt-in), two ways, held side by side: a code entered in the person's own browser (the
+// TV app's sign-in: likes, subscriptions, history, playlists, the account's name and picture), and the web sign-in in
+// the person's own Chrome or Edge (youtube.com's own home with its topic chips). Sign-out ends both. Logged out is the default; the core keeps the account in its data directory.
 #pragma once
 #include <QObject>
 #include <QString>
@@ -13,12 +14,14 @@ class Account : public QObject {
   Q_OBJECT
   QML_ELEMENT
   QML_SINGLETON
-  Q_PROPERTY(bool signedIn READ signedIn NOTIFY changed)
+  Q_PROPERTY(bool signedIn READ signedIn NOTIFY changed)          // with a code (the TV token)
+  Q_PROPERTY(bool webSignedIn READ webSignedIn NOTIFY changed)    // in the browser (youtube.com's cookies)
   Q_PROPERTY(QString name READ name NOTIFY changed)
   Q_PROPERTY(QString handle READ handle NOTIFY changed)
   Q_PROPERTY(QString photo READ photo NOTIFY changed)
   Q_PROPERTY(bool hasChannel READ hasChannel NOTIFY changed)   // without a YouTube channel no playlists can be created
-  // Sign-in in progress: "" none, "starting", "waiting" (code and url shown), "error"
+  // Sign-in in progress: "" none, "starting", "waiting" (code and url shown), "browser" (the browser window is open),
+  // "error"
   Q_PROPERTY(QString state READ state NOTIFY changed)
   Q_PROPERTY(QString code READ code NOTIFY changed)
   Q_PROPERTY(QString url READ url NOTIFY changed)
@@ -37,6 +40,7 @@ class Account : public QObject {
   explicit Account(QObject* parent = nullptr);
   ~Account() override;
   bool signedIn() const { return m_signedIn; }
+  bool webSignedIn() const { return m_webSignedIn; }
   QString name() const { return m_name; }
   QString handle() const { return m_handle; }
   QString photo() const { return m_photo; }
@@ -54,7 +58,8 @@ class Account : public QObject {
   QString actionError() const { return m_actionError; }
 
   Q_INVOKABLE void signIn();    // asks for a code, then waits for the person to approve it
-  Q_INVOKABLE void cancel();    // stops waiting
+  Q_INVOKABLE void signInWeb(); // opens the browser on Google's sign-in page; done when the person closes it
+  Q_INVOKABLE void cancel();    // stops waiting (an open browser window still finishes the web sign-in)
   Q_INVOKABLE void signOut();
   Q_INVOKABLE void watch(const QString& videoId);   // reads the like and subscription for the watch page's video
   Q_INVOKABLE void setLike(int like);               // 1 like, -1 dislike, 0 neither (the current video)
@@ -76,7 +81,7 @@ class Account : public QObject {
   int m_like = 0, m_ticket = 0;
   bool m_subscribed = false, m_videoKnown = false;
   QVariantList m_playlists;
-  bool m_signedIn = false, m_hasChannel = true;
+  bool m_signedIn = false, m_webSignedIn = false, m_hasChannel = true;
   QString m_name, m_handle, m_photo, m_state, m_code, m_url, m_error;
   std::shared_ptr<std::atomic<bool>> m_cancel;   // the current sign-in's stop flag
 };

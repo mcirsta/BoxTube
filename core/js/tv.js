@@ -106,12 +106,21 @@
     if (more) lines.push("c\ttv:" + (inList ? "l:" : "") + more);   // l: the next page of a playlist's own list
   }
 
+  // The TV app's sections (its side menu for a signed-in account), personal inside: "Artist mixes for you", ...
+  var TOPICS = [["Music", "FEtopics_music"], ["Gaming", "FEtopics_gaming"], ["News", "FEtopics_news"], ["Sports", "FEtopics_sports"],
+                ["Live", "FEtopics_live"], ["Podcasts", "FEtopics_podcasts"]];
+
   g.bt_tv = function (kind, arg, savedJson) {
     var saved = null, lines = [];
     try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
     var S = B.session(saved);
     if (kind === "subscriptions") collect(call(S, "browse", { browseId: "FEsubscriptions" }).contents, lines);
-    else if (kind === "home") collect(call(S, "browse", { browseId: "default" }).contents, lines);
+    else if (kind === "home") {   // the account's home, with the TV app's own sections as chips (its side menu)
+      collect(call(S, "browse", { browseId: "default" }).contents, lines);
+      lines.unshift("h\tHome\t\t1");
+      for (var t = 0; t < TOPICS.length; t++) lines.splice(t + 1, 0, ["h", TOPICS[t][0], "tv:topic:" + TOPICS[t][1], 0].join("\t"));
+    }
+    else if (kind === "more" && /^topic:FEtopics_\w+$/.test(String(arg))) collect(call(S, "browse", { browseId: String(arg).slice(6) }).contents, lines);
     else if (kind === "history") collect(call(S, "browse", { browseId: "FEhistory" }).contents, lines);
     else if (kind === "playlists") collect(call(S, "browse", { browseId: "FEplaylist_aggregation" }).contents, lines);
     else if (kind === "playlist") {

@@ -11,6 +11,7 @@ static QString u8(const char* s) { return QString::fromUtf8(s ? s : ""); }
 
 Account::Account(QObject* parent) : QObject(parent) {
   m_signedIn = bt_signed_in(MpvItem::core()) != 0;
+  m_webSignedIn = bt_web_signed_in(MpvItem::core()) != 0;
   if (m_signedIn) loadInfo();
 }
 
@@ -161,6 +162,28 @@ void Account::signIn() {
   }).detach();
 }
 
+void Account::signInWeb() {
+  if (m_state == QLatin1String("browser")) return;
+  if (m_cancel) *m_cancel = true;
+  m_cancel.reset();
+  m_state = QStringLiteral("browser"); m_code.clear(); m_url.clear(); m_error.clear();
+  emit changed();
+  QPointer<Account> self(this);
+  std::thread([self] {
+    const int rc = bt_web_signin(MpvItem::core());
+    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    QMetaObject::invokeMethod(qApp, [self, rc, err] {
+      if (!self) return;
+      const bool waiting = self->m_state == QLatin1String("browser");   // not cancelled meanwhile
+      if (rc == 0) {
+        self->m_webSignedIn = true;
+        if (waiting) self->m_state.clear();
+        emit self->changed(); emit self->accountChanged();
+      } else if (waiting) { self->m_state = QStringLiteral("error"); self->m_error = err; emit self->changed(); }
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
 void Account::cancel() {
   if (m_cancel) *m_cancel = true;
   m_cancel.reset();
@@ -172,11 +195,13 @@ void Account::signOut() {
   cancel();
   QPointer<Account> self(this);
   std::thread([self] {
-    const int rc = bt_signout(MpvItem::core());
-    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    int rc = bt_signout(MpvItem::core());
+    QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    if (bt_web_signout(MpvItem::core())) { rc = 1; err = u8(bt_last_error(MpvItem::core())); }
     QMetaObject::invokeMethod(qApp, [self, err] {
       if (!self) return;
       self->m_signedIn = bt_signed_in(MpvItem::core()) != 0;
+      self->m_webSignedIn = bt_web_signed_in(MpvItem::core()) != 0;
       self->m_name.clear(); self->m_handle.clear(); self->m_photo.clear(); self->m_error = err;
       emit self->changed(); emit self->accountChanged();
     }, Qt::QueuedConnection);

@@ -124,7 +124,8 @@ typedef struct bt_item {
 } bt_item;
 typedef struct bt_list bt_list;
 int bt_search(bt_core* c, const char* query, bt_list** out);   /* 0 on success */
-/* The home page: while signed in, the account's own (from the TV client, as titled shelves, without topic chips). */
+/* The home page: while signed in, the account's own (from the TV client, as titled shelves), with the TV app's sections
+   as chips (Home, Music, Gaming, News, Sports, Live, Podcasts). */
 int bt_home(bt_core* c, bt_list** out);
 /* The signed-in account's subscriptions feed (newest videos of the channels it follows); fails when logged out. */
 int bt_subscriptions(bt_core* c, bt_list** out);
@@ -241,6 +242,20 @@ int bt_signout(bt_core* c);
 /* Whether the account has a YouTube channel (known after bt_account_info): without one, YouTube refuses to create
    playlists. */
 int bt_account_has_channel(bt_core* c);
+
+/* Web sign-in (opt-in, Windows so far): opens the person's own Chromium browser (Chrome, Edge, Brave or Vivaldi; the
+   default one when it is among them) in an empty profile of its own on Google's sign-in page, where the person signs
+   in themselves. Once YouTube shows them signed in, its cookies are read over the browser's DevTools pipe (no
+   network port), the browser is closed and its profile removed. The cookies are saved in the data directory
+   (encrypted for the user) and the web client's lists (the home page with its chips, search, watch pages) are then
+   asked for signed in, as youtube.com asks for them. Blocks until the person closes the browser window (up to 20
+   minutes); progress goes to the log.
+   0 signed in, 1 failed (bt_last_error). */
+int bt_web_signin(bt_core* c);
+/* 1 when a web session is saved. */
+int bt_web_signed_in(bt_core* c);
+/* Deletes the saved web session (Google keeps it valid until it expires or is signed out at myaccount.google.com). */
+int bt_web_signout(bt_core* c);
 
 #ifdef __cplusplus
 }

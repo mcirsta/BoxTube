@@ -4,6 +4,7 @@
 #include "boxtube.h"
 #include "bt_http.h"
 #include "bt_secret.h"
+#include "bt_chrome.h"
 #include "../../harness/native/engine.h"
 #include "../../harness/native/platform.h"
 #include "../../harness/native/slicer.h"
@@ -129,6 +130,9 @@ struct Runtime {
   void destroy() { delete e; e = nullptr; }
 };
 static bool useAccount(bt_core* c, Runtime& rt);   // the signed-in account, if any (below)
+static bool useWebAccount(bt_core* c, Runtime& rt);
+static void saveWebAccount(bt_core* c, Runtime& rt);
+extern "C" int bt_web_signed_in(bt_core* c);
 static std::string accountFile(bt_core* c);
 static std::string jsonField(const std::string& json, const std::string& key);
 extern "C" int bt_signed_in(bt_core* c);
@@ -871,12 +875,15 @@ static bool runPage(bt_core* c, const std::string& expr, std::string& out) {
   Runtime rt;
   if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return false; }
   useAccount(c, rt);
+  useWebAccount(c, rt);
   const std::string sessFile = c->data + "/session-tv_simply.json";
   std::string saved; host_read(sessFile, saved);
   std::string call = expr;
   const size_t at = call.find("$SAVED");
   if (at != std::string::npos) call.replace(at, 6, jstr(saved));
-  if (!rt.run(call, out)) { t_err = rt.err.substr(0, rt.err.find('\n')); return false; }
+  const bool ok = rt.run(call, out);
+  saveWebAccount(c, rt);   // YouTube rotates some of its cookies on any answer, refused ones included
+  if (!ok) { t_err = rt.err.substr(0, rt.err.find('\n')); return false; }
   std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
   return true;
 }
@@ -885,9 +892,10 @@ static int runList(bt_core* c, const char* kind, const std::string& arg, bt_list
   if (!c || !out) return 1;
   *out = nullptr; t_err.clear();
   // The account's own lists, and their next pages ("tv:<token>"), come from the full TV client (tv.js): the
-  // subscriptions feed, and the home page while signed in.
+  // subscriptions feed, and the home page while signed in with the TV token only (with a web session the web
+  // client's home is the signed-in one, chips included).
   const bool tv = !strcmp(kind, "subscriptions") || !strcmp(kind, "history") || !strcmp(kind, "playlists") || !strcmp(kind, "playlist") ||
-                  (!strcmp(kind, "home") && bt_signed_in(c)) || (!strcmp(kind, "more") && arg.compare(0, 3, "tv:") == 0);
+                  (!strcmp(kind, "home") && bt_signed_in(c) && !bt_web_signed_in(c)) || (!strcmp(kind, "more") && arg.compare(0, 3, "tv:") == 0);
   const std::string fn = tv ? "bt_tv" : c->cfg.lists == 1 ? "bt_list" : "bt_web";
   std::string v;
   if (!runPage(c, fn + "(" + jstr(kind) + "," + jstr(tv && arg.compare(0, 3, "tv:") == 0 ? arg.substr(3) : arg) + ",$SAVED)", v)) return 1;
@@ -1163,6 +1171,43 @@ int bt_signin_poll(bt_core* c, bt_signin* s) {
   return 0;
 }
 void bt_signin_free(bt_signin* s) { delete s; }
+
+// ---------------------------------------------------------------- web sign-in (bt_chrome.cpp, account.js)
+static std::string webAccountFile(bt_core* c) { return c->data + "/web-account.bin"; }
+static bool useWebAccount(bt_core* c, Runtime& rt) {
+  std::string acc, v;
+  if (!secret_load(webAccountFile(c), acc)) return false;
+  if (!rt.run("bt_use_web_account(" + jstr(acc) + ")", v)) { c->log("web account: " + rt.err.substr(0, rt.err.find('\n')) + "; continuing without it"); return false; }
+  return true;
+}
+static void saveWebAccount(bt_core* c, Runtime& rt) {
+  std::string now;
+  if (rt.run("bt_web_account_state()", now) && !now.empty() && !secret_save(webAccountFile(c), now)) c->log("web account: could not save the renewed cookies");
+}
+int bt_web_signin(bt_core* c) {
+  if (!c) return 1;
+  t_err.clear();
+  std::string cookies, ua, err;
+  const std::string start = "https://accounts.google.com/ServiceLogin?service=youtube&uilel=3&passive=true&hl=en"
+                            "&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26app%3Ddesktop%26hl%3Den%26next%3D%252F";
+  if (!chrome_signin(c->data + "/signin-browser", start, [c](const std::string& s) { c->log("web sign-in: " + s); }, cookies, ua, err)) { t_err = err; return 1; }
+  std::lock_guard<std::recursive_mutex> lock(c->mu);
+  Runtime rt; std::string v;
+  if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
+  if (!rt.run("bt_use_web_account(" + jstr("{\"ua\":" + jstr(ua) + ",\"cookies\":" + cookies + "}") + ")", v) || !rt.run("bt_web_account_state()", v) || v.empty()) {
+    t_err = "the browser's session was not usable: " + rt.err.substr(0, rt.err.find('\n')); return 1;
+  }
+  if (!secret_save(webAccountFile(c), v)) { t_err = "could not save the web session"; return 1; }
+  return 0;
+}
+int bt_web_signed_in(bt_core* c) { std::string a; return c && secret_load(webAccountFile(c), a) ? 1 : 0; }
+int bt_web_signout(bt_core* c) {
+  if (!c) return 1;
+  t_err.clear();
+  if (!bt_web_signed_in(c)) return 0;
+  if (!secret_remove(webAccountFile(c))) { t_err = "could not remove the web session file"; return 1; }
+  return 0;
+}
 
 int bt_signed_in(bt_core* c) { std::string a; return c && secret_load(accountFile(c), a) ? 1 : 0; }
 int bt_account_info(bt_core* c, const char** name, const char** handle, const char** photo) {

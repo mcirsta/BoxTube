@@ -71,6 +71,29 @@
     return JSON.stringify(a);
   };
 
+  // The web sign-in (bt_web_signin): the browser's cookies for youtube.com, kept as {ua, jar}. Saved form or the first
+  // one (Chrome's Storage.getCookies answer, {"result":{"cookies":[{name, value, domain, ...}]}}).
+  g.bt_use_web_account = function (json) {
+    var a = JSON.parse(json), jar = {}, i, ck;
+    if (a.jar) jar = a.jar;
+    else {
+      var list = (a.cookies && a.cookies.result && a.cookies.result.cookies) || (a.cookies && a.cookies.cookies) || [];
+      for (i = 0; i < list.length; i++) {   // youtube.com's own, the domain-wide one winning over a host-only twin
+        ck = list[i];
+        if (!/(^|\.)youtube\.com$/.test(ck.domain || "")) continue;
+        if (ck.domain === ".youtube.com" || !(ck.name in jar)) jar[ck.name] = ck.value;
+      }
+    }
+    if (!jar.SAPISID) throw new Error("the web session has no SAPISID cookie; sign in again");
+    g.__bt.setWebAuth({ ua: a.ua || "", jar: jar, changed: !a.jar });
+    return "ok";
+  };
+  // The session to save again when YouTube changed a cookie (its rotating ones), else "".
+  g.bt_web_account_state = function () {
+    var w = g.__bt.webAuth();
+    return w && w.changed ? JSON.stringify({ ua: w.ua, jar: w.jar }) : "";
+  };
+
   g.bt_account_info = function () {
     if (!account) throw new Error("not signed in");
     var C = { clientName: "TVHTML5", clientVersion: "7.20261209.18.00" };

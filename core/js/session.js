@@ -25,6 +25,51 @@
   // (TVHTML5, client name 7) only; WEB, MWEB and TVHTML5_SIMPLY answer 400 INVALID_ARGUMENT (2026-12-12), so those
   // requests stay logged out.
   var auth = "";
+  // The web sign-in (account.js bt_use_web_account): youtube.com's own cookies, sent only with the web client's requests
+  // (webHttp, used by web.js), with the authorization header youtube.com's page computes from them (SAPISIDHASH).
+  // Cookies YouTube sets on those answers go back into this jar (saved encrypted by the core), never into the
+  // visitor's plain-text session.
+  var webAuth = null;
+  function sha1(str) {   // hex SHA-1 of a UTF-8 string
+    var b = unescape(encodeURIComponent(str)), n = b.length, words = [], i, j;
+    for (i = 0; i < n; i++) words[i >> 2] |= b.charCodeAt(i) << (24 - (i % 4) * 8);
+    words[n >> 2] |= 0x80 << (24 - (n % 4) * 8);
+    words[(((n + 8) >> 6) + 1) * 16 - 1] = n * 8;
+    var h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe, h3 = 0x10325476, h4 = 0xc3d2e1f0, w = new Array(80);
+    for (i = 0; i < words.length; i += 16) {
+      var a = h0, bb = h1, c = h2, d = h3, e = h4;
+      for (j = 0; j < 80; j++) {
+        w[j] = j < 16 ? words[i + j] | 0 : (function (x) { return (x << 1) | (x >>> 31); })(w[j - 3] ^ w[j - 8] ^ w[j - 14] ^ w[j - 16]);
+        var f = j < 20 ? (bb & c) | (~bb & d) : j < 40 ? bb ^ c ^ d : j < 60 ? (bb & c) | (bb & d) | (c & d) : bb ^ c ^ d;
+        var k = j < 20 ? 0x5a827999 : j < 40 ? 0x6ed9eba1 : j < 60 ? 0x8f1bbcdc : 0xca62c1d6;
+        var t = (((a << 5) | (a >>> 27)) + f + e + k + w[j]) | 0;
+        e = d; d = c; c = (bb << 30) | (bb >>> 2); bb = a; a = t;
+      }
+      h0 = (h0 + a) | 0; h1 = (h1 + bb) | 0; h2 = (h2 + c) | 0; h3 = (h3 + d) | 0; h4 = (h4 + e) | 0;
+    }
+    return [h0, h1, h2, h3, h4].map(function (x) { return ("0000000" + (x >>> 0).toString(16)).slice(-8); }).join("");
+  }
+  function sapisidHash(jar) {   // "SAPISIDHASH <time>_<sha1(time SAPISID origin)>", and the 1P / 3P forms youtube.com adds
+    var ts = Math.floor(Date.now() / 1000), o = "https://www.youtube.com", out = [];
+    function one(name, cookie) { if (jar[cookie]) out.push(name + " " + ts + "_" + sha1(ts + " " + jar[cookie] + " " + o)); }
+    one("SAPISIDHASH", "SAPISID"); one("SAPISID1PHASH", "__Secure-1PAPISID"); one("SAPISID3PHASH", "__Secure-3PAPISID");
+    return out.join(" ");
+  }
+  function webHttp(method, url, headers, body) {
+    if (!webAuth || url.indexOf("https://www.youtube.com/") !== 0) return http(method, url, headers, body);
+    var h = {}, k, i, m;
+    for (k in headers) h[k] = headers[k];
+    h.cookie = cookieHeader(webAuth.jar);
+    if (webAuth.ua) h["user-agent"] = webAuth.ua;
+    delete h["x-goog-visitor-id"];
+    if (url.indexOf("/youtubei/") > 0) { h.authorization = sapisidHash(webAuth.jar); h["x-goog-authuser"] = "0"; h["x-origin"] = "https://www.youtube.com"; }
+    var r = http(method, url, h, body);
+    for (i = 0; i < r.cookies.length; i++) {
+      m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]);
+      if (m && m[2] && m[2] !== "EXPIRED" && webAuth.jar[m[1]] !== m[2]) { webAuth.jar[m[1]] = m[2]; webAuth.changed = true; }
+    }
+    return { status: r.status, cookies: [], body: r.body };
+  }
 
   function http(method, url, headers, body) {
     var h = "", k;
@@ -134,7 +179,8 @@
   g.bt_state = function () { var o = { visitorData: S.visitorData, jar: S.jar }; if (S.web) o.web = S.web; if (S.tv) o.tv = S.tv; return JSON.stringify(o); };
 
   // Shared with web.js.
-  g.__bt = { http: http, why: why, cookieHeader: cookieHeader, clean: clean, UA_WEB: UA_WEB, setAuth: function (a) { auth = a || ""; },
+  g.__bt = { http: http, webHttp: webHttp, why: why,
+    setWebAuth: function (a) { webAuth = a; }, webAuth: function () { return webAuth; }, sha1: sha1, cookieHeader: cookieHeader, clean: clean, UA_WEB: UA_WEB, setAuth: function (a) { auth = a || ""; },
     session: function (saved) { S = { C: CLIENTS.tv_simply, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "", web: saved && saved.web ? saved.web : null, tv: saved && saved.tv ? saved.tv : null }; return S; },
     // One list line: i id title channel channelId avatar lengthSeconds duration views published thumbnail live snippet
     line: function (o) { return ["i", o.id, clean(o.title), clean(o.channel), clean(o.channelId), clean(o.avatar), o.lengthSeconds || 0, clean(o.duration), clean(o.views), clean(o.published), clean(o.thumbnail), o.live || 0, clean(o.snippet),

@@ -42,6 +42,16 @@ int main(int argc, char** argv) {
     else { const char *name = "", *handle = ""; bt_account_info(core, &name, &handle, nullptr); printf("signed in as %s %s\n", name, handle); }
     bt_signin_free(s); bt_close(core); return rc ? 1 : 0;
   }
+  if (!strcmp(argv[1], "websignin")) {   // the person signs in themselves in their own browser, which BoxTube opens
+    const int rc = bt_web_signin(core);
+    puts(rc ? bt_last_error(core) : "signed in on the web");
+    bt_close(core); return rc;
+  }
+  if (!strcmp(argv[1], "websignout")) {
+    const int rc = bt_web_signout(core);
+    puts(rc ? bt_last_error(core) : "web session removed");
+    bt_close(core); return rc;
+  }
   if (!strcmp(argv[1], "account")) {
     if (!bt_signed_in(core)) { puts("not signed in"); bt_close(core); return 0; }
     const char *name = "", *handle = "", *photo = "";
