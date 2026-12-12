@@ -104,6 +104,7 @@ MpvItem::MpvItem(QQuickItem* parent) : QQuickItem(parent) {
   mpv_observe_property(m_mpv, 0, "duration", MPV_FORMAT_DOUBLE);
   mpv_observe_property(m_mpv, 0, "pause", MPV_FORMAT_FLAG);
   mpv_observe_property(m_mpv, 0, "volume", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(m_mpv, 0, "mute", MPV_FORMAT_FLAG);
   mpv_observe_property(m_mpv, 0, "hwdec-current", MPV_FORMAT_STRING);
   mpv_observe_property(m_mpv, 0, "eof-reached", MPV_FORMAT_FLAG);   // keep-open: the end pauses here instead of ending the file
   mpv_set_wakeup_callback(m_mpv, onWakeup, this);
@@ -542,7 +543,27 @@ void MpvItem::seek(double seconds) {
 }
 
 void MpvItem::setVolume(double v) {
+  v = std::clamp(v, 0.0, 100.0);
   mpv_set_property_async(m_mpv, 0, "volume", MPV_FORMAT_DOUBLE, &v);
+}
+
+void MpvItem::setMuted(bool on) {
+  int f = on ? 1 : 0;
+  mpv_set_property_async(m_mpv, 0, "mute", MPV_FORMAT_FLAG, &f);
+}
+
+void MpvItem::frameStep(int direction) {
+  const char* cmd[] = {direction < 0 ? "frame-back-step" : "frame-step", nullptr};
+  mpv_command_async(m_mpv, 0, cmd);
+}
+
+void MpvItem::setPreferredHeight(int h) {
+  if (h < 0 || h == m_wantHeight) return;
+  m_wantHeight = h;
+  bool playing;
+  { std::lock_guard<std::mutex> lk(m_lock); playing = m_current != nullptr; }
+  if (playing) reselect();
+  emit tracksChanged();
 }
 
 void MpvItem::reportProgress() {
@@ -588,6 +609,7 @@ void MpvItem::onMpvEvents() {
         else if (!strcmp(pr->name, "duration")) { m_duration = has ? *(double*)pr->data : 0; emit durationChanged(); }
         else if (!strcmp(pr->name, "pause")) { m_paused = has && *(int*)pr->data; emit pausedChanged(); if (m_paused) reportStretch(true, false); }
         else if (!strcmp(pr->name, "volume")) { if (has) { m_volume = *(double*)pr->data; emit volumeChanged(); } }
+        else if (!strcmp(pr->name, "mute")) { if (has) { m_muted = *(int*)pr->data; emit volumeChanged(); } }
         else if (!strcmp(pr->name, "hwdec-current") && has) {
           qInfo("decoder: %s", *(char**)pr->data);
           const QString d = QString::fromUtf8(*(char**)pr->data);

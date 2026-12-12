@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import BoxTube
 
 // youtube.com's pages in a native window: home, search results, watch, channel, playlist and Shorts pages. Lists come
@@ -17,7 +18,47 @@ ApplicationWindow {
     width: 1400
     height: 900
     visible: true
+    // the window's place and size, kept between runs (maximized comes back maximized, at its last normal size)
+    Settings {
+        id: placement
+        category: "window"
+        property int x: -1
+        property int y: -1
+        property int width: 1400
+        property int height: 900
+        property bool maximized: false
+    }
+    function restorePlacement() {
+        width = placement.width; height = placement.height
+        const on = Qt.application.screens.some(s => placement.x >= s.virtualX - 50 && placement.x < s.virtualX + s.width - 100
+                                                  && placement.y >= s.virtualY - 50 && placement.y < s.virtualY + s.height - 100)
+        if (placement.x !== -1 && on) { x = placement.x; y = placement.y }
+        if (placement.maximized) showMaximized()
+    }
+    onClosing: {
+        placement.maximized = visibility === Window.Maximized
+        if (visibility === Window.Windowed) { placement.x = x; placement.y = y; placement.width = width; placement.height = height }
+    }
     color: Theme.background
+    // the controls' own colours (labels without a colour, text fields, menus, scroll bars) from the theme
+    palette.window: Theme.background
+    palette.windowText: Theme.text
+    palette.base: Theme.surface
+    palette.alternateBase: Theme.tint
+    palette.text: Theme.text
+    palette.button: Theme.tint
+    palette.buttonText: Theme.text
+    palette.brightText: Theme.text
+    palette.highlight: Theme.link
+    palette.highlightedText: "#ffffff"
+    palette.light: Theme.tint
+    palette.midlight: Theme.hover
+    palette.mid: Theme.hover
+    palette.dark: Theme.secondary
+    palette.shadow: Theme.border
+    palette.placeholderText: Theme.secondary
+    palette.toolTipBase: Theme.surface
+    palette.toolTipText: Theme.text
     title: page === "watch" && watchPage.title ? watchPage.title + " - BoxTube"
          : page === "channel" && channelPage.title ? channelPage.title + " - BoxTube"
          : page === "playlist" && playlistPage.title ? playlistPage.title + " - BoxTube"
@@ -124,6 +165,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        restorePlacement()
         homeList.home()
         if (initialLink) openLink(initialLink)
     }
@@ -201,6 +243,47 @@ ApplicationWindow {
                 onClicked: openSubscriptions()
                 background: Rectangle { radius: 18; color: window.page === "subscriptions" && window.mineKind === "subscriptions" ? Theme.tint : subsButton.hovered ? Theme.hover : "transparent" }
                 contentItem: Label { text: "Subscriptions"; color: Theme.text; font.pixelSize: 14; font.weight: Font.Medium; verticalAlignment: Text.AlignVCenter }
+            }
+            AbstractButton {   // the app's own settings: appearance
+                id: moreButton
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: 40
+                hoverEnabled: true
+                onClicked: moreMenu.opened ? moreMenu.close() : moreMenu.open()
+                background: Rectangle { radius: 20; color: moreButton.hovered || moreMenu.opened ? Theme.hover : "transparent" }
+                contentItem: Label { text: "⋮"; font.pixelSize: 22; color: Theme.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                Popup {
+                    id: moreMenu
+                    y: moreButton.height + 6
+                    x: moreButton.width - width
+                    width: 240
+                    padding: 0
+                    topPadding: 8
+                    bottomPadding: 8
+                    background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
+                    contentItem: Column {
+                        Label { leftPadding: 16; bottomPadding: 6; text: qsTr("Appearance"); color: Theme.secondary; font.pixelSize: 13 }
+                        Repeater {
+                            model: [{ mode: "system", label: qsTr("Use device theme") }, { mode: "dark", label: qsTr("Dark theme") },
+                                    { mode: "light", label: qsTr("Light theme") }]
+                            delegate: AbstractButton {
+                                id: choice
+                                required property var modelData
+                                width: 240
+                                height: 40
+                                hoverEnabled: true
+                                onClicked: Theme.setMode(modelData.mode)
+                                background: Rectangle { color: choice.hovered ? Theme.hover : "transparent" }
+                                contentItem: Row {
+                                    leftPadding: 16
+                                    spacing: 10
+                                    Label { width: 16; anchors.verticalCenter: parent.verticalCenter; text: Theme.mode === choice.modelData.mode ? "✓" : ""; color: Theme.text; font.pixelSize: 14 }
+                                    Label { anchors.verticalCenter: parent.verticalCenter; text: choice.modelData.label; color: Theme.text; font.pixelSize: 14 }
+                                }
+                            }
+                        }
+                    }
+                }
             }
             AccountButton {
                 Layout.preferredWidth: Math.max(implicitWidth, 32)

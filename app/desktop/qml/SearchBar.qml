@@ -28,7 +28,7 @@ Item {
                     height: parent.height
                     radius: height / 2
                     color: Theme.background
-                    border.color: field.activeFocus ? "#1c62b9" : Theme.border
+                    border.color: field.activeFocus ? Theme.focus : Theme.border
                 }
             }
         }
@@ -44,7 +44,7 @@ Item {
                     width: parent.width + height
                     height: parent.height
                     radius: height / 2
-                    color: button.pressed ? Theme.hover : "#f8f8f8"
+                    color: button.pressed ? Theme.hover : Theme.searchButton
                     border.color: Theme.border
                 }
                 Rectangle { width: 1; height: parent.height; color: Theme.border }

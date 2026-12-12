@@ -52,6 +52,12 @@ class MpvItem : public QQuickItem {
   Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
   // How far up subtitles keep clear of the bottom, as a share of the picture's height (the controls, while shown).
   Q_PROPERTY(double subtitleLift READ subtitleLift WRITE setSubtitleLift NOTIFY speedChanged)
+  Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
+  // Kept between runs (Main.qml's Settings): the quality chosen in the menu (a height; 0 Auto), the subtitle language
+  // last chosen and whether subtitles are wanted on later videos.
+  Q_PROPERTY(int preferredHeight READ preferredHeight WRITE setPreferredHeight NOTIFY tracksChanged)
+  Q_PROPERTY(QString subtitleLanguage READ subtitleLanguage WRITE setSubtitleLanguage NOTIFY tracksChanged)
+  Q_PROPERTY(bool subtitlesWanted READ subtitlesWanted WRITE setSubtitlesWanted NOTIFY tracksChanged)
  public:
   explicit MpvItem(QQuickItem* parent = nullptr);
   ~MpvItem() override;
@@ -80,6 +86,15 @@ class MpvItem : public QQuickItem {
   void setSpeed(double s);
   double subtitleLift() const { return m_subLift; }
   void setSubtitleLift(double f);
+  bool muted() const { return m_muted; }
+  void setMuted(bool on);
+  int preferredHeight() const { return m_wantHeight; }
+  void setPreferredHeight(int h);
+  QString subtitleLanguage() const { return m_subLang; }
+  void setSubtitleLanguage(const QString& l) { if (l != m_subLang) { m_subLang = l; emit tracksChanged(); } }
+  bool subtitlesWanted() const { return m_subOn; }
+  void setSubtitlesWanted(bool on) { if (on != m_subOn) { m_subOn = on; emit tracksChanged(); } }
+  Q_INVOKABLE void frameStep(int direction);   // one frame on (1) or back (-1); pauses
   Q_INVOKABLE void setQuality(int index);
   Q_INVOKABLE void setAudioTrack(int index);
   Q_INVOKABLE void setSubtitle(int index);
@@ -144,6 +159,7 @@ class MpvItem : public QQuickItem {
   bool m_live = false, m_loop = false, m_eof = false;
   bool m_busy = false, m_paused = false;
   double m_duration = 0, m_position = 0, m_volume = 100;
+  bool m_muted = false;
   struct Report { std::shared_ptr<Playing> p; bool started = false; double from = 0, last = 0; qint64 sentMs = 0; } m_report;
   std::vector<std::pair<int, QString>> m_qualities;     // height, label
   int m_wantHeight = 0;                                  // 0: Auto (Abr)

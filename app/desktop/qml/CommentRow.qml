@@ -37,11 +37,11 @@ ColumnLayout {
             root.open = !root.open
             if (root.open && !replies.loaded) replies.loadReplies(root.source, root.index)
         }
-        background: Rectangle { radius: 18; color: parent.hovered ? "#def1ff" : "transparent" }
+        background: Rectangle { radius: 18; color: parent.hovered ? Theme.linkHover : "transparent" }
         leftPadding: 12; rightPadding: 12; topPadding: 8; bottomPadding: 8
         contentItem: Label {
             text: (root.open ? "▴ " : "▾ ") + root.replyCount + (root.replyCount === "1" ? qsTr(" reply") : qsTr(" replies"))
-            color: "#065fd4"
+            color: Theme.link
             font.pixelSize: 14
             font.weight: Font.Medium
         }
@@ -74,11 +74,11 @@ ColumnLayout {
             visible: replies.hasMore && !replies.busy
             hoverEnabled: true
             onClicked: replies.loadMore()
-            background: Rectangle { radius: 18; color: parent.hovered ? "#def1ff" : "transparent" }
+            background: Rectangle { radius: 18; color: parent.hovered ? Theme.linkHover : "transparent" }
             leftPadding: 12; rightPadding: 12; topPadding: 8; bottomPadding: 8
             contentItem: Label {
                 text: "↳ " + qsTr("Show more replies")
-                color: "#065fd4"
+                color: Theme.link
                 font.pixelSize: 14
                 font.weight: Font.Medium
             }

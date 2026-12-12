@@ -21,7 +21,7 @@ Item {
         rightPadding: 14
         hoverEnabled: true
         onClicked: { Account.signIn(); panel.open() }
-        background: Rectangle { radius: 18; color: signInButton.hovered ? "#def1ff" : "transparent"; border.color: Theme.border }
+        background: Rectangle { radius: 18; color: signInButton.hovered ? Theme.linkHover : "transparent"; border.color: Theme.border }
         contentItem: Row {
             spacing: 6
             Rectangle {   // a person: head and shoulders
@@ -55,7 +55,7 @@ Item {
             x: parent.width - width
             width: 280
             padding: 0
-            background: Rectangle { radius: 12; color: Theme.background; border.color: Theme.border }
+            background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
             contentItem: Column {
                 RowLayout {
                     width: parent.width
@@ -124,7 +124,7 @@ Item {
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onClosed: if (!Account.signedIn) Account.cancel()
         Connections { target: Account; function onAccountChanged() { if (Account.signedIn) panel.close() } }
-        background: Rectangle { radius: 12; color: Theme.background }
+        background: Rectangle { radius: 12; color: Theme.surface }
         contentItem: Column {
             spacing: 16
             Label { text: "Sign in to your YouTube account"; color: Theme.text; font.pixelSize: 22; font.weight: Font.Bold }

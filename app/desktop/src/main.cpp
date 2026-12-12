@@ -5,6 +5,7 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QSettings>
 #include <QStandardPaths>
 #include <clocale>
 #include "boxtube.h"
@@ -40,6 +41,10 @@ int main(int argc, char* argv[]) {
   if (root.isEmpty()) qFatal("cannot find the BoxTube scripts (core/js) above %s", qPrintable(QCoreApplication::applicationDirPath()));
   // Session, account and caches; BOXTUBE_DATA points elsewhere (a second, logged-out profile for testing).
   const QString data = qEnvironmentVariableIsEmpty("BOXTUBE_DATA") ? root + "/build/btdata" : qEnvironmentVariable("BOXTUBE_DATA");
+  // Settings kept between runs (appearance, window, player) go to <data>/BoxTube/BoxTube.ini, with the profile.
+  QGuiApplication::setOrganizationName("BoxTube");
+  QSettings::setDefaultFormat(QSettings::IniFormat);
+  QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data);
   const QByteArray rootU = QDir::toNativeSeparators(root).toUtf8(), dataU = QDir::toNativeSeparators(data).toUtf8();
   bt_config cfg{};
   cfg.root_dir = rootU.constData(); cfg.data_dir = dataU.constData(); cfg.log = coreLog;

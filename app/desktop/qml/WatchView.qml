@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import BoxTube
 
 // Watch page: the player with its controls over the picture, title, channel row, description, comments; the playlist
@@ -32,6 +33,61 @@ Item {
     }
     onVisibleChanged: if (!visible) setFullscreen(false)
     Shortcut { sequence: "Esc"; enabled: root.fullscreen; onActivated: root.setFullscreen(false) }
+
+    // The player's choices, kept between runs: volume, mute, quality (Auto or a height), subtitles, speed, details.
+    Settings {
+        category: "player"
+        property alias volume: player.volume
+        property alias muted: player.muted
+        property alias quality: player.preferredHeight
+        property alias subtitleLanguage: player.subtitleLanguage
+        property alias subtitles: player.subtitlesWanted
+        property alias speed: player.speed
+        property alias streamDetails: settings.details
+    }
+
+    // YouTube's keys on the watch page; a text field being typed in keeps its keys (Qt asks it first).
+    readonly property bool keys: visible && root.page.videoId.length > 0
+    function nudge() { keyShow.restart() }   // a key shows the control bar for a moment
+    Timer { id: keyShow; interval: 2000 }
+    function seekBy(d) { if (!player.live) { player.seek(Math.max(0, Math.min(player.duration, player.position + d))); nudge() } }
+    function speedBy(d) {
+        const steps = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
+        const i = steps.indexOf(player.speed)
+        player.speed = steps[Math.max(0, Math.min(steps.length - 1, (i < 0 ? 3 : i) + d))]
+        flash(player.speed + "x")
+    }
+    // a short note in the picture for changes the control bar does not show (speed)
+    property string note
+    function flash(t) { note = t; noteTimer.restart(); nudge() }
+    Timer { id: noteTimer; interval: 1000 }
+    Shortcut { sequences: ["Space", "K"]; enabled: root.keys; onActivated: { player.togglePause(); root.nudge() } }
+    Shortcut { sequence: "J"; enabled: root.keys; onActivated: root.seekBy(-10) }
+    Shortcut { sequence: "L"; enabled: root.keys; onActivated: root.seekBy(10) }
+    Shortcut { sequence: "Left"; enabled: root.keys; onActivated: root.seekBy(-5) }
+    Shortcut { sequence: "Right"; enabled: root.keys; onActivated: root.seekBy(5) }
+    Shortcut { sequence: "Up"; enabled: root.keys; onActivated: { player.muted = false; player.volume = player.volume + 5; root.nudge() } }
+    Shortcut { sequence: "Down"; enabled: root.keys; onActivated: { player.volume = player.volume - 5; root.nudge() } }
+    Shortcut { sequence: "M"; enabled: root.keys; onActivated: { player.muted = !player.muted; root.nudge() } }
+    Shortcut { sequence: "F"; enabled: root.keys; onActivated: root.setFullscreen(!root.fullscreen) }
+    Shortcut { sequence: "C"; enabled: root.keys && player.subtitles.length > 0; onActivated: { player.toggleSubtitles(); root.nudge() } }
+    Shortcut { sequence: "Home"; enabled: root.keys; onActivated: root.seekBy(-player.position) }
+    Shortcut { sequence: "End"; enabled: root.keys; onActivated: root.seekBy(player.duration) }
+    Shortcut { sequence: ","; enabled: root.keys && player.paused; onActivated: player.frameStep(-1) }
+    Shortcut { sequence: "."; enabled: root.keys && player.paused; onActivated: player.frameStep(1) }
+    // One spelling each: Qt matches Shift+period as ">", "Shift+>" and "Shift+." alike, and two matches count as
+    // ambiguous (activatedAmbiguously, not activated).
+    Shortcut { sequence: "<"; enabled: root.keys; onActivated: root.speedBy(-1); onActivatedAmbiguously: root.speedBy(-1) }
+    Shortcut { sequence: ">"; enabled: root.keys; onActivated: root.speedBy(1); onActivatedAmbiguously: root.speedBy(1) }
+    Instantiator {   // 0-9: to that tenth of the video
+        model: 10
+        delegate: Shortcut {
+            required property int index
+            sequence: String(index)
+            enabled: root.keys
+            onActivated: root.seekBy(player.duration * index / 10 - player.position)
+        }
+    }
     Item {   // the player's place while fullscreen: over the whole window
         id: fullHost
         parent: root.Window.contentItem
@@ -113,8 +169,6 @@ Item {
                     anchors.fill: parent
                     color: "black"
                     radius: root.fullscreen ? 0 : 12
-                    // F toggles fullscreen while the player has the keys (after a click on the picture), as on YouTube
-                    Keys.onPressed: (e) => { if (e.key === Qt.Key_F || e.text === "f" || e.text === "F") { root.setFullscreen(!root.fullscreen); e.accepted = true } }
 
                     MpvItem {
                         id: player
@@ -135,9 +189,21 @@ Item {
                         width: Math.min(implicitWidth, parent.width - 40)
                         horizontalAlignment: Text.AlignHCenter
                     }
+                    Label {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: parent.height * 0.12
+                        visible: noteTimer.running
+                        text: root.note
+                        color: "white"
+                        font.pixelSize: 18
+                        padding: 10
+                        leftPadding: 16
+                        rightPadding: 16
+                        background: Rectangle { radius: 8; color: "#99000000" }
+                    }
                     MouseArea {   // a click on the picture pauses or resumes; a double click goes fullscreen and back
                         anchors.fill: parent
-                        onClicked: { video.forceActiveFocus(); player.togglePause() }   // the keys (F) go to the player, not a search field
+                        onClicked: { video.forceActiveFocus(); player.togglePause() }   // the keys go to the player, not a search field
                         onDoubleClicked: root.setFullscreen(!root.fullscreen)
                         cursorShape: root.fullscreen && !controls.shown ? Qt.BlankCursor : Qt.ArrowCursor
                     }
@@ -151,7 +217,7 @@ Item {
                     Item {
                         id: controls
                         anchors.fill: parent
-                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - 110)) || seekBar.pressed || volume.pressed || settings.opened
+                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - 110)) || seekBar.pressed || volume.pressed || settings.opened || keyShow.running
                         opacity: shown ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -230,13 +296,36 @@ Item {
                                     }
                                 }
                             }
+                            AbstractButton {   // mute (M): a speaker, struck through while muted or at 0
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 36
+                                hoverEnabled: true
+                                onClicked: player.muted = !player.muted
+                                ToolTip.visible: hovered
+                                ToolTip.text: player.muted ? qsTr("Unmute (m)") : qsTr("Mute (m)")
+                                contentItem: Canvas {
+                                    width: 32; height: 36
+                                    property bool off: player.muted || player.volume <= 0
+                                    property real level: player.volume
+                                    onOffChanged: requestPaint()
+                                    onLevelChanged: requestPaint()
+                                    onPaint: {
+                                        const c = getContext("2d")
+                                        c.reset(); c.fillStyle = "white"; c.strokeStyle = "white"; c.lineWidth = 2
+                                        c.beginPath(); c.moveTo(5, 14); c.lineTo(10, 14); c.lineTo(16, 9); c.lineTo(16, 27); c.lineTo(10, 22); c.lineTo(5, 22); c.closePath(); c.fill()
+                                        if (off) { c.beginPath(); c.moveTo(20, 13); c.lineTo(29, 23); c.moveTo(29, 13); c.lineTo(20, 23); c.stroke(); return }
+                                        c.beginPath(); c.arc(17, 18, 5, -Math.PI / 4, Math.PI / 4); c.stroke()
+                                        if (level > 50) { c.beginPath(); c.arc(17, 18, 10, -Math.PI / 4, Math.PI / 4); c.stroke() }
+                                    }
+                                }
+                            }
                             Slider {
                                 id: volume
                                 Layout.preferredWidth: 80
                                 from: 0
                                 to: 100
-                                value: player.volume
-                                onMoved: player.volume = value
+                                value: player.muted ? 0 : player.volume
+                                onMoved: { player.muted = false; player.volume = value }
                             }
                             Label {
                                 text: player.live ? qsTr("LIVE") : root.clock(player.position) + " / " + root.clock(player.duration)
@@ -420,7 +509,7 @@ Item {
                                 margins: 12   // kept inside the window: it moves up when the form needs room
                                 onClosed: { newName.text = ""; creating = false }
                                 property bool creating: false
-                                background: Rectangle { radius: 12; color: Theme.background; border.color: Theme.border }
+                                background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
                                 contentItem: Column {
                                     id: menuColumn
                                     Label { leftPadding: 16; topPadding: 14; bottomPadding: 8; text: "Save to"; color: Theme.text; font.pixelSize: 16; font.weight: Font.Medium }
@@ -584,7 +673,7 @@ Item {
                             text: root.linkify(root.page.description)
                             textFormat: Text.StyledText
                             color: Theme.text
-                            linkColor: "#065fd4"
+                            linkColor: Theme.link
                             font.pixelSize: 14
                             wrapMode: Text.Wrap
                             maximumLineCount: about.open ? 100000 : 3
@@ -753,7 +842,7 @@ Item {
                                 height: 72
                                 hoverEnabled: true
                                 onClicked: if (!current) root.openIn(videoId, root.page.playlistId, playlistIndex)
-                                background: Rectangle { color: entry.current ? "#e9e9f6" : entry.hovered ? Theme.tint : "transparent" }
+                                background: Rectangle { color: entry.current ? Theme.current : entry.hovered ? Theme.tint : "transparent" }
                                 contentItem: RowLayout {
                                     spacing: 8
                                     Label {

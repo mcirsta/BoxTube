@@ -107,7 +107,7 @@ Item {
                         background: Rectangle { radius: 18; color: parent.hovered ? "#e5e5e5" : "white" }
                         contentItem: Label {
                             text: "▶  " + qsTr("Play all")
-                            color: Theme.text
+                            color: "#0f0f0f"   // on the white button, in both themes
                             font.pixelSize: 14
                             font.weight: Font.Medium
                             horizontalAlignment: Text.AlignHCenter
