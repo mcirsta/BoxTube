@@ -72,6 +72,7 @@ Item {
         return esc.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>').replace(/\n/g, "<br>")
     }
 
+    WheelScroll { view: flick }   // browser-like wheel steps
     Flickable {
         id: flick
         anchors.fill: parent

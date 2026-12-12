@@ -1,0 +1,37 @@
+import QtQuick
+
+// Mouse wheel scrolling for a page, as a browser does it: a notch moves Windows' "lines per notch" (3 by default) at
+// a third of 100 units per line (Qt's units are already scaled: 150 screen pixels a notch at 150%, as in Chrome), in a
+// short glide; a notch during the glide moves its goal further, so a fast spin covers ground. Qt's own Flickable step
+// was 70 units, notch after notch. Touchpads and fine-grained wheels (pixel distances or fractions of a notch) move at once.
+// Lies over the page (a sibling, drawn above it); clicks, hovering, Ctrl+wheel and sideways wheels pass through.
+MouseArea {
+    id: root
+    required property Flickable view
+    anchors.fill: view
+    z: 1
+    acceptedButtons: Qt.NoButton
+    readonly property real line: 100 / 3
+    property real goal: 0
+
+    function clamp(y) { return Math.max(view.originY, Math.min(view.originY + view.contentHeight - view.height, y)) }
+
+    onWheel: wheel => {
+        if (wheel.angleDelta.y === 0 || wheel.modifiers & Qt.ControlModifier) { wheel.accepted = false; return }
+        if (wheel.pixelDelta.y !== 0) {   // a touchpad that gives distances: follow it exactly
+            glide.stop()
+            view.contentY = clamp(view.contentY - wheel.pixelDelta.y)
+            return
+        }
+        const d = -wheel.angleDelta.y / 120 * Qt.styleHints.wheelScrollLines * line
+        const from = glide.running ? goal : view.contentY
+        goal = clamp(from + d)
+        if (Math.abs(wheel.angleDelta.y) < 120) { glide.stop(); view.contentY = goal; return }
+        glide.stop()
+        glide.from = view.contentY
+        glide.to = goal
+        glide.start()
+    }
+
+    NumberAnimation { id: glide; target: root.view; property: "contentY"; duration: 120; easing.type: Easing.OutCubic }
+}

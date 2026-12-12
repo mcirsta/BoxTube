@@ -263,6 +263,7 @@ ApplicationWindow {
                     }
                 }
             }
+            WheelScroll { view: grid }   // browser-like wheel steps (also on the other pages)
             Flickable {
                 id: grid
                 anchors.left: parent.left
@@ -310,6 +311,7 @@ ApplicationWindow {
 
         // ---- search results
         Item {
+            WheelScroll { view: searchFlick }
             Flickable {
                 id: searchFlick
                 anchors.fill: parent
@@ -382,6 +384,7 @@ ApplicationWindow {
 
         // ---- the account's lists: its subscriptions feed (newest first), history, playlists, one playlist, as a grid
         Item {
+            WheelScroll { view: subsFlick }
             Flickable {
                 id: subsFlick
                 anchors.fill: parent

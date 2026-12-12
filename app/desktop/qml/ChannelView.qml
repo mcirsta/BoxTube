@@ -17,6 +17,7 @@ Item {
     property alias flick: flick
     function scrollTop() { flick.contentY = 0 }
 
+    WheelScroll { view: flick }   // browser-like wheel steps
     Flickable {
         id: flick
         anchors.fill: parent

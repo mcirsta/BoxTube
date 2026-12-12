@@ -19,6 +19,7 @@ Item {
         if (v.videoId) root.openIn(v.videoId, root.page.playlistId, v.playlistIndex >= 0 ? v.playlistIndex : 0)
     }
 
+    WheelScroll { view: flick }   // browser-like wheel steps
     Flickable {
         id: flick
         anchors.fill: parent
