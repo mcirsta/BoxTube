@@ -10,6 +10,8 @@
 #include <QSGSimpleTextureNode>
 #include <QScreen>
 #include <QLocale>
+#include <cstdlib>
+#include <algorithm>
 #include <QtGlobal>
 #include <mpv/client.h>
 #include <mpv/stream_cb.h>
@@ -25,6 +27,28 @@ struct Playing {
   bt_video* video = nullptr;
   int videoIndex = -1, audioIndex = -1, seq = 0;
   bool live = false;   // bt://<seq>/live: the core joins the broadcast's HLS segments (bt_live_open)
+  std::vector<Rung> ladder;   // the video's qualities, lowest first (formats.h)
+  int rung = -1;              // the one playing (videoIndex is its format)
+};
+
+// What the open video streams have downloaded, for Abr's speed estimate: bytes and the time spent downloading them,
+// counted on as streams open and close.
+struct NetStats {
+  struct Open { bt_stream* s; long long bytes, ms; };
+  std::mutex m;
+  std::vector<Open> open;
+  long long bytes = 0, ms = 0;
+  void collect(Open& o) {
+    long long b = 0, t = 0;
+    if (bt_stream_stats(o.s, &b, &t)) return;
+    bytes += b - o.bytes; ms += t - o.ms; o.bytes = b; o.ms = t;
+  }
+  void add(bt_stream* s) { std::lock_guard<std::mutex> lk(m); open.push_back({s, 0, 0}); }
+  void remove(bt_stream* s) {
+    std::lock_guard<std::mutex> lk(m);
+    for (size_t i = 0; i < open.size(); i++) if (open[i].s == s) { collect(open[i]); open.erase(open.begin() + i); break; }
+  }
+  void totals(long long& b, long long& t) { std::lock_guard<std::mutex> lk(m); for (auto& o : open) collect(o); b = bytes; t = ms; }
 };
 
 namespace {
@@ -46,12 +70,16 @@ bool parseLink(const QString& text, QString& id, double& start) {
 }
 
 // ---- stream protocol: bt://<seq>/v and bt://<seq>/a read through the core's read-ahead stream
-struct Cookie { std::shared_ptr<Playing> playing; bt_stream* stream; };
-int64_t readFn(void* c, char* buf, uint64_t n) { return bt_stream_read(((Cookie*)c)->stream, buf, (long long)n); }
+struct Cookie { std::shared_ptr<Playing> playing; bt_stream* stream; std::shared_ptr<NetStats> net; };   // net: video streams
+int64_t readFn(void* c, char* buf, uint64_t n) {
+  const long long r = bt_stream_read(((Cookie*)c)->stream, buf, (long long)n);
+  if (r < 0) qWarning("media read failed: %s", bt_last_error(MpvItem::core()));
+  return r;
+}
 int64_t seekFn(void* c, int64_t pos) { const long long r = bt_stream_seek(((Cookie*)c)->stream, pos); return r < 0 ? MPV_ERROR_GENERIC : r; }
 int64_t sizeFn(void* c) { return bt_stream_size(((Cookie*)c)->stream); }
-void cancelFn(void* c) { bt_stream_cancel(((Cookie*)c)->stream); }
-void closeFn(void* c) { Cookie* k = (Cookie*)c; bt_stream_close(k->stream); delete k; }
+void cancelFn(void* c) { qInfo("media stream cancelled"); bt_stream_cancel(((Cookie*)c)->stream); }
+void closeFn(void* c) { Cookie* k = (Cookie*)c; if (k->net) k->net->remove(k->stream); bt_stream_close(k->stream); delete k; }
 
 void onWakeup(void* item) { QMetaObject::invokeMethod((MpvItem*)item, "onMpvEvents", Qt::QueuedConnection); }
 
@@ -79,6 +107,9 @@ MpvItem::MpvItem(QQuickItem* parent) : QQuickItem(parent) {
   mpv_observe_property(m_mpv, 0, "hwdec-current", MPV_FORMAT_STRING);
   mpv_observe_property(m_mpv, 0, "eof-reached", MPV_FORMAT_FLAG);   // keep-open: the end pauses here instead of ending the file
   mpv_set_wakeup_callback(m_mpv, onWakeup, this);
+  m_net = std::make_shared<NetStats>();
+  connect(&m_abrTimer, &QTimer::timeout, this, &MpvItem::onAbrTick);
+  m_abrTimer.start(1000);
 }
 
 MpvItem::~MpvItem() {
@@ -101,6 +132,11 @@ QSGNode* MpvItem::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
   m_renderer->updateNode(node, px);
   node->setRect(boundingRect());
   return node;
+}
+
+void MpvItem::geometryChange(const QRectF& now, const QRectF& before) {
+  QQuickItem::geometryChange(now, before);
+  if (now.size() != before.size()) m_abr.resized(double(QDateTime::currentMSecsSinceEpoch()));
 }
 
 void MpvItem::releaseResources() {
@@ -130,8 +166,13 @@ void MpvItem::open(const QString& linkOrId) {
       p->own.reset(v, bt_video_free); p->video = v;
       p->live = !strcmp(bt_video_field(v, "live"), "1") && *bt_video_field(v, "hls");
       self->m_audioLang.clear();   // each video starts in its original language
-      if (!p->live) chooseFormats(v, self->m_caps, p->videoIndex, p->audioIndex, self->m_wantHeight, "");
-      if (!p->live && p->videoIndex < 0 && self->m_wantHeight) chooseFormats(v, self->m_caps, p->videoIndex, p->audioIndex);   // nothing that low
+      if (!p->live) {
+        Rung r[32];
+        p->ladder.assign(r, r + buildLadder(v, self->m_caps, r, 32));
+        p->audioIndex = chooseAudio(v, "");
+        p->rung = self->pickRung(*p);
+        if (p->rung >= 0) p->videoIndex = p->ladder[p->rung].index;
+      }
       if (!p->live && p->videoIndex < 0) { self->setStatus(tr("No playable video format")); return; }
       self->play(p, start);
     }, Qt::QueuedConnection);
@@ -146,6 +187,15 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
   }
   m_report.p = p;
   m_fileLoaded = false;
+  m_abr.loaded(QDateTime::currentMSecsSinceEpoch());
+  m_framesDue = 0; m_lastPos = -1;
+  if (!p->live && p->rung >= 0) {
+    const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1;
+    const int cap = capRung(*p);
+    qInfo("quality: playing %s %s (%s); player %.0fx%.0f px, fills at %s; network %.1f Mbps", p->ladder[p->rung].label,
+          bt_video_format(p->video, p->videoIndex)->codecs, p->ladder[p->rung].hardware ? "hardware" : "software",
+          width() * dpr, height() * dpr, cap >= 0 ? p->ladder[cap].label : "-", m_abr.estimate() / 1e6);
+  }
   p->seq = ++m_seq;
   { std::lock_guard<std::mutex> lk(m_lock); m_current = p; }
   const QString title = QString::fromUtf8(bt_video_field(p->video, "title"));
@@ -154,10 +204,29 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
   const bt_format* vf = p->live ? nullptr : bt_video_format(p->video, p->videoIndex);
   const bt_format* af = !p->live && p->audioIndex >= 0 ? bt_video_format(p->video, p->audioIndex) : nullptr;
   m_live = p->live;
-  m_streamInfo = p->live ? QStringLiteral("HLS, up to %1p").arg(m_caps.maxHeight)
-                         : QStringLiteral("%1 %2%3").arg(QString::fromUtf8(vf->quality), QString::fromUtf8(vf->codecs),
-                                                         af ? QStringLiteral(" + ") + QString::fromUtf8(af->codecs) : QString());
-  emit streamInfoChanged();
+  {
+    // Readable: "1080p60 · H.264 · 3.6 Mbps   Audio: Opus · 156 kbps"; average bitrates (size / length) where known.
+    const double secs = atof(bt_video_field(p->video, "length_seconds") ? bt_video_field(p->video, "length_seconds") : "0");
+    auto codec = [](const char* c) {
+      const QString s = QString::fromUtf8(c);
+      if (s.startsWith("avc1")) return QStringLiteral("H.264");
+      if (s.startsWith("vp9") || s.startsWith("vp09")) return QStringLiteral("VP9");
+      if (s.startsWith("av01")) return QStringLiteral("AV1");
+      if (s.startsWith("opus")) return QStringLiteral("Opus");
+      if (s.startsWith("mp4a")) return QStringLiteral("AAC");
+      return s.section('.', 0, 0);
+    };
+    auto rate = [secs](const bt_format* f) {
+      const double bps = f->content_length > 0 && secs > 0 ? f->content_length * 8.0 / secs : double(f->bitrate);
+      return bps >= 1e6 ? QStringLiteral("%1 Mbps").arg(bps / 1e6, 0, 'f', 1) : QStringLiteral("%1 kbps").arg(qRound(bps / 1e3));
+    };
+    const QString dot = QStringLiteral(" \u00b7 ");
+    m_streamBase = p->live ? QStringLiteral("Live (HLS), up to %1p").arg(m_caps.maxHeight)
+                           : QString::fromUtf8(vf->quality) + dot + codec(vf->codecs) + dot + rate(vf);
+    if (af) m_streamBase += QStringLiteral("    Audio: ") + codec(af->codecs) + dot + rate(af);
+    m_decoder.clear();
+    updateStreamInfo();
+  }
   if (af) qInfo("audio: itag %d %s %lld bps%s%s", af->itag, af->codecs, af->bitrate, af->audio_track ? ", track " : "", af->audio_track ? af->audio_track_name : "");
   const QByteArray base = "bt://" + QByteArray::number(p->seq);
   if (af) mpv_set_option_string(m_mpv, "audio-files", (base + "/a").constData());
@@ -173,6 +242,16 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
     const int pick = subtitleFor(m_subLang);
     if (pick >= 0) { setSubtitle(pick); m_subOn = true; }
   }
+}
+
+void MpvItem::updateStreamInfo() {
+  QString s = m_streamBase;
+  if (!s.isEmpty() && !m_decoder.isEmpty()) {   // after the video part: "1080p60 · H.264 · 3.6 Mbps · hardware decoding"
+    const int a = s.indexOf(QStringLiteral("    Audio:"));
+    s.insert(a < 0 ? s.size() : a, QStringLiteral(" \u00b7 ") + m_decoder);
+  }
+  if (!s.isEmpty()) s += m_netInfo;
+  if (s != m_streamInfo) { m_streamInfo = s; emit streamInfoChanged(); }
 }
 
 int MpvItem::subtitleFor(const QString& lang) const {
@@ -205,9 +284,7 @@ void MpvItem::readTracks() {
   { std::lock_guard<std::mutex> lk(m_lock); p = m_current; }
   m_qualities.clear(); m_audio.clear(); m_audioIndex = -1; m_subNames.clear(); m_playingQuality.clear();
   if (p && !p->live) {
-    QualityChoice q[24];
-    const int n = listQualities(p->video, m_caps, q, 24);
-    for (int i = 0; i < n; i++) m_qualities.push_back({q[i].height, QString::fromUtf8(q[i].label)});
+    for (int i = int(p->ladder.size()) - 1; i >= 0; i--) m_qualities.push_back({p->ladder[i].height, QString::fromUtf8(p->ladder[i].label)});
     if (const bt_format* vf = bt_video_format(p->video, p->videoIndex)) m_playingQuality = QString::fromUtf8(vf->quality);
     const bt_format* af = bt_video_format(p->video, p->audioIndex);
     for (int i = 0; i < bt_video_format_count(p->video); i++) {
@@ -243,11 +320,89 @@ void MpvItem::reselect() {
   { std::lock_guard<std::mutex> lk(m_lock); cur = m_current; }
   if (!cur || cur->live) return;
   auto p = std::make_shared<Playing>();
-  p->own = cur->own; p->video = cur->video;
-  chooseFormats(p->video, m_caps, p->videoIndex, p->audioIndex, m_wantHeight, m_audioLang.toUtf8().constData());
-  if (p->videoIndex < 0) return;
+  p->own = cur->own; p->video = cur->video; p->ladder = cur->ladder;
+  p->audioIndex = chooseAudio(p->video, m_audioLang.toUtf8().constData());
+  p->rung = m_wantHeight ? pickRung(*p) : cur->rung;   // Auto: from the quality playing, Abr goes on from there
+  if (p->rung < 0) return;
+  p->videoIndex = p->ladder[p->rung].index;
   if (p->videoIndex == cur->videoIndex && p->audioIndex == cur->audioIndex) { readTracks(); return; }
   play(p, m_position, true);
+}
+
+void MpvItem::switchRung(int rung, const char* why) {
+  std::shared_ptr<Playing> cur;
+  { std::lock_guard<std::mutex> lk(m_lock); cur = m_current; }
+  if (!cur || cur->live || rung < 0 || rung >= int(cur->ladder.size()) || rung == cur->rung) return;
+  auto p = std::make_shared<Playing>();
+  p->own = cur->own; p->video = cur->video; p->ladder = cur->ladder;
+  p->audioIndex = cur->audioIndex; p->rung = rung; p->videoIndex = p->ladder[rung].index;
+  qInfo("quality: %s -> %s (%s)", cur->ladder[cur->rung].label, p->ladder[rung].label, why);
+  play(p, m_position, true);
+}
+
+int MpvItem::capRung(const Playing& p) const {
+  const int n = int(p.ladder.size());
+  const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1;
+  double pw = width() * dpr, ph = height() * dpr;
+  // Test hook: BOXTUBE_TEST_PLAYER=3840x2160 takes the player as that size (a large player without going fullscreen).
+  static const QByteArray fake = qgetenv("BOXTUBE_TEST_PLAYER");
+  if (!fake.isEmpty()) { pw = fake.split('x').value(0).toDouble(); ph = fake.split('x').value(1).toDouble(); }
+  if (n == 0 || pw < 1 || ph < 1) return n - 1;
+  for (int i = 0; i < n; i++) {   // the picture at least as large as the player (2% for rounding): never enlarged
+    const Rung& r = p.ladder[i];
+    if (r.width > 0 && r.height > 0 && std::min(pw / r.width, ph / r.height) <= 1.02) return i;
+  }
+  return n - 1;
+}
+
+int MpvItem::pickRung(const Playing& p) const {
+  const int n = int(p.ladder.size());
+  if (!n) return -1;
+  if (m_wantHeight) {   // chosen in the menu: that height, else the nearest below
+    int k = 0;
+    for (int i = 0; i < n; i++) if (p.ladder[i].height <= m_wantHeight) k = i;
+    return k;
+  }
+  return m_abr.initial(p.ladder.data(), n, capRung(p), double(QDateTime::currentMSecsSinceEpoch()));
+}
+
+void MpvItem::onAbrTick() {
+  std::shared_ptr<Playing> p;
+  { std::lock_guard<std::mutex> lk(m_lock); p = m_current; }
+  if (!p || p->live || p->rung < 0) { if (!m_netInfo.isEmpty()) { m_netInfo.clear(); updateStreamInfo(); } return; }
+  Abr::Sample s;
+  s.nowMs = double(QDateTime::currentMSecsSinceEpoch());
+  int flag = 0;
+  if (mpv_get_property(m_mpv, "paused-for-cache", MPV_FORMAT_FLAG, &flag) >= 0) s.stalled = flag;
+  double buf = 0;
+  mpv_get_property(m_mpv, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &buf);
+  s.bufferSec = buf;
+  int64_t d1 = 0, d2 = 0;
+  mpv_get_property(m_mpv, "frame-drop-count", MPV_FORMAT_INT64, &d1);
+  mpv_get_property(m_mpv, "decoder-frame-drop-count", MPV_FORMAT_INT64, &d2);
+  s.dropped = d1 + d2;
+  const Rung& cr = p->ladder[p->rung];
+  if (m_lastPos >= 0 && m_position > m_lastPos && m_position - m_lastPos < 3) m_framesDue += (m_position - m_lastPos) * cr.fps;
+  m_lastPos = m_position;
+  s.frames = m_framesDue;
+  m_net->totals(s.netBytes, s.netMs);
+  const bool autoQuality = m_wantHeight == 0;
+  s.playing = autoQuality && m_fileLoaded && !m_paused && !m_eof;   // chosen in the menu: measure only
+  static const bool logAbr = qEnvironmentVariableIsSet("BOXTUBE_ABR_LOG");   // each second's measurements, for tuning
+  if (logAbr) {
+    int64_t delayed = 0, mistimed = 0;
+    mpv_get_property(m_mpv, "vo-delayed-frame-count", MPV_FORMAT_INT64, &delayed);
+    mpv_get_property(m_mpv, "mistimed-frame-count", MPV_FORMAT_INT64, &mistimed);
+    qInfo("abr: pos %.1f buf %.1f stalled %d net %lld B %lld ms est %.1f Mbps; dropped vo %lld dec %lld delayed %lld mistimed %lld due %.0f",
+          m_position, buf, int(s.stalled), s.netBytes, s.netMs, m_abr.estimate() / 1e6, (long long)d1, (long long)d2, (long long)delayed, (long long)mistimed, m_framesDue);
+  }
+  std::string why;
+  const int t = m_abr.tick(s, p->ladder.data(), int(p->ladder.size()), p->rung, capRung(*p), why);
+  const double est = m_abr.estimate();
+  const QString speed = est <= 0 ? tr("measuring") : est >= 1e6 ? QStringLiteral("%1 Mbps").arg(est / 1e6, 0, 'f', 1) : QStringLiteral("%1 kbps").arg(qRound(est / 1e3));
+  m_netInfo = tr("    Network: %1 \u00b7 %2 s buffered").arg(speed).arg(qRound(buf));
+  updateStreamInfo();
+  if (autoQuality && t >= 0 && t != p->rung) switchRung(t, why.c_str());
 }
 
 void MpvItem::setQuality(int index) {
@@ -325,7 +480,7 @@ int MpvItem::openStream(void* user, char* uri, mpv_stream_cb_info* info) {
   if (u.endsWith("/live")) {   // endless and not seekable: no seek or size callbacks
     bt_stream* s = bt_live_open(core(), p->video, self->m_caps.maxHeight);
     if (!s) return MPV_ERROR_LOADING_FAILED;
-    info->cookie = new Cookie{p, s};
+    info->cookie = new Cookie{p, s, nullptr};
     info->read_fn = readFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;
     return 0;
   }
@@ -334,7 +489,9 @@ int MpvItem::openStream(void* user, char* uri, mpv_stream_cb_info* info) {
   if (!f) return MPV_ERROR_LOADING_FAILED;
   bt_stream* s = bt_stream_open(core(), p->video, f, 4 << 20);
   if (!s) return MPV_ERROR_LOADING_FAILED;
-  info->cookie = new Cookie{p, s};
+  const bool video = !u.endsWith("/a");
+  if (video) self->m_net->add(s);
+  info->cookie = new Cookie{p, s, video ? self->m_net : nullptr};
   info->read_fn = readFn; info->seek_fn = seekFn; info->size_fn = sizeFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;
   return 0;
 }
@@ -348,7 +505,7 @@ void MpvItem::stop() {
   mpv_command(m_mpv, cmd);
   { std::lock_guard<std::mutex> lk(m_lock); m_current.reset(); }
   m_title.clear(); m_channel.clear(); emit titleChanged();
-  m_streamInfo.clear(); m_live = false; emit streamInfoChanged();
+  m_streamBase.clear(); m_decoder.clear(); m_live = false; updateStreamInfo();
   m_subText.clear(); m_subIndex = -1; ++m_subTicket;
   readTracks();
   setStatus(QString());
@@ -378,6 +535,7 @@ void MpvItem::togglePause() {
 }
 
 void MpvItem::seek(double seconds) {
+  m_abr.seeked(double(QDateTime::currentMSecsSinceEpoch()));
   const QByteArray s = QByteArray::number(seconds, 'f', 3);
   const char* cmd[] = {"seek", s.constData(), "absolute", nullptr};
   mpv_command_async(m_mpv, 0, cmd);
@@ -430,7 +588,12 @@ void MpvItem::onMpvEvents() {
         else if (!strcmp(pr->name, "duration")) { m_duration = has ? *(double*)pr->data : 0; emit durationChanged(); }
         else if (!strcmp(pr->name, "pause")) { m_paused = has && *(int*)pr->data; emit pausedChanged(); if (m_paused) reportStretch(true, false); }
         else if (!strcmp(pr->name, "volume")) { if (has) { m_volume = *(double*)pr->data; emit volumeChanged(); } }
-        else if (!strcmp(pr->name, "hwdec-current") && has) qInfo("decoder: %s", *(char**)pr->data);
+        else if (!strcmp(pr->name, "hwdec-current") && has) {
+          qInfo("decoder: %s", *(char**)pr->data);
+          const QString d = QString::fromUtf8(*(char**)pr->data);
+          m_decoder = d.isEmpty() || d == "no" ? QStringLiteral("software decoding") : QStringLiteral("hardware decoding");
+          updateStreamInfo();
+        }
         else if (!strcmp(pr->name, "eof-reached")) {
           const bool eof = has && *(int*)pr->data;
           if (eof && !m_eof && m_current) { reportStretch(false, true); emit ended(); }

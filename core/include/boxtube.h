@@ -90,6 +90,10 @@ long long bt_stream_seek(bt_stream* s, long long pos);            /* new positio
 long long bt_stream_size(bt_stream* s);
 void bt_stream_cancel(bt_stream* s);                                /* wakes a blocked read, which then returns -1 */
 void bt_stream_close(bt_stream* s);
+/* What the stream has downloaded so far: bytes, and the milliseconds spent downloading them (request to last byte,
+   summed over its requests; idle time while the read-ahead is full is not counted). bytes * 8000 / ms is the speed
+   the network gave this stream. Returns 0, or -1 for no stream. */
+int bt_stream_stats(bt_stream* s, long long* bytes, long long* busy_ms);
 /* A live broadcast (bt_video_field(v, "live") is "1"): its HLS variant up to max_height, from a few segments behind the
    newest, joined into one endless MPEG-TS stream (video and audio together). Not seekable: bt_stream_seek fails and
    bt_stream_size gives -1. bt_stream_read returns 0 once the broadcast has sent nothing new for about a minute.

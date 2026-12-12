@@ -194,6 +194,37 @@ int main(int argc, char** argv) {
     printf("live     %dp: %lld bytes in %.0f ms, first bytes after %.0f ms%s%s\n", bt_live_height(s), total, nowMs() - t1, first, outPath ? ", saved to " : "", outPath ? outPath : "");
     bt_stream_close(s);
     if (out) fclose(out);
+  } else if (mb > 0 && flag(argc, argv, "--stream-test")) {
+    // The read-ahead stream (as the player reads it: 64 KiB reads, seeks back and forth) against plain range requests
+    // of the same bytes. BT_TEST_RATE_FILE slows downloads so that reads land in chunks still arriving.
+    if (!pick) { fputs("no format to fetch\n", stderr); return 1; }
+    long long want = (long long)(mb * 1048576.0);
+    if (want > pick->content_length) want = pick->content_length;
+    std::string ref;
+    auto app = [](void* u, const unsigned char* p, size_t n) -> int { ((std::string*)u)->append((const char*)p, n); return 0; };
+    for (long long off = 0; off < want && !rc;) { long long len = want - off < 1048576 ? want - off : 1048576, got = 0; int st = 0; if (bt_fetch(core, v, pick, off, len, app, &ref, &got, &st) || got != len) rc = 1; off += len; }
+    if (rc) { fprintf(stderr, "reference fetch failed: %s\n", bt_last_error(core)); bt_video_free(v); bt_close(core); return 1; }
+    bt_stream* s = bt_stream_open(core, v, pick, 4 << 20);
+    const long long plan[][2] = {{0, 300000}, {want / 2, 400000}, {want / 2 - 200000, 100000}, {1500000, 700000}, {want - 500000, 500000}, {100000, 1200000}};
+    long long checked = 0, bad = 0; static char buf[1 << 16];
+    double t1 = nowMs();
+    for (auto& step : plan) {
+      long long at = step[0], left = step[1];
+      if (at < 0) at = 0;
+      if (at + left > want) left = want - at;
+      if (bt_stream_seek(s, at) != at) { fprintf(stderr, "seek to %lld failed\n", at); rc = 1; break; }
+      while (left > 0) {
+        const long long k = bt_stream_read(s, buf, left < (long long)sizeof buf ? left : (long long)sizeof buf);
+        if (k <= 0) { fprintf(stderr, "read at %lld failed: %s\n", at, bt_last_error(core)); rc = 1; break; }
+        for (long long i = 0; i < k; i++) if (buf[i] != ref[(size_t)(at + i)]) { if (!bad) fprintf(stderr, "first difference at byte %lld\n", at + i); bad++; }
+        checked += k; at += k; left -= k;
+      }
+      if (rc) break;
+    }
+    long long nb = 0, nms = 0; bt_stream_stats(s, &nb, &nms);
+    bt_stream_close(s);
+    printf("stream   itag %d: %lld bytes checked in %.0f ms, %lld differ; downloaded %lld bytes in %lld ms (%.1f Mbps)\n", pick->itag, checked, nowMs() - t1, bad, nb, nms, nms ? nb * 8.0 / nms / 1000 : 0.0);
+    if (bad) rc = 1;
   } else if (mb > 0) {
     if (!pick) { fputs("no format to fetch\n", stderr); rc = 1; }
     else {

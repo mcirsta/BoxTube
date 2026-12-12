@@ -3,6 +3,7 @@
 #pragma once
 #include <QPointer>
 #include <QQuickItem>
+#include <QTimer>
 #include <QString>
 #include <QStringList>
 #include <vector>
@@ -11,6 +12,7 @@
 #include <qqmlintegration.h>
 #include "boxtube.h"
 #include "formats.h"
+#include "abr.h"
 
 struct mpv_handle;
 class VideoRenderer;
@@ -20,6 +22,7 @@ struct MpvCore {
   ~MpvCore();
 };
 struct Playing;   // one resolved video and its chosen formats; shared with the open streams
+struct NetStats;  // what the open media streams have downloaded; shared with them
 
 class MpvItem : public QQuickItem {
   Q_OBJECT
@@ -102,12 +105,16 @@ class MpvItem : public QQuickItem {
 
  private slots:
   void onMpvEvents();
+  void onAbrTick();   // once a second: measure, and let Abr pick the quality (Auto)
 
  private:
   void setStatus(const QString& s) { if (s != m_status) { m_status = s; emit statusChanged(); } }
   void setBusy(bool b) { if (b != m_busy) { m_busy = b; emit busyChanged(); } }
   void play(std::shared_ptr<Playing> p, double start, bool same = false);   // same: another format of the video playing
   void reselect();          // the formats again after a quality or audio choice, from where it is
+  void switchRung(int rung, const char* why);   // another quality of the video playing, from where it is
+  int capRung(const Playing& p) const;          // the lowest quality that fills the player at its size
+  int pickRung(const Playing& p) const;         // what to start a video with: the one chosen, else Abr's
   void readTracks();        // the menu's lists for the video now playing
   void addSubtitle();       // m_subText into mpv
   // Viewing reports (bt_report_*), as YouTube's player sends them: they shape the home page.
@@ -115,6 +122,7 @@ class MpvItem : public QQuickItem {
   void reportStretch(bool paused, bool final);
   static int openStream(void* user, char* uri, struct mpv_stream_cb_info* info);
   QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData*) override;
+  void geometryChange(const QRectF& now, const QRectF& before) override;
   void releaseResources() override;
 
   std::shared_ptr<MpvCore> m_core;
@@ -125,13 +133,20 @@ class MpvItem : public QQuickItem {
   std::shared_ptr<Playing> m_current;
   int m_seq = 0, m_resolving = 0;
   DecodeCaps m_caps;
+  Abr m_abr;
+  QTimer m_abrTimer;
+  std::shared_ptr<NetStats> m_net;
+  double m_framesDue = 0, m_lastPos = -1;   // frames that were due since the file loaded (for the drop ratio)
+  QString m_netInfo;                        // "Network: 48 Mbps · 34 s buffered" in the stream details
   QString m_title, m_channel, m_status, m_streamInfo;
+  QString m_streamBase, m_decoder;   // streamInfo = what plays + how it is decoded + the network
+  void updateStreamInfo();
   bool m_live = false, m_loop = false, m_eof = false;
   bool m_busy = false, m_paused = false;
   double m_duration = 0, m_position = 0, m_volume = 100;
   struct Report { std::shared_ptr<Playing> p; bool started = false; double from = 0, last = 0; qint64 sentMs = 0; } m_report;
   std::vector<std::pair<int, QString>> m_qualities;     // height, label
-  int m_wantHeight = 0;                                  // 0: as the screen allows
+  int m_wantHeight = 0;                                  // 0: Auto (Abr)
   std::vector<std::pair<QString, QString>> m_audio;     // language, name
   int m_audioIndex = -1;
   QString m_audioLang, m_playingQuality;

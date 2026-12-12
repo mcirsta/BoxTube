@@ -15,6 +15,27 @@ Item {
     signal openPlaylist(string playlistId)
     readonly property bool wide: width >= 1000
 
+    // Fullscreen: the player takes the whole screen (button, double-click on the picture, F once the picture was
+    // clicked; Esc or F leaves).
+    property bool fullscreen: false
+    property int windowedVisibility: Window.Windowed
+    function setFullscreen(on) {
+        const w = root.Window.window
+        if (!w || on === fullscreen) return
+        if (on) { windowedVisibility = w.visibility === Window.FullScreen ? Window.Windowed : w.visibility; w.visibility = Window.FullScreen }
+        else w.visibility = windowedVisibility
+        fullscreen = on
+    }
+    onVisibleChanged: if (!visible) setFullscreen(false)
+    Shortcut { sequence: "Esc"; enabled: root.fullscreen; onActivated: root.setFullscreen(false) }
+    Item {   // the player's place while fullscreen: over the whole window
+        id: fullHost
+        parent: root.Window.contentItem
+        anchors.fill: parent
+        z: 1000
+        visible: root.fullscreen
+    }
+
     // In a playlist the next video starts at the end of this one.
     Connections {
         target: player
@@ -77,12 +98,18 @@ Item {
                 Layout.fillWidth: true
                 spacing: 12
 
-                Rectangle {
-                    id: video
+                Item {
+                    id: videoSlot
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(width * 9 / 16, root.height * 0.78)
+                Rectangle {
+                    id: video
+                    parent: root.fullscreen ? fullHost : videoSlot
+                    anchors.fill: parent
                     color: "black"
-                    radius: 12
+                    radius: root.fullscreen ? 0 : 12
+                    // F toggles fullscreen while the player has the keys (after a click on the picture), as on YouTube
+                    Keys.onPressed: (e) => { if (e.key === Qt.Key_F || e.text === "f" || e.text === "F") { root.setFullscreen(!root.fullscreen); e.accepted = true } }
 
                     MpvItem {
                         id: player
@@ -103,9 +130,11 @@ Item {
                         width: Math.min(implicitWidth, parent.width - 40)
                         horizontalAlignment: Text.AlignHCenter
                     }
-                    MouseArea {   // a click on the picture pauses or resumes
+                    MouseArea {   // a click on the picture pauses or resumes; a double click goes fullscreen and back
                         anchors.fill: parent
-                        onClicked: player.togglePause()
+                        onClicked: { video.forceActiveFocus(); player.togglePause() }   // the keys (F) go to the player, not a search field
+                        onDoubleClicked: root.setFullscreen(!root.fullscreen)
+                        cursorShape: root.fullscreen && !controls.shown ? Qt.BlankCursor : Qt.ArrowCursor
                     }
                     // The pointer over the player, the controls included: a MouseArea's hover would pass to the
                     // buttons under the pointer, hide the controls, get it back and show them again (a blinking bar).
@@ -211,7 +240,8 @@ Item {
                                 font.pixelSize: 13
                             }
                             Item { Layout.fillWidth: true }
-                            Label {
+                            Label {   // the formats playing, when "Stream details" is on in the settings menu
+                                visible: settings.details
                                 text: player.streamInfo
                                 color: "#ccffffff"
                                 font.pixelSize: 12
@@ -273,8 +303,34 @@ Item {
                                     y: -height - 12
                                 }
                             }
+                            AbstractButton {   // fullscreen and back
+                                Layout.preferredWidth: 36
+                                Layout.preferredHeight: 36
+                                hoverEnabled: true
+                                onClicked: root.setFullscreen(!root.fullscreen)
+                                ToolTip.visible: hovered
+                                ToolTip.text: root.fullscreen ? qsTr("Exit full screen (Esc)") : qsTr("Full screen (F)")
+                                contentItem: Canvas {
+                                    width: 36; height: 36
+                                    property bool full: root.fullscreen
+                                    onFullChanged: requestPaint()
+                                    onPaint: {   // four corners, pointing out (to go fullscreen) or in (to leave it)
+                                        const c = getContext("2d")
+                                        c.reset(); c.strokeStyle = "white"; c.lineWidth = 2.5
+                                        const a = 9, b = 27, k = 6
+                                        const corners = [[a, a, 1, 1], [b, a, -1, 1], [a, b, 1, -1], [b, b, -1, -1]]
+                                        for (const [x, y, dx, dy] of corners) {
+                                            c.beginPath()
+                                            if (!full) { c.moveTo(x, y + dy * k); c.lineTo(x, y); c.lineTo(x + dx * k, y) }
+                                            else { c.moveTo(x, y + dy * k); c.lineTo(x + dx * k, y + dy * k); c.lineTo(x + dx * k, y) }
+                                            c.stroke()
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
+                }
                 }
 
                 Label {

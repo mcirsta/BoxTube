@@ -1,0 +1,8 @@
+[wrap-file]
+directory = dav1d-1.5.5
+source_url = https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz
+source_filename = dav1d-1.5.5.tar.xz
+source_hash = ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
+
+[provide]
+dav1d = dav1d_dep

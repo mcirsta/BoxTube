@@ -1,5 +1,6 @@
 #include "formats.h"
 #include <cstring>
+#include <cstdlib>
 #ifdef _WIN32
 #include <d3d11.h>
 #include <initguid.h>
@@ -43,33 +44,50 @@ DecodeCaps probeDecodeCaps(int screenPixelHeight) {
 static bool starts(const char* s, const char* p) { return s && strncmp(s, p, strlen(p)) == 0; }
 
 // Codec preference for a video format; 0 when this machine should not play it.
-static int videoPref(const bt_format* f, const DecodeCaps& caps) {
+static int videoPref(const bt_format* f, const DecodeCaps& caps, bool& hardware) {
+  hardware = false;
   if (f->content_length <= 0 || strchr(f->codecs, ',') || f->height > caps.maxHeight) return 0;
-  // AV1 and VP9 when decoded in hardware, then H.264, then VP9 in software (up to 1080p).
-  if (starts(f->codecs, "av01")) return caps.av1Hardware ? 4 : 0;
-  if (starts(f->codecs, "vp9") || starts(f->codecs, "vp09")) return caps.vp9Hardware ? 3 : f->height <= 1080 ? 1 : 0;
-  if (starts(f->codecs, "avc1")) return 2;
+  if (starts(f->codecs, "av01")) {   // av01.<profile>.<level><tier>.<bit depth>: profile 0, 8-bit
+    const char* d = strrchr(f->codecs, '.');
+    if (!starts(f->codecs, "av01.0.") || !d || atoi(d + 1) != 8) return 0;
+    if (caps.av1Hardware) { hardware = true; return 6; }
+    return caps.av1Software ? 3 : 0;
+  }
+  if (!strcmp(f->codecs, "vp9") || starts(f->codecs, "vp09.00.")) {   // profile 0 (8-bit)
+    if (caps.vp9Hardware) { hardware = true; return 5; }
+    return 2;
+  }
+  if (starts(f->codecs, "avc1")) { hardware = true; return 4; }   // H.264: every graphics card decodes it
   return 0;
 }
 
-int listQualities(const bt_video* v, const DecodeCaps& caps, QualityChoice* out, int max) {
-  int n = 0;
+int buildLadder(const bt_video* v, const DecodeCaps& caps, Rung* out, int max) {
+  const char* ls = bt_video_field(v, "length_seconds");
+  const double secs = ls ? atof(ls) : 0;
+  int n = 0; int prefs[64];
   for (int i = 0; i < bt_video_format_count(v); i++) {
     const bt_format* f = bt_video_format(v, i);
-    if (!starts(f->mime, "video/") || !videoPref(f, caps)) continue;
+    if (!starts(f->mime, "video/")) continue;
+    bool hw; const int pref = videoPref(f, caps, hw);
+    if (!pref) continue;
+    const Rung r{i, f->width, f->height, f->fps, f->content_length > 0 && secs > 0 ? f->content_length * 8.0 / secs : double(f->bitrate), hw, f->quality};
     int k = 0;
     while (k < n && out[k].height != f->height) k++;
-    if (k < n) { if (f->fps > 30 && !strstr(out[k].label, "60") && f->quality[0]) out[k].label = f->quality; continue; }
-    if (n == max) continue;
-    out[n++] = {f->height, f->quality};
+    if (k < n) {
+      if (f->fps > out[k].fps || (f->fps == out[k].fps && pref > prefs[k])) { out[k] = r; prefs[k] = pref; }
+      continue;
+    }
+    if (n == max || n == 64) continue;
+    prefs[n] = pref; out[n++] = r;
   }
-  for (int a = 1; a < n; a++) for (int b = a; b > 0 && out[b].height > out[b - 1].height; b--) { QualityChoice t = out[b]; out[b] = out[b - 1]; out[b - 1] = t; }
+  for (int a = 1; a < n; a++)
+    for (int b = a; b > 0 && out[b].height < out[b - 1].height; b--) { Rung t = out[b]; out[b] = out[b - 1]; out[b - 1] = t; int p = prefs[b]; prefs[b] = prefs[b - 1]; prefs[b - 1] = p; }
   return n;
 }
 
-void chooseFormats(const bt_video* v, const DecodeCaps& caps, int& videoIndex, int& audioIndex, int height, const char* audioLanguage) {
-  videoIndex = audioIndex = -1;
-  long long bestScore = -1, bestAudio = -1;
+int chooseAudio(const bt_video* v, const char* audioLanguage) {
+  int audioIndex = -1;
+  long long bestAudio = -1;
   const int n = bt_video_format_count(v);
   // Videos dubbed by YouTube carry several audio tracks: the one asked for, else the original, else YouTube's default.
   int bestTrack = 4;
@@ -78,22 +96,16 @@ void chooseFormats(const bt_video* v, const DecodeCaps& caps, int& videoIndex, i
   for (int i = 0; i < n && !byLanguage; i++) { const bt_format* f = bt_video_format(v, i); if (starts(f->mime, "audio/") && f->content_length > 0) { const int t = f->audio_track == 0 ? 1 : f->audio_track; if (t < bestTrack) bestTrack = t; } }
   for (int i = 0; i < n; i++) {
     const bt_format* f = bt_video_format(v, i);
-    if (f->content_length <= 0) continue;   // the combined 360p file has no size; the streams need one
-    if (starts(f->mime, "video/")) {
-      const int pref = videoPref(f, caps);
-      if (!pref || (height > 0 && f->height > height)) continue;
-      const long long score = (long long)f->height * 1000000 + (long long)f->fps * 1000 + pref;
-      if (score > bestScore) { bestScore = score; videoIndex = i; }
-    } else if (starts(f->mime, "audio/")) {
-      // Stereo Opus, else AAC-LC; highest bitrate of the kind. The first of several equal entries wins.
-      int pref;
-      if (starts(f->codecs, "opus")) pref = 2;
-      else if (starts(f->codecs, "mp4a.40.2")) pref = 1;
-      else continue;
-      if (f->audio_channels > 2) continue;
-      if (byLanguage ? strcmp(f->audio_language, audioLanguage) != 0 : (f->audio_track == 0 ? 1 : f->audio_track) != bestTrack) continue;
-      const long long score = (long long)pref * 100000000 + f->bitrate;
-      if (score > bestAudio) { bestAudio = score; audioIndex = i; }
-    }
+    if (f->content_length <= 0 || !starts(f->mime, "audio/")) continue;
+    // Stereo Opus, else AAC-LC; highest bitrate of the kind. The first of several equal entries wins.
+    int pref;
+    if (starts(f->codecs, "opus")) pref = 2;
+    else if (starts(f->codecs, "mp4a.40.2")) pref = 1;
+    else continue;
+    if (f->audio_channels > 2) continue;
+    if (byLanguage ? strcmp(f->audio_language, audioLanguage) != 0 : (f->audio_track == 0 ? 1 : f->audio_track) != bestTrack) continue;
+    const long long score = (long long)pref * 100000000 + f->bitrate;
+    if (score > bestAudio) { bestAudio = score; audioIndex = i; }
   }
+  return audioIndex;
 }

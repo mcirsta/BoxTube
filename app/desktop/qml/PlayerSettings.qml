@@ -8,6 +8,7 @@ Popup {
     id: root
     required property MpvItem player
     property string page: ""   // "" the list, else "quality" | "audio" | "subtitles" | "speed"
+    property bool details: false   // show the formats playing (resolution, codecs) in the control bar
     readonly property var speeds: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     function speedLabel(s) { return s === 1 ? qsTr("Normal") : String(s) }
 
@@ -22,6 +23,7 @@ Popup {
         property string value
         property bool ticked: false
         property bool more: false
+        property bool choice: false   // in a list of choices: room for the tick
         width: parent ? parent.width : 0
         height: 40
         hoverEnabled: true
@@ -30,7 +32,7 @@ Popup {
             Label {
                 x: 12
                 anchors.verticalCenter: parent.verticalCenter
-                text: (line.ticked ? "✓  " : line.more ? "" : "    ") + line.label
+                text: (line.ticked ? "✓  " : line.choice ? "    " : "") + line.label
                 color: "white"
                 font.pixelSize: 14
                 elide: Text.ElideRight
@@ -81,6 +83,12 @@ Popup {
                 value: root.speedLabel(root.player.speed)
                 onClicked: root.page = "speed"
             }
+            Row2 {
+                label: qsTr("Stream details")
+                more: false
+                value: root.details ? qsTr("On") : qsTr("Off")
+                onClicked: root.details = !root.details
+            }
         }
 
         // ---- one setting's choices
@@ -119,6 +127,7 @@ Popup {
                     required property string modelData
                     required property int index
                     width: choices.width
+                    choice: true
                     label: modelData
                     ticked: root.page === "quality" ? index === root.player.quality
                            : root.page === "audio" ? index === root.player.audioTrack

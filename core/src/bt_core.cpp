@@ -544,6 +544,32 @@ static bool liveGet(bt_core* c, const std::string& url, const std::string& ua, s
   return ok;
 }
 
+// Test hook: BT_TEST_RATE_FILE names a file holding a speed in kbit/s (0 or missing: no limit), read again every
+// second; media downloads of all streams together are held to it. For trying the player's adaptive quality.
+static long long testRateKbps() {
+  static const char* path = getenv("BT_TEST_RATE_FILE");
+  if (!path) return 0;
+  static std::mutex m; static double readAt = -1e9; static long long kbps = 0;
+  std::lock_guard<std::mutex> lk(m);
+  if (plat_now_ms() - readAt > 1000) {
+    readAt = plat_now_ms(); kbps = 0;
+    if (FILE* fp = fopen(path, "rb")) { char b[32] = {0}; if (fread(b, 1, sizeof b - 1, fp) > 0) kbps = atoll(b); fclose(fp); }
+  }
+  return kbps;
+}
+static void testThrottle(size_t n) {   // sleeps so that the bytes taken so far keep to the limit
+  const long long kbps = testRateKbps();
+  if (kbps <= 0) return;
+  static std::mutex m; static double budgetAt = 0;
+  double wait;
+  { std::lock_guard<std::mutex> lk(m);
+    const double now = plat_now_ms();
+    if (budgetAt < now) budgetAt = now;
+    budgetAt += n * 8.0 / kbps;   // ms
+    wait = budgetAt - now; }
+  if (wait > 1) plat_sleep_ms((int)wait);
+}
+
 struct bt_stream {
   bt_core* c; const bt_video* v; const bt_format* f;
   // Live (bt_live_open): segments in order, oldest first; read drains the front. ended = the broadcast stopped.
@@ -614,7 +640,11 @@ struct bt_stream {
   static const long long CHUNK = 1 << 20;
   std::mutex m; std::condition_variable cv;
   std::map<long long, std::string> chunks;   // chunk index -> complete bytes
+  // The chunk being downloaded: readers take its bytes as they arrive (a header, or the place just seeked to, is
+  // ready before the whole megabyte is: on a slow network that is seconds).
+  long long curIdx = -1; std::string cur;
   std::atomic<long long> pos{0};
+  std::atomic<long long> netBytes{0}, netMs{0};   // bt_stream_stats
   std::atomic<bool> cancelled{false}, closing{false};
   std::string fatal;                          // set when a chunk keeps failing
   std::thread worker;
@@ -630,21 +660,30 @@ struct bt_stream {
       long long idx = -1;
       for (long long i = first(); i <= last() && pos.load() < size; i++) if (!chunks.count(i)) { idx = i; break; }
       if (idx < 0 || !fatal.empty()) { cv.wait(lk); continue; }
-      lk.unlock();
       const long long off = idx * CHUNK, len = off + CHUNK > size ? size - off : CHUNK;
-      std::string buf; buf.reserve((size_t)len);
-      struct Sink { bt_stream* s; long long idx; std::string* b; } sk{this, idx, &buf};
+      curIdx = idx; cur.clear(); cur.reserve((size_t)len);
+      lk.unlock();
+      // Speed counted as bytes arrive (a megabyte takes seconds on a slow network): bytes, and the time since the request.
+      struct Sink { bt_stream* s; long long idx; double t0; long long ms0; } sk{this, idx, plat_now_ms(), netMs.load()};
       auto cb = [](void* u, const unsigned char* p, size_t n) -> int {
         Sink* k = (Sink*)u;
         if (k->s->closing || !k->s->wanted(k->idx)) return 1;   // seeked away: stop this download
-        k->b->append((const char*)p, n); return 0;
+        { std::lock_guard<std::mutex> g(k->s->m); k->s->cur.append((const char*)p, n); k->s->cv.notify_all(); }
+        testThrottle(n);
+        k->s->netBytes += (long long)n;
+        k->s->netMs = k->ms0 + (long long)(plat_now_ms() - k->t0);
+        return 0;
       };
       long long got = 0; int status = 0;
       const int rc = bt_fetch(c, v, f, off, len, cb, &sk, &got, &status);
+      netMs = sk.ms0 + (long long)(plat_now_ms() - sk.t0);
       const std::string err = rc ? std::string(bt_last_error(c)) : std::string();
       lk.lock();
+      std::string buf = std::move(cur);
+      cur.clear(); curIdx = -1;
       if ((long long)buf.size() == len) { chunks[idx] = std::move(buf); failures = 0; }
       else if (!closing && wanted(idx)) {
+        c->log("media chunk " + std::to_string(idx) + " of itag " + std::to_string(f->itag) + ": " + std::to_string(buf.size()) + " of " + std::to_string(len) + " bytes, HTTP " + std::to_string(status) + (err.empty() ? "" : ", " + err) + "; try " + std::to_string(failures + 1));
         if (++failures >= 4) fatal = err.empty() ? "media request: short read" : err;
         else { lk.unlock(); plat_sleep_ms(500.0 * failures); lk.lock(); }
       }
@@ -686,9 +725,11 @@ long long bt_stream_read(bt_stream* s, void* buf, long long n) {
     const long long p = s->pos.load();
     if (p >= s->size || n == 0) return 0;
     auto it = s->chunks.find(p / bt_stream::CHUNK);
-    if (it != s->chunks.end()) {
-      const long long in = p - it->first * bt_stream::CHUNK, avail = (long long)it->second.size() - in, k = n < avail ? n : avail;
-      memcpy(buf, it->second.data() + in, (size_t)k);
+    const std::string* have = it != s->chunks.end() ? &it->second : s->curIdx == p / bt_stream::CHUNK ? &s->cur : nullptr;
+    const long long in = p - (p / bt_stream::CHUNK) * bt_stream::CHUNK;
+    if (have && (long long)have->size() > in) {
+      const long long avail = (long long)have->size() - in, k = n < avail ? n : avail;
+      memcpy(buf, have->data() + in, (size_t)k);
       s->pos = p + k;
       s->cv.notify_all();
       return k;
@@ -706,6 +747,12 @@ long long bt_stream_seek(bt_stream* s, long long p) {
   return p;
 }
 long long bt_stream_size(bt_stream* s) { return s && !s->live ? s->size : -1; }
+int bt_stream_stats(bt_stream* s, long long* bytes, long long* busy_ms) {
+  if (!s) return -1;
+  if (bytes) *bytes = s->netBytes.load();
+  if (busy_ms) *busy_ms = s->netMs.load();
+  return 0;
+}
 bt_stream* bt_live_open(bt_core* c, const bt_video* v, int max_height) {
   if (!c || !v) return nullptr;
   const std::string* h = v->field("hls");
