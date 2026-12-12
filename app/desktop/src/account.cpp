@@ -22,13 +22,105 @@ void Account::loadInfo() {
     const char *name = "", *handle = "", *photo = "";
     const int rc = bt_account_info(MpvItem::core(), &name, &handle, &photo);
     const QString n = rc ? QString() : u8(name), h = rc ? QString() : u8(handle), p = rc ? QString() : u8(photo);
+    const bool ch = rc || bt_account_has_channel(MpvItem::core()) != 0;   // unknown: let YouTube decide
     if (rc) qWarning("account: %s", bt_last_error(MpvItem::core()));
-    QMetaObject::invokeMethod(qApp, [self, n, h, p] {
+    QMetaObject::invokeMethod(qApp, [self, n, h, p, ch] {
       if (!self) return;
-      self->m_name = n; self->m_handle = h; self->m_photo = p;
+      self->m_name = n; self->m_handle = h; self->m_photo = p; self->m_hasChannel = ch;
       emit self->changed();
     }, Qt::QueuedConnection);
   }).detach();
+}
+
+void Account::watch(const QString& videoId) {
+  const int ticket = ++m_ticket;
+  m_videoId = videoId; m_like = 0; m_subscribed = false; m_playlists.clear(); m_videoKnown = false; m_actionError.clear();
+  emit videoChanged();
+  if (!m_signedIn || videoId.isEmpty()) return;
+  QPointer<Account> self(this);
+  const QByteArray id = videoId.toUtf8();
+  std::thread([self, ticket, id] {
+    int like = 0, sub = 0;
+    char* text = nullptr;
+    const int rc = bt_video_account(MpvItem::core(), id.constData(), &like, &sub);
+    if (rc) qWarning("account: %s", bt_last_error(MpvItem::core()));
+    else if (bt_video_playlists(MpvItem::core(), id.constData(), &text)) qWarning("account: playlists: %s", bt_last_error(MpvItem::core()));
+    QVariantList lists;
+    for (const QString& line : u8(text).split('\n', Qt::SkipEmptyParts)) {
+      const QStringList f = line.split('\t');
+      if (f.size() >= 3) lists << QVariantMap{{"id", f[0]}, {"title", f[1]}, {"contains", f[2] == QLatin1String("1")}, {"privacy", f.value(3)}};
+    }
+    bt_free(text);
+    QMetaObject::invokeMethod(qApp, [self, ticket, rc, like, sub, lists] {
+      if (!self || ticket != self->m_ticket || rc) return;
+      self->m_like = like; self->m_subscribed = sub != 0; self->m_playlists = lists; self->m_videoKnown = true;
+      emit self->videoChanged();
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
+// Shown at once; put back (with the reason) if YouTube refuses it.
+void Account::act(const QByteArray& action, const QByteArray& id, const QByteArray& extra, std::function<void(Account*)> undo,
+                  std::function<void(Account*, const QString&)> done) {
+  m_actionError.clear();
+  emit videoChanged();
+  QPointer<Account> self(this);
+  std::thread([self, action, id, extra, undo, done] {
+    char* result = nullptr;
+    const int rc = bt_account_act(MpvItem::core(), action.constData(), id.constData(), extra.isEmpty() ? nullptr : extra.constData(), &result);
+    const QString answer = u8(result);
+    bt_free(result);
+    if (!rc) {
+      if (done) QMetaObject::invokeMethod(qApp, [self, done, answer] { if (self) { done(self.data(), answer); emit self->videoChanged(); } }, Qt::QueuedConnection);
+      return;
+    }
+    const QString err = u8(bt_last_error(MpvItem::core()));
+    qWarning("account: %s %s: %s", action.constData(), id.constData(), err.toUtf8().constData());
+    QMetaObject::invokeMethod(qApp, [self, undo, err] {
+      if (!self) return;
+      undo(self.data());
+      self->m_actionError = err;
+      emit self->videoChanged();
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
+void Account::setLike(int like) {
+  if (!m_signedIn || m_videoId.isEmpty() || like == m_like) return;
+  const int was = m_like; const QString vid = m_videoId;
+  m_like = like;
+  act(like > 0 ? "like" : like < 0 ? "dislike" : "removelike", vid.toUtf8(), {}, [was, vid](Account* a) { if (a->m_videoId == vid) a->m_like = was; });
+}
+
+void Account::setSubscribed(bool on, const QString& channelId) {
+  if (!m_signedIn || channelId.isEmpty() || on == m_subscribed) return;
+  const QString vid = m_videoId;
+  m_subscribed = on;
+  act(on ? "subscribe" : "unsubscribe", channelId.toUtf8(), {}, [on, vid](Account* a) { if (a->m_videoId == vid) a->m_subscribed = !on; });
+}
+
+void Account::setContains(const QString& vid, const QString& playlistId, bool on) {
+  if (m_videoId != vid) return;
+  for (QVariant& p : m_playlists) {
+    QVariantMap m = p.toMap();
+    if (m.value("id").toString() == playlistId) { m["contains"] = on; p = m; }
+  }
+}
+
+void Account::setInPlaylist(const QString& playlistId, bool on) {
+  if (!m_signedIn || m_videoId.isEmpty() || playlistId.isEmpty()) return;
+  const QString vid = m_videoId;
+  setContains(vid, playlistId, on);
+  act(on ? "playlist_add" : "playlist_remove", vid.toUtf8(), playlistId.toUtf8(), [vid, playlistId, on](Account* a) { a->setContains(vid, playlistId, !on); });
+}
+
+void Account::createPlaylist(const QString& title) {
+  const QString t = title.trimmed();
+  if (!m_signedIn || m_videoId.isEmpty() || t.isEmpty()) return;
+  const QString vid = m_videoId;
+  act("playlist_create", t.toUtf8(), vid.toUtf8(), [](Account*) {}, [vid, t](Account* a, const QString& id) {
+    if (a->m_videoId == vid && !id.isEmpty()) a->m_playlists << QVariantMap{{"id", id}, {"title", t}, {"contains", true}, {"privacy", "PRIVATE"}};
+  });
 }
 
 void Account::signIn() {

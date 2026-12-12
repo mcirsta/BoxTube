@@ -1,7 +1,12 @@
 // BoxTube core: pages of the full TV client (TVHTML5), in the same line format as web.js (i items, s shelves,
 // c next page). This client is the only one YouTube's API accepts a signed-in account from (account.js), so the
 // account's own lists come from here: its subscriptions feed and its home page.
-//   bt_tv(kind, arg, savedJson) -> lines; kind "subscriptions", "home" or "more" (arg = the token after "tv:")
+//   bt_tv(kind, arg, savedJson) -> lines; kind "subscriptions", "home", "history", "playlists" (Watch later, Liked
+//                                  videos and the account's own), "playlist" (arg = its id) or "more" (arg = the token
+//                                  after "tv:")
+//   bt_tv_state(videoId, savedJson) -> "like\tsubscribed\tchannelId"; like 1 liked, -1 disliked, 0 neither
+//   bt_tv_saves(videoId, savedJson) -> "id\ttitle\tcontains\tprivacy" lines: where the video can be saved
+//   bt_tv_act(action, id, extra, savedJson) -> "" when done (playlist_create: the new playlist's id); see below
 (function (g) {
   var B = g.__bt;
   var UA_TV = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
@@ -41,9 +46,10 @@
   }
 
   // One tile: a video, a Short or a playlist. Ads (no content type, an advertiser's command) and channels are skipped.
-  function tile(t) {
+  // In a playlist's own list the tiles carry no content type; there every tile that plays a video is one.
+  function tile(t, inList) {
     var sel = t.onSelectCommand || {}, we = sel.watchEndpoint, reel = sel.reelWatchEndpoint, be = sel.browseEndpoint;
-    var type = t.contentType === "TILE_CONTENT_TYPE_SHORTS" || reel ? 1 : t.contentType === "TILE_CONTENT_TYPE_PLAYLIST" ? 2 : t.contentType === "TILE_CONTENT_TYPE_VIDEO" ? 0 : -1;
+    var type = t.contentType === "TILE_CONTENT_TYPE_SHORTS" || reel ? 1 : t.contentType === "TILE_CONTENT_TYPE_PLAYLIST" ? 2 : t.contentType === "TILE_CONTENT_TYPE_VIDEO" || (inList && !t.contentType && we && we.videoId) ? 0 : -1;
     if (type < 0 || !(we || reel || be)) return null;
     var h = t.header && t.header.tileHeaderRenderer || {}, md = t.metadata && t.metadata.tileMetadataRenderer || {};
     var thumbs = (h.thumbnail && h.thumbnail.thumbnails) || [], best = null, k;
@@ -76,7 +82,7 @@
   }
 
   // Shelves in page order. Shelves without a title (the subscriptions feed comes in several) are one plain grid.
-  function collect(root, lines) {
+  function collect(root, lines, inList) {
     var more = "", seen = {};
     function shelf(sr) {
       var hr = sr.headerRenderer || {}, sh = hr.shelfHeaderRenderer || {}, al = sh.avatarLockup && sh.avatarLockup.avatarLockupRenderer;
@@ -92,12 +98,12 @@
       if (!o || typeof o !== "object") return;
       if (Array.isArray(o)) { for (var a = 0; a < o.length; a++) walk(o[a]); return; }
       if (o.shelfRenderer) { shelf(o.shelfRenderer); return; }
-      if (o.tileRenderer) { var line = tile(o.tileRenderer), key = line && line.split("\t").slice(1, 2) + ":" + line.split("\t")[14]; if (line && !seen[key]) { seen[key] = 1; lines.push(line); } return; }
+      if (o.tileRenderer) { var line = tile(o.tileRenderer, inList), key = line && line.split("\t").slice(1, 2) + ":" + line.split("\t")[14]; if (line && !seen[key]) { seen[key] = 1; lines.push(line); } return; }
       if (o.nextContinuationData && o.nextContinuationData.continuation && !more) more = o.nextContinuationData.continuation;
       for (var key2 in o) if (key2 !== "onLongPressCommand" && key2 !== "menu") walk(o[key2]);
     }
     walk(root);
-    if (more) lines.push("c\ttv:" + more);
+    if (more) lines.push("c\ttv:" + (inList ? "l:" : "") + more);   // l: the next page of a playlist's own list
   }
 
   g.bt_tv = function (kind, arg, savedJson) {
@@ -106,8 +112,110 @@
     var S = B.session(saved);
     if (kind === "subscriptions") collect(call(S, "browse", { browseId: "FEsubscriptions" }).contents, lines);
     else if (kind === "home") collect(call(S, "browse", { browseId: "default" }).contents, lines);
-    else if (kind === "more") collect(call(S, "browse", { continuation: String(arg) }).continuationContents, lines);
+    else if (kind === "history") collect(call(S, "browse", { browseId: "FEhistory" }).contents, lines);
+    else if (kind === "playlists") collect(call(S, "browse", { browseId: "FEplaylist_aggregation" }).contents, lines);
+    else if (kind === "playlist") {
+      if (!/^[\w-]+$/.test(String(arg))) throw new Error("not a playlist id: " + arg);
+      var pl = call(S, "browse", { browseId: "VL" + arg }).contents, empty = "";
+      collect(pl, lines, true);
+      if (!lines.length || lines[0].charAt(0) === "c") (function w(o) {   // "No videos in this playlist yet"
+        if (empty || !o || typeof o !== "object") return;
+        if (o.genericPromoRenderer) { empty = text(o.genericPromoRenderer.bodyText) || text(o.genericPromoRenderer.title); return; }
+        for (var k in o) w(o[k]);
+      })(pl);
+      if (empty) lines.unshift("m\t" + B.clean(empty) + "\t");
+    }
+    else if (kind === "more") { var list = /^l:/.test(String(arg)); collect(call(S, "browse", { continuation: String(arg).replace(/^l:/, "") }).continuationContents, lines, list); }
     else throw new Error("unknown TV page " + kind);
     return lines.join("\n");
+  };
+
+  // The account's like and subscription for one video (its watch page as the TV client shows it).
+  g.bt_tv_state = function (videoId, savedJson) {
+    if (!/^[\w-]{11}$/.test(String(videoId))) throw new Error("not a video id: " + videoId);
+    var saved = null; try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
+    var j = call(B.session(saved), "next", { videoId: String(videoId) }), like = null, sub = null, ch = "";
+    (function w(o) {
+      if (!o || typeof o !== "object") return;
+      if (like === null && o.likeButtonRenderer && o.likeButtonRenderer.likeStatus) like = o.likeButtonRenderer.likeStatus;
+      if (sub === null && o.subscribeButtonRenderer && "subscribed" in o.subscribeButtonRenderer) { sub = !!o.subscribeButtonRenderer.subscribed; ch = o.subscribeButtonRenderer.channelId || ""; }
+      for (var k in o) w(o[k]);
+    })(j);
+    return [like === "LIKE" ? 1 : like === "DISLIKE" ? -1 : 0, sub ? 1 : 0, B.clean(ch)].join("\t");
+  };
+
+  // The playlists a video can be saved to (Watch later and the account's own), each with whether it holds the video:
+  // lines "id\ttitle\tcontains (1/0)\tprivacy".
+  g.bt_tv_saves = function (videoId, savedJson) {
+    if (!/^[\w-]{11}$/.test(String(videoId))) throw new Error("not a video id: " + videoId);
+    var saved = null; try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
+    var j = call(B.session(saved), "playlist/get_add_to_playlist", { videoIds: [String(videoId)], excludeWatchLater: false }), out = [];
+    (function w(o) {
+      if (!o || typeof o !== "object") return;
+      if (o.playlistAddToOptionRenderer) {
+        var p = o.playlistAddToOptionRenderer;
+        out.push([B.clean(p.playlistId), B.clean(text(p.title)), p.containsSelectedVideos === "ALL" ? 1 : 0, B.clean(p.privacy || "")].join("\t"));
+        return;
+      }
+      for (var k in o) w(o[k]);
+    })(j);
+    return out.join("\n");
+  };
+
+  // The entry of a video in a playlist: the edit that removes it (by the entry's own id, setVideoId, as the TV app's
+  // menu on the tile has it; removing by video id is refused, 403). Looks at the playlist's first page.
+  function removal(S, playlistId, videoId) {
+    var edit = null;
+    (function w(o) {
+      if (edit || !o || typeof o !== "object") return;
+      if (o.tileRenderer) {
+        var t = o.tileRenderer, we = t.onSelectCommand && t.onSelectCommand.watchEndpoint;
+        if (we && we.videoId === videoId) (function f(x) {
+          if (edit || !x || typeof x !== "object") return;
+          var e = x.playlistEditEndpoint;
+          if (e && e.playlistId === playlistId && e.actions && e.actions[0] && /REMOVE/.test(e.actions[0].action)) { edit = e; return; }
+          for (var k in x) f(x[k]);
+        })(t);
+        return;
+      }
+      for (var k in o) w(o[k]);
+    })(call(S, "browse", { browseId: "VL" + playlistId }).contents);
+    if (!edit) throw new Error("not in that playlist");
+    return { playlistId: playlistId, actions: edit.actions, params: edit.params };
+  }
+
+  // Actions on the account. id: a video (like, dislike, removelike, watchlater_*, playlist_add, playlist_remove with
+  // extra = the playlist), a channel (subscribe, unsubscribe), or a title (playlist_create, extra = a video to put in
+  // it, or ""; returns the new playlist's id; private), or a playlist of the account's own (playlist_delete).
+  g.bt_tv_act = function (action, id, extra, savedJson) {
+    var saved = null; try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
+    var S = B.session(saved), video = /^[\w-]{11}$/.test(String(id)), channel = /^UC[\w-]{22}$/.test(String(id)), list = /^[\w-]+$/.test(String(extra || ""));
+    if (action === "watchlater_add") { action = "playlist_add"; extra = "WL"; list = true; }
+    if (action === "watchlater_remove") { action = "playlist_remove"; extra = "WL"; list = true; }
+    var A = {
+      like: ["like/like", video, function () { return { target: { videoId: id } }; }],
+      dislike: ["like/dislike", video, function () { return { target: { videoId: id } }; }],
+      removelike: ["like/removelike", video, function () { return { target: { videoId: id } }; }],
+      subscribe: ["subscription/subscribe", channel, function () { return { channelIds: [id] }; }],
+      unsubscribe: ["subscription/unsubscribe", channel, function () { return { channelIds: [id] }; }],
+      playlist_add: ["browse/edit_playlist", video && list, function () { return { playlistId: extra, actions: [{ action: "ACTION_ADD_VIDEO", addedVideoId: id }] }; }],
+      playlist_remove: ["browse/edit_playlist", video && list, function () { return removal(S, extra, id); }],
+      playlist_delete: ["playlist/delete", /^PL[\w-]+$/.test(String(id)), function () { return { playlistId: id }; }],   // the account's own (PL...)
+      playlist_create: ["playlist/create", String(id).trim().length > 0 && (!extra || /^[\w-]{11}$/.test(String(extra))), function () {
+        var o = { title: String(id).trim().slice(0, 150), privacyStatus: "PRIVATE" };
+        if (extra) o.videoIds = [String(extra)];
+        return o;
+      }]
+    }[action];
+    if (!A) throw new Error("unknown action " + action);
+    if (!A[1]) throw new Error("not valid for " + action + ": " + id + (extra ? " / " + extra : ""));
+    var j;
+    try { j = call(S, A[0], A[2]()); }
+    catch (e) {   // an account without a YouTube channel cannot create playlists (2026-12-12: FAILED_PRECONDITION)
+      if (action === "playlist_create" && /FAILED_PRECONDITION/.test(String(e.message))) throw new Error("YouTube creates playlists only for accounts that have a channel; one can be made on youtube.com");
+      throw e;
+    }
+    if (j.status && j.status !== "STATUS_SUCCEEDED") throw new Error(action + ": " + j.status);
+    return action === "playlist_create" ? B.clean(j.playlistId || "") : "";
   };
 })(globalThis);

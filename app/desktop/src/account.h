@@ -3,7 +3,9 @@
 #pragma once
 #include <QObject>
 #include <QString>
+#include <QVariant>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <qqmlintegration.h>
 
@@ -15,11 +17,22 @@ class Account : public QObject {
   Q_PROPERTY(QString name READ name NOTIFY changed)
   Q_PROPERTY(QString handle READ handle NOTIFY changed)
   Q_PROPERTY(QString photo READ photo NOTIFY changed)
+  Q_PROPERTY(bool hasChannel READ hasChannel NOTIFY changed)   // without a YouTube channel no playlists can be created
   // Sign-in in progress: "" none, "starting", "waiting" (code and url shown), "error"
   Q_PROPERTY(QString state READ state NOTIFY changed)
   Q_PROPERTY(QString code READ code NOTIFY changed)
   Q_PROPERTY(QString url READ url NOTIFY changed)
   Q_PROPERTY(QString error READ error NOTIFY changed)
+  // The account's relation to the video on the watch page (watch()): like 1, dislike -1, neither 0; subscribed to its
+  // channel; the playlists it can be saved to (Watch later and the account's own: {id, title, contains, privacy}),
+  // saved: in at least one of them. actionError: why the last change was refused ("" none).
+  Q_PROPERTY(QString videoId READ videoId NOTIFY videoChanged)
+  Q_PROPERTY(int like READ like NOTIFY videoChanged)
+  Q_PROPERTY(bool subscribed READ subscribed NOTIFY videoChanged)
+  Q_PROPERTY(QVariantList playlists READ playlists NOTIFY videoChanged)
+  Q_PROPERTY(bool saved READ saved NOTIFY videoChanged)
+  Q_PROPERTY(bool videoKnown READ videoKnown NOTIFY videoChanged)
+  Q_PROPERTY(QString actionError READ actionError NOTIFY videoChanged)
  public:
   explicit Account(QObject* parent = nullptr);
   ~Account() override;
@@ -27,22 +40,43 @@ class Account : public QObject {
   QString name() const { return m_name; }
   QString handle() const { return m_handle; }
   QString photo() const { return m_photo; }
+  bool hasChannel() const { return m_hasChannel; }
   QString state() const { return m_state; }
   QString code() const { return m_code; }
   QString url() const { return m_url; }
   QString error() const { return m_error; }
+  QString videoId() const { return m_videoId; }
+  int like() const { return m_like; }
+  bool subscribed() const { return m_subscribed; }
+  QVariantList playlists() const { return m_playlists; }
+  bool saved() const { for (const QVariant& p : m_playlists) if (p.toMap().value("contains").toBool()) return true; return false; }
+  bool videoKnown() const { return m_videoKnown; }
+  QString actionError() const { return m_actionError; }
 
   Q_INVOKABLE void signIn();    // asks for a code, then waits for the person to approve it
   Q_INVOKABLE void cancel();    // stops waiting
   Q_INVOKABLE void signOut();
+  Q_INVOKABLE void watch(const QString& videoId);   // reads the like and subscription for the watch page's video
+  Q_INVOKABLE void setLike(int like);               // 1 like, -1 dislike, 0 neither (the current video)
+  Q_INVOKABLE void setSubscribed(bool on, const QString& channelId);
+  Q_INVOKABLE void setInPlaylist(const QString& playlistId, bool on);   // the current video in that playlist or not
+  Q_INVOKABLE void createPlaylist(const QString& title);              // a new private playlist holding the current video
 
  signals:
   void changed();
   void accountChanged();        // signed in or out: pages that depend on the account reload
+  void videoChanged();
 
  private:
   void loadInfo();
-  bool m_signedIn = false;
+  void act(const QByteArray& action, const QByteArray& id, const QByteArray& extra, std::function<void(Account*)> undo,
+           std::function<void(Account*, const QString&)> done = nullptr);
+  void setContains(const QString& vid, const QString& playlistId, bool on);
+  QString m_videoId, m_actionError;
+  int m_like = 0, m_ticket = 0;
+  bool m_subscribed = false, m_videoKnown = false;
+  QVariantList m_playlists;
+  bool m_signedIn = false, m_hasChannel = true;
   QString m_name, m_handle, m_photo, m_state, m_code, m_url, m_error;
   std::shared_ptr<std::atomic<bool>> m_cancel;   // the current sign-in's stop flag
 };

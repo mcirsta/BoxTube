@@ -71,6 +71,10 @@ class VideoList : public QAbstractListModel {
 
   Q_INVOKABLE void home();
   Q_INVOKABLE void subscriptions();   // the signed-in account's subscriptions feed
+  Q_INVOKABLE void history();         // its watch history
+  Q_INVOKABLE void myPlaylists();     // its playlists: Watch later, Liked videos, its own
+  Q_INVOKABLE void myPlaylist(const QString& id);   // the videos of one of them
+  Q_INVOKABLE QString playlistTitle(const QString& id) const;   // a playlist item's title in this list
   Q_INVOKABLE void search(const QString& query);
   Q_INVOKABLE void openChip(int index);   // the videos of one topic chip (from the home page's chips)
   Q_INVOKABLE void loadMore();   // the next page, appended; nothing while busy or at the end
@@ -84,7 +88,8 @@ class VideoList : public QAbstractListModel {
   void changed();
 
  private:
-  void start(int kind, const QString& query, int chip = -1);   // 0 home, 1 search, 2 more, 3 chip, 4 subscriptions
+  void start(int kind, const QString& query, int chip = -1);   // 0 home, 1 search, 2 more, 3 chip, 4 subscriptions,
+                                                               // 5 history, 6 the account's playlists, 7 one of them
   void take(std::shared_ptr<void> owner, const bt_list* l, bool append, const QString& error);
   QVector<Video> m_items;
   std::shared_ptr<void> m_owner;   // holds m_last

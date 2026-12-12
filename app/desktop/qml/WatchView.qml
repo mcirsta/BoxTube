@@ -9,6 +9,10 @@ Item {
     id: root
     property alias player: player
     required property WatchPage page
+    // Signed in: the account's like and subscription for this video (Account), for the buttons under the title.
+    readonly property string accountVideo: Account.signedIn ? page.videoId : ""
+    onAccountVideoChanged: Account.watch(accountVideo)
+    Connections { target: Account; function onAccountChanged() { Account.watch(root.accountVideo) } }
     signal open(string videoId)
     signal openIn(string videoId, string playlistId, int playlistIndex)   // a video of the playlist being played
     signal openChannel(string channelId)
@@ -370,9 +374,155 @@ Item {
                             font.pixelSize: 12
                         }
                     }
+                    // Signed in: Subscribe / Subscribed, acting on the account (shown once its state is known)
+                    Pill {
+                        visible: Account.signedIn && Account.videoKnown && root.page.channelId.length > 0
+                        Layout.leftMargin: 12
+                        Layout.preferredHeight: 36
+                        text: Account.subscribed ? "Subscribed" : "Subscribe"
+                        strong: !Account.subscribed
+                        onClicked: Account.setSubscribed(!Account.subscribed, root.page.channelId)
+                    }
                     Item { Layout.fillWidth: true }
+                    // Signed in: like, dislike, and adding to playlists (Watch later and the account's own)
+                    Row {
+                        visible: Account.signedIn && Account.videoKnown
+                        spacing: 8
+                        Row {
+                            Pill {
+                                text: "👍 " + (root.page.likes || "Like")
+                                selected: Account.like > 0
+                                leftHalf: true
+                                onClicked: Account.setLike(Account.like > 0 ? 0 : 1)
+                            }
+                            Rectangle { width: 1; height: 36; color: Theme.border }
+                            Pill {
+                                text: "👎"
+                                selected: Account.like < 0
+                                rightHalf: true
+                                onClicked: Account.setLike(Account.like < 0 ? 0 : -1)
+                            }
+                        }
+                        Pill {
+                            id: addButton
+                            text: Account.saved ? "✓ In playlist" : "＋ Add to playlist"
+                            selected: Account.saved
+                            onClicked: listMenu.opened ? listMenu.close() : listMenu.open()
+                            // the playlists, each ticked when it holds this video; a click adds or removes it
+                            Popup {
+                                id: listMenu
+                                y: addButton.height + 6
+                                x: addButton.width - width
+                                width: 300
+                                height: menuColumn.implicitHeight
+                                padding: 0
+                                margins: 12   // kept inside the window: it moves up when the form needs room
+                                onClosed: { newName.text = ""; creating = false }
+                                property bool creating: false
+                                background: Rectangle { radius: 12; color: Theme.background; border.color: Theme.border }
+                                contentItem: Column {
+                                    id: menuColumn
+                                    Label { leftPadding: 16; topPadding: 14; bottomPadding: 8; text: "Save to"; color: Theme.text; font.pixelSize: 16; font.weight: Font.Medium }
+                                    Repeater {
+                                        model: Account.playlists
+                                        delegate: AbstractButton {
+                                            id: entry
+                                            required property var modelData
+                                            width: 300
+                                            height: 40
+                                            hoverEnabled: true
+                                            onClicked: Account.setInPlaylist(modelData.id, !modelData.contains)
+                                            background: Rectangle { color: entry.hovered ? Theme.tint : "transparent" }
+                                            contentItem: Row {
+                                                leftPadding: 16
+                                                spacing: 12
+                                                Rectangle {   // the tick box
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: 18; height: 18; radius: 3
+                                                    color: entry.modelData.contains ? Theme.text : "transparent"
+                                                    border.color: Theme.text
+                                                    border.width: 2
+                                                    Label { anchors.centerIn: parent; visible: entry.modelData.contains; text: "✓"; color: Theme.background; font.pixelSize: 13; font.weight: Font.Bold }
+                                                }
+                                                Label {
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: 160
+                                                    text: entry.modelData.title
+                                                    color: Theme.text
+                                                    font.pixelSize: 14
+                                                    elide: Text.ElideRight
+                                                }
+                                                Label {   // who can see it, written out (a padlock read as "locked")
+                                                    anchors.verticalCenter: parent.verticalCenter
+                                                    width: 66
+                                                    horizontalAlignment: Text.AlignRight
+                                                    text: ({ PRIVATE: "Private", UNLISTED: "Unlisted", PUBLIC: "Public" })[entry.modelData.privacy] || ""
+                                                    color: Theme.secondary
+                                                    font.pixelSize: 12
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Label {   // a change YouTube refused
+                                        visible: Account.actionError.length > 0
+                                        width: 300
+                                        leftPadding: 16; rightPadding: 16; bottomPadding: 10
+                                        text: "Not changed: " + Account.actionError
+                                        color: Theme.secondary
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                    }
+                                    Rectangle { width: 300; height: 1; color: Theme.border }
+                                    Label {   // an account without a YouTube channel: YouTube refuses new playlists
+                                        visible: !Account.hasChannel
+                                        width: 300
+                                        padding: 16
+                                        text: "New playlists need a YouTube channel on this account. One can be made on youtube.com."
+                                        color: Theme.secondary
+                                        font.pixelSize: 12
+                                        wrapMode: Text.Wrap
+                                    }
+                                    AbstractButton {   // "New playlist": a name, then Create (private, with this video in it)
+                                        visible: !listMenu.creating && Account.hasChannel
+                                        width: 300
+                                        height: 44
+                                        hoverEnabled: true
+                                        onClicked: { listMenu.creating = true; newName.forceActiveFocus() }
+                                        background: Rectangle { color: parent.hovered ? Theme.tint : "transparent"; radius: 12 }
+                                        contentItem: Label { leftPadding: 16; text: "＋  New playlist"; color: Theme.text; font.pixelSize: 14; verticalAlignment: Text.AlignVCenter }
+                                    }
+                                    Column {
+                                        visible: listMenu.creating
+                                        padding: 16
+                                        spacing: 10
+                                        TextField {
+                                            id: newName
+                                            width: 268
+                                            placeholderText: "Name"
+                                            maximumLength: 150
+                                            onAccepted: createButton.clicked()
+                                        }
+                                        Label { text: "Private: only you can see it"; color: Theme.secondary; font.pixelSize: 12 }
+                                        Row {
+                                            spacing: 8
+                                            anchors.right: parent.right
+                                            anchors.rightMargin: 16
+                                            Pill { text: "Cancel"; onClicked: { listMenu.creating = false; newName.text = "" } }
+                                            Pill {
+                                                id: createButton
+                                                text: "Create"
+                                                strong: newName.text.trim().length > 0
+                                                enabled: newName.text.trim().length > 0
+                                                onClicked: { Account.createPlaylist(newName.text); listMenu.creating = false; newName.text = "" }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     Rectangle {
-                        visible: root.page.likes.length > 0
+                        visible: root.page.likes.length > 0 && !(Account.signedIn && Account.videoKnown)
                         Layout.preferredHeight: 36
                         Layout.preferredWidth: likesLabel.implicitWidth + 32
                         radius: 18
@@ -386,6 +536,15 @@ Item {
                             font.weight: Font.Medium
                         }
                     }
+                }
+
+                Label {   // a like, subscription or save YouTube refused
+                    Layout.fillWidth: true
+                    visible: Account.actionError.length > 0
+                    text: "Not changed: " + Account.actionError
+                    color: Theme.secondary
+                    font.pixelSize: 12
+                    wrapMode: Text.Wrap
                 }
 
                 // description: short header line and three lines; the whole text when opened
@@ -652,6 +811,35 @@ Item {
                     visible: running
                 }
             }
+        }
+    }
+
+    // A rounded button of the channel row; strong: dark (Subscribe), selected: filled (liked, saved); halves join
+    // like and dislike into one pill.
+    component Pill: AbstractButton {
+        id: pill
+        property bool strong: false
+        property bool selected: false
+        property bool leftHalf: false
+        property bool rightHalf: false
+        height: 36
+        leftPadding: rightHalf ? 12 : 16
+        rightPadding: leftHalf ? 12 : 16
+        hoverEnabled: true
+        background: Rectangle {
+            radius: 18
+            color: pill.strong || pill.selected ? Theme.text : pill.hovered ? Theme.hover : Theme.tint
+            // square off the joined side
+            Rectangle { visible: pill.leftHalf; anchors.right: parent.right; width: 18; height: parent.height; color: parent.color }
+            Rectangle { visible: pill.rightHalf; anchors.left: parent.left; width: 18; height: parent.height; color: parent.color }
+        }
+        contentItem: Label {
+            text: pill.text
+            color: pill.strong || pill.selected ? Theme.background : Theme.text
+            font.pixelSize: 14
+            font.weight: Font.Medium
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
         }
     }
 }

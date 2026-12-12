@@ -44,6 +44,13 @@ QHash<int, QByteArray> VideoList::roleNames() const {
 
 void VideoList::home() { start(0, QString()); }
 void VideoList::subscriptions() { start(4, QString()); }
+void VideoList::history() { start(5, QString()); }
+void VideoList::myPlaylists() { start(6, QString()); }
+void VideoList::myPlaylist(const QString& id) { if (!id.isEmpty()) start(7, id); }
+QString VideoList::playlistTitle(const QString& id) const {
+  for (const Video& v : m_items) if (v.type == 2 && v.playlistId == id) return v.title;
+  return id == QLatin1String("WL") ? QStringLiteral("Watch later") : id == QLatin1String("LL") ? QStringLiteral("Liked videos") : QString();
+}
 void VideoList::search(const QString& query) { const QString q = query.trimmed(); if (!q.isEmpty()) start(1, q); }
 void VideoList::openChip(int index) {
   if (!m_chipList || index < 0 || index >= m_chips.size()) return;
@@ -83,6 +90,7 @@ void VideoList::start(int kind, const QString& query, int chip) {
   std::thread([self, ticket, kind, q, keep, keepChips, from, chip] {
     bt_list* l = nullptr;
     const int rc = kind == 0 ? bt_home(MpvItem::core(), &l) : kind == 4 ? bt_subscriptions(MpvItem::core(), &l) : kind == 1 ? bt_search(MpvItem::core(), q.constData(), &l)
+                 : kind == 5 ? bt_history(MpvItem::core(), &l) : kind == 6 ? bt_my_playlists(MpvItem::core(), &l) : kind == 7 ? bt_my_playlist(MpvItem::core(), q.constData(), &l)
                  : kind == 3 ? bt_list_chip_open(MpvItem::core(), from, chip, &l) : bt_list_more(MpvItem::core(), from, &l);
     const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
     std::shared_ptr<void> owner(l, [](void* p) { bt_list_free((bt_list*)p); });

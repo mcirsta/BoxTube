@@ -34,6 +34,7 @@ struct bt_core {
   Http http;
   std::string httpBody;
   std::string accName, accHandle, accPhoto;   // bt_account_info
+  int accChannel = 0;
   void log(const std::string& s) { if (cfg.log) cfg.log(cfg.log_user, s.c_str()); }
 };
 static bt_core* g_core = nullptr;
@@ -128,6 +129,8 @@ struct Runtime {
   void destroy() { delete e; e = nullptr; }
 };
 static bool useAccount(bt_core* c, Runtime& rt);   // the signed-in account, if any (below)
+static std::string accountFile(bt_core* c);
+static std::string jsonField(const std::string& json, const std::string& key);
 extern "C" int bt_signed_in(bt_core* c);
 
 static const std::vector<std::string> CORE_JS = {"harness/js/shim.js", "harness/js/driver.js"};
@@ -305,6 +308,7 @@ struct bt_video {
   std::string clientKey, visitor;   // for a PO token made on demand (bt_fetch)
   std::string pot;                  // token attached to the URLs ("" = none)
   std::string reportPlayback, reportWatchtime, cookie, cpn;   // viewing reports
+  std::string auth;                 // "Bearer <token>" when resolved signed in: the reports then go to the account's history
   const std::string* field(const char* k) const { for (auto& p : fields) if (p.first == k) return &p.second; return nullptr; }
 };
 
@@ -408,10 +412,12 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
   if (!c || !video_id || !out) return 1;
   *out = nullptr; t_err.clear();
   std::lock_guard<std::recursive_mutex> lock(c->mu);
-  const std::string clientKey = client && *client ? client : "tv_simply";
   Runtime rt; std::string v;
   if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
-  useAccount(c, rt);
+  // Signed in, videos resolve through the full TV client, the only one YouTube accepts the account from: its viewing
+  // reports then count in the account's history and resume points.
+  const bool signedIn = useAccount(c, rt);
+  const std::string clientKey = client && *client ? client : signedIn ? "tv_samsung" : "tv_simply";
   const std::string sessFile = c->data + "/session-" + clientKey + ".json";
   std::string saved; host_read(sessFile, saved);
   if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + "," + jstr(saved) + ")", v)) { t_err = rt.err; return 1; }
@@ -454,6 +460,11 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
       std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
       vid->resolvedAtMs = plat_now_ms();
       vid->clientKey = clientKey; vid->visitor = visitor; vid->pot = pot;
+      if (signedIn && clientKey == "tv_samsung") {
+        std::string acc; secret_load(accountFile(c), acc);
+        const std::string tok = jsonField(acc, "access_token"), type = jsonField(acc, "token_type");
+        if (!tok.empty()) vid->auth = (type.empty() ? "Bearer" : type) + " " + tok;
+      }
       { static const char* A = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";   // client playback nonce
         std::random_device rd; for (int i = 0; i < 16; i++) vid->cpn += A[rd() % 64]; }
       *out = vid;
@@ -875,7 +886,8 @@ static int runList(bt_core* c, const char* kind, const std::string& arg, bt_list
   *out = nullptr; t_err.clear();
   // The account's own lists, and their next pages ("tv:<token>"), come from the full TV client (tv.js): the
   // subscriptions feed, and the home page while signed in.
-  const bool tv = !strcmp(kind, "subscriptions") || (!strcmp(kind, "home") && bt_signed_in(c)) || (!strcmp(kind, "more") && arg.compare(0, 3, "tv:") == 0);
+  const bool tv = !strcmp(kind, "subscriptions") || !strcmp(kind, "history") || !strcmp(kind, "playlists") || !strcmp(kind, "playlist") ||
+                  (!strcmp(kind, "home") && bt_signed_in(c)) || (!strcmp(kind, "more") && arg.compare(0, 3, "tv:") == 0);
   const std::string fn = tv ? "bt_tv" : c->cfg.lists == 1 ? "bt_list" : "bt_web";
   std::string v;
   if (!runPage(c, fn + "(" + jstr(kind) + "," + jstr(tv && arg.compare(0, 3, "tv:") == 0 ? arg.substr(3) : arg) + ",$SAVED)", v)) return 1;
@@ -904,6 +916,51 @@ int bt_home(bt_core* c, bt_list** out) { return runList(c, "home", "", out); }
 int bt_subscriptions(bt_core* c, bt_list** out) {
   if (c && !bt_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
   return runList(c, "subscriptions", "", out);
+}
+int bt_history(bt_core* c, bt_list** out) {
+  if (c && !bt_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
+  return runList(c, "history", "", out);
+}
+int bt_my_playlists(bt_core* c, bt_list** out) {
+  if (c && !bt_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
+  return runList(c, "playlists", "", out);
+}
+int bt_my_playlist(bt_core* c, const char* playlist_id, bt_list** out) {
+  if (c && !bt_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
+  return runList(c, "playlist", playlist_id ? playlist_id : "", out);
+}
+int bt_video_account(bt_core* c, const char* video_id, int* like, int* subscribed) {
+  if (like) *like = 0;
+  if (subscribed) *subscribed = 0;
+  if (!c || !video_id) return 1;
+  t_err.clear();
+  if (!bt_signed_in(c)) { t_err = "not signed in"; return 1; }
+  std::string v;
+  if (!runPage(c, "bt_tv_state(" + jstr(video_id) + ",$SAVED)", v)) return 1;
+  const std::vector<std::string> p = split(v, '\t');
+  if (like && p.size() > 0) *like = atoi(p[0].c_str());
+  if (subscribed && p.size() > 1) *subscribed = atoi(p[1].c_str());
+  return 0;
+}
+static char* dupText(const std::string& s) { char* p = (char*)malloc(s.size() + 1); if (p) { memcpy(p, s.data(), s.size()); p[s.size()] = 0; } return p; }
+int bt_video_playlists(bt_core* c, const char* video_id, char** text) {
+  if (!c || !video_id || !text) return 1;
+  *text = nullptr; t_err.clear();
+  if (!bt_signed_in(c)) { t_err = "not signed in"; return 1; }
+  std::string v;
+  if (!runPage(c, "bt_tv_saves(" + jstr(video_id) + ",$SAVED)", v)) return 1;
+  *text = dupText(v);
+  return *text ? 0 : 1;
+}
+int bt_account_act(bt_core* c, const char* action, const char* id, const char* extra, char** result) {
+  if (result) *result = nullptr;
+  if (!c || !action || !id) return 1;
+  t_err.clear();
+  if (!bt_signed_in(c)) { t_err = "not signed in"; return 1; }
+  std::string v;
+  if (!runPage(c, "bt_tv_act(" + jstr(action) + "," + jstr(id) + "," + jstr(extra ? extra : "") + ",$SAVED)", v)) return 1;
+  if (result) *result = dupText(v);
+  return 0;
 }
 int bt_list_count(const bt_list* l) { return l ? (int)l->items.size() : 0; }
 const bt_item* bt_list_item(const bt_list* l, int i) { return l && i >= 0 && i < (int)l->items.size() ? &l->items[i].it : nullptr; }
@@ -1047,6 +1104,7 @@ static int report(bt_core* c, const bt_video* v, const std::string& base, const 
   if (base.empty()) { t_err = "no report address for this video"; return 1; }
   HttpRequest rq; rq.url = base + (base.find('?') == std::string::npos ? "?" : "&") + "ver=2&cpn=" + v->cpn + params; rq.timeoutSec = 30;
   rq.headers = {"user-agent: " + std::string(bt_video_field(v, "user_agent")), "cookie: " + v->cookie};
+  if (!v->auth.empty()) rq.headers.push_back("authorization: " + v->auth);
   static thread_local Http http;
   if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
   HttpResponse rs;
@@ -1101,7 +1159,7 @@ int bt_signin_poll(bt_core* c, bt_signin* s) {
   if (state != "done" || a == std::string::npos) { t_err = "unexpected sign-in answer"; return 1; }
   std::string acc = v.substr(a + 10); acc.pop_back();   // the object after "account": up to the closing brace of the answer
   if (!secret_save(accountFile(c), acc)) { t_err = "could not save the account"; return 1; }
-  c->accName.clear(); c->accHandle.clear(); c->accPhoto.clear();
+  c->accName.clear(); c->accHandle.clear(); c->accPhoto.clear(); c->accChannel = 0;
   return 0;
 }
 void bt_signin_free(bt_signin* s) { delete s; }
@@ -1117,11 +1175,13 @@ int bt_account_info(bt_core* c, const char** name, const char** handle, const ch
   if (!rt.run("bt_account_info()", v)) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
   const std::vector<std::string> p = split(v, '\t');
   c->accName = p.size() > 0 ? p[0] : ""; c->accHandle = p.size() > 1 ? p[1] : ""; c->accPhoto = p.size() > 2 ? p[2] : "";
+  c->accChannel = p.size() > 3 && p[3] == "1" ? 1 : 0;
   if (name) *name = c->accName.c_str();
   if (handle) *handle = c->accHandle.c_str();
   if (photo) *photo = c->accPhoto.c_str();
   return 0;
 }
+int bt_account_has_channel(bt_core* c) { return c ? c->accChannel : 0; }
 int bt_signout(bt_core* c) {
   if (!c) return 1;
   t_err.clear();
@@ -1130,7 +1190,7 @@ int bt_signout(bt_core* c) {
   if (!runAccountJs(c, "bt_signout(" + jstr(acc) + ")", v)) c->log("sign-out: " + t_err + " (the token stays valid until it is removed at myaccount.google.com)");
   else if (!v.empty()) c->log("sign-out: " + v + " (the token stays valid until it is removed at myaccount.google.com)");
   t_err.clear();
-  c->accName.clear(); c->accHandle.clear(); c->accPhoto.clear();
+  c->accName.clear(); c->accHandle.clear(); c->accPhoto.clear(); c->accChannel = 0;
   if (!secret_remove(accountFile(c))) { t_err = "could not remove the account file"; return 1; }
   return 0;
 }

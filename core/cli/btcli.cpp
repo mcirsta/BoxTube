@@ -19,7 +19,7 @@ static double nowMs() { return std::chrono::duration<double, std::milli>(std::ch
 static int sink(void* u, const unsigned char* p, size_t n) { return u && fwrite(p, 1, n, (FILE*)u) != n ? 1 : 0; }
 
 int main(int argc, char** argv) {
-  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId> [--list <playlistId> [--index N]] | channel <channelId> [--tab N] | playlist <playlistId> | comments <videoId> [--replies N] | subscriptions | signin | account | signout   [--tv] [--pages N] [--chip N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
+  if (argc < 2) { fputs("usage: btcli <videoId> | search <query> | home | watch <videoId> [--list <playlistId> [--index N]] | channel <channelId> [--tab N] | playlist <playlistId> | comments <videoId> [--replies N] | subscriptions | history | myplaylists | myplaylist <id> | state <videoId> | act <action> <id> [extra] | signin | account | signout   [--tv] [--pages N] [--chip N] [--thumb] [--client tv_simply|tv_samsung] [--pot needed|never|always] [--itag N] [--mb N] [--out file] [--root dir] [--data dir] [--ca file.pem] [--quiet]\n", stderr); return 2; }
   const std::string root = arg(argc, argv, "--root", "."), data = arg(argc, argv, "--data", "build/btdata");
   bt_config cfg{};
   cfg.root_dir = root.c_str(); cfg.data_dir = data.c_str(); cfg.ca_file = arg(argc, argv, "--ca", nullptr);
@@ -82,7 +82,20 @@ int main(int argc, char** argv) {
     bt_list_free(l); bt_page_free(page); bt_close(core);
     return 0;
   }
-  if (!strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "subscriptions") || !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel") || !strcmp(argv[1], "playlist")) {
+  if (!strcmp(argv[1], "state") || !strcmp(argv[1], "act")) {   // the account's like/subscription for a video; an action
+    if (argc < (argv[1][0] == 's' ? 3 : 4)) { fputs("state <videoId> | act <action> <id> [extra]\n", stderr); bt_close(core); return 2; }
+    int like = 0, sub = 0; char* text = nullptr;
+    const int rc = argv[1][0] == 's' ? bt_video_account(core, argv[2], &like, &sub) || bt_video_playlists(core, argv[2], &text)
+                 : bt_account_act(core, argv[2], argv[3], argc > 4 && argv[4][0] != '-' ? argv[4] : nullptr, &text);
+    if (rc) fprintf(stderr, "failed: %s\n", bt_last_error(core));
+    else if (argv[1][0] == 's') printf("like %d  subscribed %d\nplaylists:\n%s\n", like, sub, text ? text : "");
+    else printf("done%s%s\n", text && *text ? ": " : "", text ? text : "");
+    bt_free(text);
+    bt_close(core);
+    return rc;
+  }
+  const bool mine = !strcmp(argv[1], "history") || !strcmp(argv[1], "myplaylists") || !strcmp(argv[1], "myplaylist");
+  if (mine || !strcmp(argv[1], "search") || !strcmp(argv[1], "home") || !strcmp(argv[1], "subscriptions") || !strcmp(argv[1], "watch") || !strcmp(argv[1], "channel") || !strcmp(argv[1], "playlist")) {
     // Lists (web client; --tv for tv_simply), --pages N follows next pages, --thumb fetches the first picture.
     auto show = [](const bt_list* l) {
       for (int i = 0; i < bt_list_count(l); i++) {
@@ -125,7 +138,9 @@ int main(int argc, char** argv) {
       l = bt_page_related(page);
       printf("%s: %d\n", playlist ? "videos" : channel ? "items" : "related", bt_list_count(l));
     } else {
-      if (search ? bt_search(core, argv[2], &own) : !strcmp(argv[1], "subscriptions") ? bt_subscriptions(core, &own) : bt_home(core, &own)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+      const char* k1 = argv[1];
+      if (search ? bt_search(core, argv[2], &own) : !strcmp(k1, "subscriptions") ? bt_subscriptions(core, &own) : !strcmp(k1, "history") ? bt_history(core, &own)
+          : !strcmp(k1, "myplaylists") ? bt_my_playlists(core, &own) : !strcmp(k1, "myplaylist") ? bt_my_playlist(core, argc > 2 ? argv[2] : "", &own) : bt_home(core, &own)) { fprintf(stderr, "list failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
       l = own;
       printf("%d videos in %.0f ms\n", bt_list_count(l), nowMs() - t0);
       const int chip = atoi(arg(argc, argv, "--chip", "-1"));
@@ -179,6 +194,10 @@ int main(int argc, char** argv) {
     printf("  %4d  %-11s %-16s %-8s %9lld bps %11lld bytes\n", f->itag, f->mime, f->codecs, f->height ? f->quality : "audio", f->bitrate, f->content_length);
     if (f->audio_track) printf("        track %s %s (%s)\n", f->audio_track == 1 ? "original" : f->audio_track == 2 ? "default " : "dub     ", f->audio_language, f->audio_track_name);
     if (wantItag ? f->itag == wantItag : (!strncmp(f->codecs, "avc1", 4) && f->height <= 720 && f->content_length > 0 && (!pick || f->content_length > pick->content_length))) pick = f;
+  }
+  if (flag(argc, argv, "--report")) {   // viewing reports as the app sends them: started, then watched 0-30 s and stopped
+    const int a1 = bt_report_start(core, v), a2 = a1 ? 1 : bt_report_watched(core, v, 0, 30, 30, 1, 1);
+    printf("reports  %s\n", a1 || a2 ? bt_last_error(core) : "sent (started; watched 0-30 s)");
   }
   const double mb = atof(arg(argc, argv, "--mb", "0"));
   int rc = 0;

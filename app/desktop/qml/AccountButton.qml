@@ -4,10 +4,11 @@ import QtQuick.Layouts
 import BoxTube
 
 // Right end of the header. Logged out: "Sign in", which opens the code panel. Signed in: the account's picture,
-// with a menu (name, Subscriptions, Sign out).
+// with a menu (name, Subscriptions, History, Watch later, Liked videos, Playlists, Sign out).
 Item {
     id: root
     signal openSubscriptions()
+    signal openMine(string kind, string id, string title)   // history, playlists, a playlist (Watch later, Liked videos)
     implicitWidth: Account.signedIn ? avatarButton.width : signInButton.implicitWidth
     implicitHeight: 40
 
@@ -71,7 +72,8 @@ Item {
                 }
                 Rectangle { width: parent.width; height: 1; color: Theme.border }
                 Repeater {
-                    model: [ { label: "Subscriptions", act: "subs" }, { label: "Sign out", act: "out" } ]
+                    model: [ { label: "Subscriptions", act: "subs" }, { label: "History", act: "history" }, { label: "Watch later", act: "WL" },
+                             { label: "Liked videos", act: "LL" }, { label: "Playlists", act: "playlists" }, { label: "Sign out", act: "out" } ]
                     delegate: AbstractButton {
                         id: item
                         required property var modelData
@@ -80,7 +82,10 @@ Item {
                         hoverEnabled: true
                         onClicked: {
                             menu.close()
-                            if (modelData.act === "subs") root.openSubscriptions()
+                            const a = modelData.act
+                            if (a === "subs") root.openSubscriptions()
+                            else if (a === "history" || a === "playlists") root.openMine(a, "", "")
+                            else if (a === "WL" || a === "LL") root.openMine("playlist", a, modelData.label)
                             else Account.signOut()
                         }
                         background: Rectangle { color: item.hovered ? Theme.tint : "transparent" }

@@ -4,13 +4,16 @@ import QtQuick.Layouts
 import BoxTube
 
 // youtube.com's pages in a native window: home, search results, watch, channel, playlist and Shorts pages. Lists come
-// from the web client, logged out; signed in (opt-in, AccountButton), the home page and the Subscriptions page are
-// the account's own, from the TV client.
+// from the web client, logged out; signed in (opt-in, AccountButton), the home page and the account's lists
+// (Subscriptions, History, Watch later, Liked videos, Playlists: the "subscriptions" page) come from the TV client.
 ApplicationWindow {
     id: window
     property string initialLink
     property string page: "home"   // home | search | watch | channel | playlist | shorts | subscriptions
     property var history: []
+    property string mineKind: "subscriptions"   // the account's list shown: subscriptions | history | playlists | playlist
+    property string mineId                      // the playlist's id (playlist)
+    property string mineTitle: "Latest"
     width: 1400
     height: 900
     visible: true
@@ -18,7 +21,7 @@ ApplicationWindow {
     title: page === "watch" && watchPage.title ? watchPage.title + " - BoxTube"
          : page === "channel" && channelPage.title ? channelPage.title + " - BoxTube"
          : page === "playlist" && playlistPage.title ? playlistPage.title + " - BoxTube"
-         : page === "subscriptions" ? "Subscriptions - BoxTube" : "BoxTube"
+         : page === "subscriptions" ? (mineKind === "subscriptions" ? "Subscriptions" : mineTitle) + " - BoxTube" : "BoxTube"
 
     function leave() {   // players stop when their page is left
         if (page === "watch") watchView.player.stop()
@@ -34,7 +37,14 @@ ApplicationWindow {
         if (history.length === 0) return
         leave()
         if (page === "watch") watchPage.clear()
-        page = history.pop()
+        const to = history.pop()
+        if (to.startsWith("subscriptions:")) {   // an earlier list of the account's (Playlists before one of them)
+            const p = JSON.parse(to.slice(14))
+            page = "subscriptions"
+            loadMine(p.kind, p.id, p.title)
+            return
+        }
+        page = to
         if (page === "watch" && watchPage.videoId) watchView.player.open(watchPage.videoId)   // the player stopped on leaving
         if (page === "shorts") shortsView.play()
     }
@@ -85,16 +95,28 @@ ApplicationWindow {
         grid.contentY = 0
         homeList.home()
     }
-    function openSubscriptions() {
+    function openSubscriptions() { openMine("subscriptions", "", "") }
+    function openMine(kind, id, title) {
         if (!Account.signedIn) return
-        show("subscriptions")
+        if (page === "subscriptions") {
+            if (kind === mineKind && id === mineId) return
+            history.push("subscriptions:" + JSON.stringify({ kind: mineKind, id: mineId, title: mineTitle }))
+        } else show("subscriptions")
+        loadMine(kind, id, title)
+    }
+    function loadMine(kind, id, title) {
+        mineKind = kind; mineId = id || ""
+        mineTitle = kind === "subscriptions" ? "Latest" : kind === "history" ? "History" : kind === "playlists" ? "Playlists" : (title || "Playlist")
         subsFlick.contentY = 0
-        subsList.subscriptions()
+        if (kind === "history") subsList.history()
+        else if (kind === "playlists") subsList.myPlaylists()
+        else if (kind === "playlist") subsList.myPlaylist(id)
+        else subsList.subscriptions()
     }
     Connections {   // signed in or out: the home page becomes the account's, or the logged-out one again
         target: Account
         function onAccountChanged() {
-            if (!Account.signedIn && page === "subscriptions") { page = "home"; history = [] }
+            if (!Account.signedIn && (page === "subscriptions" || history.some(h => h.startsWith("subscriptions")))) { page = "home"; history = [] }
             subsList.clear()
             grid.contentY = 0
             homeList.home()
@@ -177,12 +199,13 @@ ApplicationWindow {
                 rightPadding: 14
                 hoverEnabled: true
                 onClicked: openSubscriptions()
-                background: Rectangle { radius: 18; color: window.page === "subscriptions" ? Theme.tint : subsButton.hovered ? Theme.hover : "transparent" }
+                background: Rectangle { radius: 18; color: window.page === "subscriptions" && window.mineKind === "subscriptions" ? Theme.tint : subsButton.hovered ? Theme.hover : "transparent" }
                 contentItem: Label { text: "Subscriptions"; color: Theme.text; font.pixelSize: 14; font.weight: Font.Medium; verticalAlignment: Text.AlignVCenter }
             }
             AccountButton {
                 Layout.preferredWidth: Math.max(implicitWidth, 32)
                 onOpenSubscriptions: window.openSubscriptions()
+                onOpenMine: (kind, id, title) => window.openMine(kind, id, title)
             }
         }
     }
@@ -357,7 +380,7 @@ ApplicationWindow {
             onOpenChannel: id => window.openChannel(id)
         }
 
-        // ---- subscriptions: the account's feed, newest first, as a grid
+        // ---- the account's lists: its subscriptions feed (newest first), history, playlists, one playlist, as a grid
         Item {
             Flickable {
                 id: subsFlick
@@ -371,7 +394,7 @@ ApplicationWindow {
                 Label {
                     x: 24
                     y: 20
-                    text: "Latest"
+                    text: window.mineTitle
                     color: Theme.text
                     font.pixelSize: 20
                     font.weight: Font.Bold
@@ -384,7 +407,8 @@ ApplicationWindow {
                     list: subsList
                     onOpen: (id, list, index) => window.openIn(id, list, index)
                     onOpenChannel: id => window.openChannel(id)
-                    onOpenPlaylist: id => window.openPlaylist(id)
+                    // the account's playlists can be private: they open here, from the TV client, not as a web page
+                    onOpenPlaylist: id => window.mineKind === "playlists" ? window.openMine("playlist", id, subsList.playlistTitle(id)) : window.openPlaylist(id)
                     onOpenShorts: (ids, at) => window.openShorts(ids, at)
                 }
                 BusyIndicator {
@@ -394,10 +418,10 @@ ApplicationWindow {
                 }
             }
             BusyIndicator { anchors.centerIn: parent; running: subsList.busy && subsList.count === 0 }
-            Label {
+            Label {   // the reason, or the list's own message ("No videos in this playlist yet")
                 anchors.centerIn: parent
-                visible: !subsList.busy && subsList.count === 0 && subsList.error.length > 0
-                text: subsList.error
+                visible: !subsList.busy && subsList.count === 0 && (subsList.error.length > 0 || subsList.message.length > 0)
+                text: subsList.error || subsList.message.split("\n")[0]
                 color: Theme.secondary
             }
         }

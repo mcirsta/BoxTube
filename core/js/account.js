@@ -6,7 +6,7 @@
 //   bt_signin_poll(pending)    -> JSON {state: "pending" | "slow_down" | "done" | "denied" | "expired", account}
 //   bt_use_account(account)    -> the account JSON (refreshed when its access token is close to expiry), and from now
 //                                 on requests to YouTube's API carry it
-//   bt_account_info()          -> "name\thandle\tphoto" of the signed-in account
+//   bt_account_info()          -> "name\thandle\tphoto\thasChannel (1/0)" of the signed-in account
 //   bt_signout(account)        -> revokes the account's refresh token at Google ("" when done)
 (function (g) {
   var UA_TV = "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)";
@@ -78,16 +78,17 @@
       "content-type": "application/json", "user-agent": UA_TV, "x-youtube-client-name": "7", "x-youtube-client-version": C.clientVersion },
       JSON.stringify({ context: { client: { clientName: C.clientName, clientVersion: C.clientVersion, hl: "en" } } }));
     if (r.status !== 200) throw new Error("accounts_list HTTP " + r.status);
-    var found = null;
+    var found = null, body = r.body;
     (function walk(o) {
       if (found || !o || typeof o !== "object") return;
       if (o.accountItem || o.accountItemRenderer) { found = o.accountItem || o.accountItemRenderer; return; }
       for (var k in o) walk(o[k]);
     })(JSON.parse(r.body));
     function text(t) { if (!t) return ""; if (t.simpleText != null) return t.simpleText; var s = "", i; for (i = 0; t.runs && i < t.runs.length; i++) s += t.runs[i].text; return s; }
-    if (!found) return "\t\t";
+    var channel = /"hasChannel":true/.test(body) ? 1 : 0;   // without a channel YouTube refuses to create playlists
+    if (!found) return "\t\t\t" + channel;
     var photos = (found.accountPhoto && found.accountPhoto.thumbnails) || [];
-    return [g.__bt.clean(text(found.accountName)), g.__bt.clean(text(found.channelHandle) || text(found.accountByline)), photos.length ? photos[photos.length - 1].url : ""].join("\t");
+    return [g.__bt.clean(text(found.accountName)), g.__bt.clean(text(found.channelHandle) || text(found.accountByline)), photos.length ? photos[photos.length - 1].url : "", channel].join("\t");
   };
 
   g.bt_signout = function (accountJson) {

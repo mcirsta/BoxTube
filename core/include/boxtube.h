@@ -128,6 +128,23 @@ int bt_search(bt_core* c, const char* query, bt_list** out);   /* 0 on success *
 int bt_home(bt_core* c, bt_list** out);
 /* The signed-in account's subscriptions feed (newest videos of the channels it follows); fails when logged out. */
 int bt_subscriptions(bt_core* c, bt_list** out);
+/* More of the signed-in account's own (all fail when logged out): its watch history; its playlists (Watch later, Liked
+   videos and its own, as playlist items); the videos of one of them ("WL", "LL" or an id from bt_my_playlists; an
+   empty one has bt_list_message). */
+int bt_history(bt_core* c, bt_list** out);
+int bt_my_playlists(bt_core* c, bt_list** out);
+int bt_my_playlist(bt_core* c, const char* playlist_id, bt_list** out);
+/* The account's like for a video (1 liked, -1 disliked, 0 neither) and whether it follows the video's channel. */
+int bt_video_account(bt_core* c, const char* video_id, int* like, int* subscribed);
+/* The playlists a video can be saved to (Watch later and the account's own): text, one line each,
+   "playlistId\ttitle\tcontains (1/0)\tprivacy"; free with bt_free. */
+int bt_video_playlists(bt_core* c, const char* video_id, char** text);
+/* Acts on the account: "like", "dislike", "removelike", "watchlater_add", "watchlater_remove" (id: a video);
+   "playlist_add", "playlist_remove" (id: a video, extra: the playlist); "subscribe", "unsubscribe" (id: a channel,
+   UC...); "playlist_create" (id: its title, extra: a video to put in it or NULL; private; result: its id);
+   "playlist_delete" (id: one of the account's own playlists, PL...). result
+   (may be NULL): what the action answers, "" for most; free with bt_free. */
+int bt_account_act(bt_core* c, const char* action, const char* id, const char* extra, char** result);
 int bt_list_count(const bt_list* l);
 /* The page's own message when it has no videos ("Try searching to get started\nStart watching videos ..."), else "". */
 const char* bt_list_message(const bt_list* l);
@@ -221,6 +238,9 @@ int bt_signed_in(bt_core* c);
 int bt_account_info(bt_core* c, const char** name, const char** handle, const char** photo);
 /* Revokes the account's token at Google and deletes the saved account; later calls are logged out again. */
 int bt_signout(bt_core* c);
+/* Whether the account has a YouTube channel (known after bt_account_info): without one, YouTube refuses to create
+   playlists. */
+int bt_account_has_channel(bt_core* c);
 
 #ifdef __cplusplus
 }
