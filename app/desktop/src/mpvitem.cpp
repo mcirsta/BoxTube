@@ -85,6 +85,9 @@ void onWakeup(void* item) { QMetaObject::invokeMethod((MpvItem*)item, "onMpvEven
 
 }  // namespace
 
+// Everything sent to mpv from the GUI thread is asynchronous: the synchronous calls wait while mpv opens a video.
+static void setString(mpv_handle* h, const char* name, const char* value) { mpv_set_property_async(h, 0, name, MPV_FORMAT_STRING, &value); }
+
 MpvItem::MpvItem(QQuickItem* parent) : QQuickItem(parent) {
   setFlag(ItemHasContents);
   QScreen* sc = QGuiApplication::primaryScreen();
@@ -107,6 +110,14 @@ MpvItem::MpvItem(QQuickItem* parent) : QQuickItem(parent) {
   mpv_observe_property(m_mpv, 0, "mute", MPV_FORMAT_FLAG);
   mpv_observe_property(m_mpv, 0, "hwdec-current", MPV_FORMAT_STRING);
   mpv_observe_property(m_mpv, 0, "eof-reached", MPV_FORMAT_FLAG);   // keep-open: the end pauses here instead of ending the file
+  mpv_observe_property(m_mpv, 0, "paused-for-cache", MPV_FORMAT_FLAG);
+  mpv_observe_property(m_mpv, 0, "demuxer-cache-duration", MPV_FORMAT_DOUBLE);
+  mpv_observe_property(m_mpv, 0, "frame-drop-count", MPV_FORMAT_INT64);
+  mpv_observe_property(m_mpv, 0, "decoder-frame-drop-count", MPV_FORMAT_INT64);
+  if (qEnvironmentVariableIsSet("BOXTUBE_ABR_LOG")) {
+    mpv_observe_property(m_mpv, 0, "vo-delayed-frame-count", MPV_FORMAT_INT64);
+    mpv_observe_property(m_mpv, 0, "mistimed-frame-count", MPV_FORMAT_INT64);
+  }
   mpv_set_wakeup_callback(m_mpv, onWakeup, this);
   m_net = std::make_shared<NetStats>();
   connect(&m_abrTimer, &QTimer::timeout, this, &MpvItem::onAbrTick);
@@ -231,12 +242,12 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
   if (af) qInfo("audio: itag %d %s %lld bps%s%s", af->itag, af->codecs, af->bitrate, af->audio_track ? ", track " : "", af->audio_track ? af->audio_track_name : "");
   const QByteArray base = "bt://" + QByteArray::number(p->seq);
   if (af) mpv_set_option_string(m_mpv, "audio-files", (base + "/a").constData());
-  else { const char* clr[] = {"change-list", "audio-files", "clr", "", nullptr}; mpv_command(m_mpv, clr); }   // "" would be one empty file
+  else { const char* clr[] = {"change-list", "audio-files", "clr", "", nullptr}; mpv_command_async(m_mpv, 0, clr); }   // "" would be one empty file
   mpv_set_option_string(m_mpv, "start", start > 0 && !p->live ? QByteArray::number(start, 'f', 3).constData() : "none");
   const QByteArray url = base + (p->live ? "/live" : "/v");
   const char* cmd[] = {"loadfile", url.constData(), "replace", nullptr};
-  mpv_command(m_mpv, cmd);
-  if (!same) mpv_set_property_string(m_mpv, "pause", "no");
+  mpv_command_async(m_mpv, 0, cmd);
+  if (!same) setString(m_mpv, "pause", "no");
   setStatus(tr("Loading"));
   readTracks();
   if (!same && m_subOn) {   // subtitles were on: again, in the language chosen, when this video has it
@@ -373,14 +384,10 @@ void MpvItem::onAbrTick() {
   if (!p || p->live || p->rung < 0) { if (!m_netInfo.isEmpty()) { m_netInfo.clear(); updateStreamInfo(); } return; }
   Abr::Sample s;
   s.nowMs = double(QDateTime::currentMSecsSinceEpoch());
-  int flag = 0;
-  if (mpv_get_property(m_mpv, "paused-for-cache", MPV_FORMAT_FLAG, &flag) >= 0) s.stalled = flag;
-  double buf = 0;
-  mpv_get_property(m_mpv, "demuxer-cache-duration", MPV_FORMAT_DOUBLE, &buf);
+  s.stalled = m_cacheStalled;
+  const double buf = m_cacheSec;
   s.bufferSec = buf;
-  int64_t d1 = 0, d2 = 0;
-  mpv_get_property(m_mpv, "frame-drop-count", MPV_FORMAT_INT64, &d1);
-  mpv_get_property(m_mpv, "decoder-frame-drop-count", MPV_FORMAT_INT64, &d2);
+  const int64_t d1 = m_dropVo, d2 = m_dropDec;
   s.dropped = d1 + d2;
   const Rung& cr = p->ladder[p->rung];
   if (m_lastPos >= 0 && m_position > m_lastPos && m_position - m_lastPos < 3) m_framesDue += (m_position - m_lastPos) * cr.fps;
@@ -391,9 +398,7 @@ void MpvItem::onAbrTick() {
   s.playing = autoQuality && m_fileLoaded && !m_paused && !m_eof;   // chosen in the menu: measure only
   static const bool logAbr = qEnvironmentVariableIsSet("BOXTUBE_ABR_LOG");   // each second's measurements, for tuning
   if (logAbr) {
-    int64_t delayed = 0, mistimed = 0;
-    mpv_get_property(m_mpv, "vo-delayed-frame-count", MPV_FORMAT_INT64, &delayed);
-    mpv_get_property(m_mpv, "mistimed-frame-count", MPV_FORMAT_INT64, &mistimed);
+    const int64_t delayed = m_delayed, mistimed = m_mistimed;
     qInfo("abr: pos %.1f buf %.1f stalled %d net %lld B %lld ms est %.1f Mbps; dropped vo %lld dec %lld delayed %lld mistimed %lld due %.0f",
           m_position, buf, int(s.stalled), s.netBytes, s.netMs, m_abr.estimate() / 1e6, (long long)d1, (long long)d2, (long long)delayed, (long long)mistimed, m_framesDue);
   }
@@ -424,9 +429,9 @@ void MpvItem::setSubtitle(int index) {
   { std::lock_guard<std::mutex> lk(m_lock); p = m_current; }
   const int ticket = ++m_subTicket;
   m_subText.clear();
-  mpv_set_property_string(m_mpv, "sid", "no");
+  setString(m_mpv, "sid", "no");
   const char* clr[] = {"sub-remove", nullptr};
-  mpv_command(m_mpv, clr);
+  mpv_command_async(m_mpv, 0, clr);
   if (!p || index < 0 || index >= bt_video_caption_count(p->video)) { m_subIndex = -1; m_subOn = false; emit tracksChanged(); return; }
   m_subIndex = index; m_subOn = true;
   m_subLang = QString::fromUtf8(bt_video_caption(p->video, index)->language);
@@ -451,7 +456,7 @@ void MpvItem::addSubtitle() {
   if (m_subText.isEmpty()) return;
   const QByteArray src = "memory://" + m_subText;
   const char* cmd[] = {"sub-add", src.constData(), "select", nullptr};
-  mpv_command(m_mpv, cmd);
+  mpv_command_async(m_mpv, 0, cmd);
 }
 
 void MpvItem::setSubtitleLift(double f) {
@@ -459,7 +464,7 @@ void MpvItem::setSubtitleLift(double f) {
   m_subLift = f;
   // sub-margin-y counts in a 720-line frame; mpv keeps its own 22 at the bottom
   const QByteArray m = QByteArray::number(22 + int(f * 720));
-  mpv_set_property_string(m_mpv, "sub-margin-y", m.constData());
+  setString(m_mpv, "sub-margin-y", m.constData());
   emit speedChanged();
 }
 
@@ -503,7 +508,7 @@ void MpvItem::stop() {
   reportStretch(false, true);
   m_report = Report();
   const char* cmd[] = {"stop", nullptr};
-  mpv_command(m_mpv, cmd);
+  mpv_command_async(m_mpv, 0, cmd);
   { std::lock_guard<std::mutex> lk(m_lock); m_current.reset(); }
   m_title.clear(); m_channel.clear(); emit titleChanged();
   m_streamBase.clear(); m_decoder.clear(); m_live = false; updateStreamInfo();
@@ -526,7 +531,7 @@ bool MpvItem::isLink(const QString& text) const {
 void MpvItem::setLoop(bool on) {
   if (on == m_loop) return;
   m_loop = on;
-  mpv_set_property_string(m_mpv, "loop-file", on ? "inf" : "no");
+  setString(m_mpv, "loop-file", on ? "inf" : "no");
   emit loopChanged();
 }
 
@@ -616,6 +621,12 @@ void MpvItem::onMpvEvents() {
           m_decoder = d.isEmpty() || d == "no" ? QStringLiteral("software decoding") : QStringLiteral("hardware decoding");
           updateStreamInfo();
         }
+        else if (!strcmp(pr->name, "paused-for-cache")) m_cacheStalled = has && *(int*)pr->data;
+        else if (!strcmp(pr->name, "demuxer-cache-duration")) m_cacheSec = has ? *(double*)pr->data : 0;
+        else if (!strcmp(pr->name, "frame-drop-count")) m_dropVo = has ? *(int64_t*)pr->data : 0;
+        else if (!strcmp(pr->name, "decoder-frame-drop-count")) m_dropDec = has ? *(int64_t*)pr->data : 0;
+        else if (!strcmp(pr->name, "vo-delayed-frame-count")) m_delayed = has ? *(int64_t*)pr->data : 0;
+        else if (!strcmp(pr->name, "mistimed-frame-count")) m_mistimed = has ? *(int64_t*)pr->data : 0;
         else if (!strcmp(pr->name, "eof-reached")) {
           const bool eof = has && *(int*)pr->data;
           if (eof && !m_eof && m_current) { reportStretch(false, true); emit ended(); }

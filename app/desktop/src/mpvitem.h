@@ -151,6 +151,11 @@ class MpvItem : public QQuickItem {
   Abr m_abr;
   QTimer m_abrTimer;
   std::shared_ptr<NetStats> m_net;
+  // Adaptive quality's measurements, as mpv reports them (observed: reading them with mpv_get_property would wait
+  // on the GUI thread while mpv's own thread is busy opening a video, seconds on a slow network).
+  bool m_cacheStalled = false;
+  double m_cacheSec = 0;
+  int64_t m_dropVo = 0, m_dropDec = 0, m_delayed = 0, m_mistimed = 0;
   double m_framesDue = 0, m_lastPos = -1;   // frames that were due since the file loaded (for the drop ratio)
   QString m_netInfo;                        // "Network: 48 Mbps · 34 s buffered" in the stream details
   QString m_title, m_channel, m_status, m_streamInfo;
