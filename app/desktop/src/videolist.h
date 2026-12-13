@@ -361,7 +361,7 @@ class WatchPage : public QObject {
   bool m_busy = false;
 };
 
-// Thumbnails and avatars: QML asks for "image://bt/" + encodeURIComponent(url); the core downloads on a worker thread.
+// Thumbnails and avatars: QML asks for "image://bt/" + encodeURIComponent(url); the core downloads them, multiplexed.
 class ThumbnailProvider : public QQuickAsyncImageProvider {
  public:
   QQuickImageResponse* requestImageResponse(const QString& id, const QSize& requestedSize) override;

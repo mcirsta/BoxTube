@@ -102,6 +102,20 @@ static size_t onHeader(char* p, size_t sz, size_t n, void* u) {
   return len;
 }
 
+bool Http::setTrust(void* easy, const std::string& caFile, std::string& err) {
+  CURL* h = (CURL*)easy;
+  if (!caFile.empty()) curl_easy_setopt(h, CURLOPT_CAINFO, caFile.c_str());
+#ifdef _WIN32
+  else {
+    const std::string& roots = trustedRootsPem();
+    if (roots.empty()) { err = "no trusted root certificates (Windows store empty, no bundle and no ca_file)"; return false; }
+    curl_blob b; b.data = (void*)roots.data(); b.len = roots.size(); b.flags = CURL_BLOB_NOCOPY;
+    curl_easy_setopt(h, CURLOPT_CAINFO_BLOB, &b);
+  }
+#endif
+  return true;
+}
+
 bool Http::perform(const HttpRequest& rq, HttpResponse& rs) {
   CURL* h = (CURL*)curl;
   if (!h) { rs.err = "curl_easy_init failed"; return false; }
@@ -115,19 +129,15 @@ bool Http::perform(const HttpRequest& rq, HttpResponse& rs) {
   curl_easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 20L);
   curl_easy_setopt(h, CURLOPT_TIMEOUT, rq.timeoutSec);
   curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
+  // HTTP/2 where the server offers it (ALPN), and answers compressed (brotli, gzip), unpacked here: YouTube's JSON
+  // shrinks about twenty-fold
+  curl_easy_setopt(h, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_2TLS);
+  curl_easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
   curl_easy_setopt(h, CURLOPT_WRITEFUNCTION, onBody);
   curl_easy_setopt(h, CURLOPT_WRITEDATA, &ctx);
   curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, onHeader);
   curl_easy_setopt(h, CURLOPT_HEADERDATA, &ctx);
-  if (!caFile.empty()) curl_easy_setopt(h, CURLOPT_CAINFO, caFile.c_str());
-#ifdef _WIN32
-  else {
-    const std::string& roots = trustedRootsPem();
-    if (roots.empty()) { rs.err = "no trusted root certificates (Windows store empty, no bundle and no ca_file)"; return false; }
-    curl_blob b; b.data = (void*)roots.data(); b.len = roots.size(); b.flags = CURL_BLOB_NOCOPY;
-    curl_easy_setopt(h, CURLOPT_CAINFO_BLOB, &b);
-  }
-#endif
+  if (!setTrust(h, caFile, rs.err)) return false;
   curl_slist* hl = nullptr;
   for (const std::string& x : rq.headers) hl = curl_slist_append(hl, x.c_str());
   hl = curl_slist_append(hl, "Expect:");

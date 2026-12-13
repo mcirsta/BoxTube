@@ -110,7 +110,7 @@ typedef struct bt_item {
   const char* duration;    /* "7:45", "" for live and upcoming */
   const char* views;       /* "11M views", as YouTube words it */
   const char* published;   /* "7 years ago" */
-  const char* thumbnail;   /* 16:9 picture (up to 720 pixels wide on the web lists); fetch with bt_image */
+  const char* thumbnail;   /* 16:9 picture (up to 720 pixels wide on the web lists); fetch with bt_image_start */
   int length_seconds;      /* 0 if unknown or live */
   int live;                /* 0 = recorded, 1 = live now, 2 = upcoming */
   const char* channel_id;  /* "UC...", "" if not given */
@@ -222,6 +222,15 @@ void bt_page_free(bt_page* p);
    yt3.googleusercontent.com only. Any thread.
    Returns 0 on success; *data is freed with bt_free. */
 int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size);
+/* The same without waiting, for a picture shown `width` pixels wide (0: as given): every picture in flight shares one
+   HTTP/2 connection per site, as many at once as the server allows. A video's thumbnail comes as the smallest WebP at
+   least that wide (320x180, 480x360, 640x480 or 1280x720; the two 4:3 sizes have black bars above and below a 16:9
+   picture, cut off by showing it cropped to 16:9), else as given. cb is called once, on the core's network thread (keep it short), with the picture (failed 0; data valid during
+   the call only) or an error text (failed 1); not at all once bt_image_cancel has returned for it. Returns the request's
+   handle, or 0 if it could not start (bt_last_error; cb is not called). */
+typedef void (*bt_image_cb)(void* user, int failed, const unsigned char* data, size_t size, const char* error);
+unsigned long long bt_image_start(bt_core* c, const char* url, int width, bt_image_cb cb, void* user);
+void bt_image_cancel(bt_core* c, unsigned long long handle);
 void bt_free(void* p);
 
 /* Signing in to a YouTube account (opt-in; logged out is the default). The TV app's way: show the code and the

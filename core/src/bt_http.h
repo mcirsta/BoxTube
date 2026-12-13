@@ -28,6 +28,8 @@ class Http {
   static void setBundledRoots(const std::string& pemPath);
   static void globalInit();                                          // mbedTLS threading + curl_global_init, once per process
   bool perform(const HttpRequest& rq, HttpResponse& rs);             // false = transport error (rs.err)
+  // The certificates to trust, on a curl handle of one's own: caFile, or (Windows) the store plus the bundled roots.
+  static bool setTrust(void* curlEasy, const std::string& caFile, std::string& err);
  private:
   void* curl = nullptr;
   std::string caFile;

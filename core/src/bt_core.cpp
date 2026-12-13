@@ -5,6 +5,7 @@
 #include "bt_http.h"
 #include "bt_secret.h"
 #include "bt_chrome.h"
+#include "bt_images.h"
 #include "../../harness/native/engine.h"
 #include "../../harness/native/platform.h"
 #include "../../harness/native/slicer.h"
@@ -13,12 +14,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <regex>
 #include <string>
 #include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <ctime>
 #include <map>
+#include <memory>
 #include <mutex>
 #include <random>
 #include <thread>
@@ -36,6 +39,8 @@ struct bt_core {
   std::string httpBody;
   std::string accName, accHandle, accPhoto;   // bt_account_info
   int accChannel = 0;
+  std::mutex imagesMu;
+  std::unique_ptr<ImageFetcher> images;   // bt_image_start: made on first use
   void log(const std::string& s) { if (cfg.log) cfg.log(cfg.log_user, s.c_str()); }
 };
 static bt_core* g_core = nullptr;
@@ -1097,6 +1102,38 @@ int bt_caption_fetch(bt_core* c, const bt_video* v, int index, char** text, size
   return 0;
 }
 
+// A video thumbnail's address (i.ytimg.com/vi/<id>/<size>.jpg|webp, with or without its signed query): its WebP files in
+// the fixed sizes that fit `width`, smallest first (the larger ones do not exist for every video).
+static std::vector<std::string> webpFor(const std::string& url, int width) {
+  static const std::regex re(R"(^https://i\.ytimg\.com/vi(?:_webp)?/([\w-]{11})/(?:mqdefault|hqdefault|sddefault|hq720|maxresdefault)\.(?:jpg|webp)(?:\?.*)?$)");
+  std::smatch m;
+  std::vector<std::string> out;
+  if (width <= 0 || !std::regex_match(url, m, re)) return out;
+  static const struct { int w; const char* name; } SIZES[] = {{320, "mqdefault"}, {480, "hqdefault"}, {640, "sddefault"}, {1280, "hq720"}};
+  int first = 3;
+  for (int i = 0; i < 4; i++) if (SIZES[i].w >= width) { first = i; break; }
+  for (int i = first; i < 4; i++) out.push_back("https://i.ytimg.com/vi_webp/" + m[1].str() + "/" + SIZES[i].name + ".webp");
+  return out;
+}
+unsigned long long bt_image_start(bt_core* c, const char* url, int width, bt_image_cb cb, void* user) {
+  t_err.clear();
+  if (!c || !url || !cb) { t_err = "bad arguments"; return 0; }
+  if (!imageHost(url)) { t_err = "not a YouTube picture address"; return 0; }
+  std::vector<std::string> urls = webpFor(url, width);
+  urls.push_back(url);
+  ImageFetcher* f;
+  {
+    std::lock_guard<std::mutex> l(c->imagesMu);
+    if (!c->images) c->images.reset(new ImageFetcher(c->http.getCaFile()));
+    f = c->images.get();
+  }
+  return f->start(std::move(urls), cb, user);
+}
+void bt_image_cancel(bt_core* c, unsigned long long handle) {
+  if (!c || !handle) return;
+  std::lock_guard<std::mutex> l(c->imagesMu);
+  if (c->images) c->images->cancel(handle);
+}
 int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size) {
   if (!c || !url || !data || !size) return 1;
   *data = nullptr; *size = 0; t_err.clear();

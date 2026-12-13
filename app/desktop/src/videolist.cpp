@@ -8,6 +8,8 @@
 #include <QUrl>
 #include <QHash>
 #include <cstring>
+#include <memory>
+#include <mutex>
 #include <thread>
 
 static QString u8(const char* s) { return QString::fromUtf8(s ? s : ""); }
@@ -381,38 +383,78 @@ void PlaylistPage::clear() {
 }
 
 namespace {
-class ThumbnailResponse : public QQuickImageResponse, public QRunnable {
- public:
-  ThumbnailResponse(QString url, QSize size) : m_url(std::move(url)), m_size(size) { setAutoDelete(false); }
-  QQuickTextureFactory* textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
-  QString errorString() const override { return m_error; }
-  void run() override {
-    unsigned char* data = nullptr; size_t size = 0;
-    const QByteArray url = m_url.toUtf8();
-    if (bt_image(MpvItem::core(), url.constData(), &data, &size)) m_error = u8(bt_last_error(MpvItem::core()));
-    else {
-      m_image = QImage::fromData(data, int(size));
-      if (m_image.isNull()) m_error = QStringLiteral("picture could not be decoded");
-      else if (m_size.isValid() && m_size.width() > 0 && m_size.width() < m_image.width())
-        m_image = m_image.scaledToWidth(m_size.width(), Qt::SmoothTransformation);
-    }
-    bt_free(data);
-    emit finished();
-  }
- private:
-  QString m_url, m_error;
-  QSize m_size;
-  QImage m_image;
+QThreadPool* thumbnailPool() {   // decoding the downloaded pictures
+  static QThreadPool* pool = new QThreadPool;
+  return pool;
+}
+
+class ThumbnailResponse;
+// What a picture's request shares with the threads working for it, which may finish after the response is gone.
+struct Picture : std::enable_shared_from_this<Picture> {
+  std::recursive_mutex mu;
+  ThumbnailResponse* owner = nullptr;   // null once the response is destroyed
+  bool sent = false;                    // finished emitted
+  int width = 0;
+  void deliver(const QImage& image, const QString& error);
 };
 
-QThreadPool* thumbnailPool() {   // a few downloads at a time; each thread keeps its own connection
-  static QThreadPool* pool = [] { auto* p = new QThreadPool; p->setMaxThreadCount(6); return p; }();
-  return pool;
+// A thumbnail or avatar: the core downloads it (all pictures in flight share one HTTP/2 connection per site), a pool
+// thread decodes it. A picture scrolled out of view is cancelled.
+class ThumbnailResponse : public QQuickImageResponse {
+ public:
+  ThumbnailResponse(const QString& url, QSize size) : m_p(std::make_shared<Picture>()) {
+    m_p->owner = this;
+    m_p->width = size.isValid() ? size.width() : 0;
+    const QByteArray u = url.toUtf8();
+    m_handle = bt_image_start(MpvItem::core(), u.constData(), m_p->width, &ThumbnailResponse::arrived, m_p.get());
+    if (!m_handle) {
+      const QString err = u8(bt_last_error(MpvItem::core()));
+      std::shared_ptr<Picture> p = m_p;
+      thumbnailPool()->start([p, err] { p->deliver(QImage(), err); });
+    }
+  }
+  ~ThumbnailResponse() override {
+    bt_image_cancel(MpvItem::core(), m_handle);   // no more callbacks after this
+    std::lock_guard<std::recursive_mutex> l(m_p->mu);
+    m_p->owner = nullptr;
+  }
+  QQuickTextureFactory* textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
+  QString errorString() const override { return m_error; }
+  void cancel() override {
+    bt_image_cancel(MpvItem::core(), m_handle);
+    std::lock_guard<std::recursive_mutex> l(m_p->mu);
+    if (!m_p->sent) { m_p->sent = true; emit finished(); }
+  }
+ private:
+  friend struct Picture;
+  // on the core's network thread: hand the bytes to a pool thread
+  static void arrived(void* user, int failed, const unsigned char* data, size_t size, const char* error) {
+    std::shared_ptr<Picture> p = ((Picture*)user)->shared_from_this();
+    const QByteArray bytes = failed ? QByteArray() : QByteArray((const char*)data, qsizetype(size));
+    const QString err = failed ? u8(error) : QString();
+    thumbnailPool()->start([p, bytes, err] {
+      if (!err.isEmpty()) { p->deliver(QImage(), err); return; }
+      QImage image = QImage::fromData(bytes);
+      if (image.isNull()) { p->deliver(QImage(), QStringLiteral("picture could not be decoded")); return; }
+      if (p->width > 0 && p->width < image.width()) image = image.scaledToWidth(p->width, Qt::SmoothTransformation);
+      p->deliver(image, QString());
+    });
+  }
+  std::shared_ptr<Picture> m_p;
+  unsigned long long m_handle = 0;
+  QImage m_image;
+  QString m_error;
+};
+
+void Picture::deliver(const QImage& image, const QString& error) {
+  std::lock_guard<std::recursive_mutex> l(mu);
+  if (!owner || sent) return;
+  sent = true;
+  owner->m_image = image; owner->m_error = error;
+  emit owner->finished();
 }
 }  // namespace
 
 QQuickImageResponse* ThumbnailProvider::requestImageResponse(const QString& id, const QSize& requestedSize) {
-  auto* r = new ThumbnailResponse(QUrl::fromPercentEncoding(id.toUtf8()), requestedSize);
-  thumbnailPool()->start(r);
-  return r;
+  return new ThumbnailResponse(QUrl::fromPercentEncoding(id.toUtf8()), requestedSize);
 }

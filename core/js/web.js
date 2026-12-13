@@ -168,6 +168,13 @@
         lengthSeconds: seconds(duration), duration: duration, views: text(v.shortViewCountText) || text(v.viewCountText), published: text(v.publishedTimeText),
         thumbnail: pick(v.thumbnail && v.thumbnail.thumbnails, 720, true), live: live, snippet: snip });
     }
+    function playlistRow(v) {   // a playlist's video in the older layout (Watch later): "2.8M views • 15 years ago"
+      var info = v.videoInfo && v.videoInfo.runs || [], duration = text(v.lengthText), we = watchEndpoint(v.navigationEndpoint);
+      add({ id: v.videoId, title: text(v.title), channel: text(v.shortBylineText), channelId: browseId(v.shortBylineText),
+        lengthSeconds: +v.lengthSeconds || seconds(duration), duration: duration, views: info[0] ? info[0].text : "", published: info[2] ? info[2].text : "",
+        thumbnail: pick(v.thumbnail && v.thumbnail.thumbnails, 720, true), live: 0, snippet: "",
+        playlistId: we.playlistId || "", index: we.playlistId && we.index != null ? we.index : -1 });
+    }
     function lockup(l) {   // the newer layout: related videos, playlists (search, a channel's Playlists tab, a playlist's videos)
       var playlist = l.contentType === "LOCKUP_CONTENT_TYPE_PLAYLIST";
       if (l.contentType !== "LOCKUP_CONTENT_TYPE_VIDEO" && !playlist) return;
@@ -214,6 +221,7 @@
         var v = o[key];
         if (key === "videoRenderer" || key === "compactVideoRenderer" || key === "gridVideoRenderer") videoRenderer(v);
         else if (key === "lockupViewModel") lockup(v);
+        else if (key === "playlistVideoRenderer") playlistRow(v);
         else if (key === "shortsLockupViewModel" || key === "reelItemRenderer") short(v);
         else if (key === "commentThreadRenderer") comment(v.commentViewModel && v.commentViewModel.commentViewModel, v.replies);
         else if (key === "commentViewModel" && v.commentKey) comment(v, null);   // a reply
