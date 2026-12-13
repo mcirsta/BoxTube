@@ -12,7 +12,7 @@ static QString u8(const char* s) { return QString::fromUtf8(s ? s : ""); }
 Account::Account(QObject* parent) : QObject(parent) {
   m_signedIn = bt_signed_in(MpvItem::core()) != 0;
   m_webSignedIn = bt_web_signed_in(MpvItem::core()) != 0;
-  if (m_signedIn) loadInfo();
+  if (m_signedIn || m_webSignedIn) loadInfo();
 }
 
 Account::~Account() { if (m_cancel) *m_cancel = true; }
@@ -25,9 +25,19 @@ void Account::loadInfo() {
     const QString n = rc ? QString() : u8(name), h = rc ? QString() : u8(handle), p = rc ? QString() : u8(photo);
     const bool ch = rc || bt_account_has_channel(MpvItem::core()) != 0;   // unknown: let YouTube decide
     if (rc) qWarning("account: %s", bt_last_error(MpvItem::core()));
-    QMetaObject::invokeMethod(qApp, [self, n, h, p, ch] {
+    QVariantList channels;   // the side menu's channels, with a web sign-in
+    char* text = nullptr;
+    if (bt_web_signed_in(MpvItem::core())) {
+      if (bt_subscribed_channels(MpvItem::core(), &text)) qWarning("account: channels: %s", bt_last_error(MpvItem::core()));
+      for (const QString& line : u8(text).split('\n', Qt::SkipEmptyParts)) {
+        const QStringList f = line.split('\t');
+        if (f.size() >= 4) channels << QVariantMap{{"id", f[0]}, {"name", f[1]}, {"photo", f[2]}, {"fresh", f[3] == QLatin1String("1")}};
+      }
+      bt_free(text);
+    }
+    QMetaObject::invokeMethod(qApp, [self, n, h, p, ch, channels] {
       if (!self) return;
-      self->m_name = n; self->m_handle = h; self->m_photo = p; self->m_hasChannel = ch;
+      self->m_name = n; self->m_handle = h; self->m_photo = p; self->m_hasChannel = ch; self->m_channels = channels;
       emit self->changed();
     }, Qt::QueuedConnection);
   }).detach();
@@ -179,6 +189,7 @@ void Account::signInWeb() {
         self->m_webSignedIn = true;
         if (waiting) self->m_state.clear();
         emit self->changed(); emit self->accountChanged();
+        self->loadInfo();   // the name and picture (from the web client if there is no code sign-in), the channels
       } else if (waiting) { self->m_state = QStringLiteral("error"); self->m_error = err; emit self->changed(); }
     }, Qt::QueuedConnection);
   }).detach();
@@ -202,7 +213,7 @@ void Account::signOut() {
       if (!self) return;
       self->m_signedIn = bt_signed_in(MpvItem::core()) != 0;
       self->m_webSignedIn = bt_web_signed_in(MpvItem::core()) != 0;
-      self->m_name.clear(); self->m_handle.clear(); self->m_photo.clear(); self->m_error = err;
+      self->m_name.clear(); self->m_handle.clear(); self->m_photo.clear(); self->m_channels.clear(); self->m_error = err;
       emit self->changed(); emit self->accountChanged();
     }, Qt::QueuedConnection);
   }).detach();

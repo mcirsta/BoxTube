@@ -58,6 +58,48 @@ void VideoList::openChip(int index) {
   start(3, QString(), index);
 }
 
+void VideoList::relayout() {
+  QStringList titles, kinds;
+  QVector<int> shelfOf(m_items.size(), -1);
+  QVector<int> placed(m_rawShelves.size(), -1);   // raw section -> shown section (shelves)
+  const int cols = m_reflowColumns;
+  if (cols <= 0) { titles = m_rawShelves; kinds = m_rawKinds; for (int i = 0; i < m_items.size(); i++) shelfOf[i] = m_items[i].rawShelf; }
+  else {
+    // Walk the page in order: results fill the current run; a shelf waits in line until the run since the last shelf
+    // has whole rows, at least 2 before the first shelf and 1 between shelves.
+    QVector<int> waiting;
+    int run = -1, inRun = 0, need = 2 * cols;
+    auto place = [&] {
+      while (!waiting.isEmpty() && inRun >= need && inRun % cols == 0) {
+        const int r = waiting.takeFirst();
+        titles << m_rawShelves[r]; kinds << m_rawKinds[r]; placed[r] = titles.size() - 1;
+        run = -1; inRun = 0; need = cols;
+      }
+    };
+    for (int i = 0; i < m_items.size(); i++) {
+      const int r = m_items[i].rawShelf;
+      if (r < 0 || r >= m_rawKinds.size()) continue;
+      if (m_rawKinds[r] == QLatin1String("list")) {
+        if (run < 0) { titles << QString(); kinds << QStringLiteral("list"); run = titles.size() - 1; }
+        shelfOf[i] = run; inRun++;
+        place();
+      } else if (placed[r] < 0 && !waiting.contains(r)) { waiting << r; place(); }
+    }
+    if (!hasMore()) for (int r : waiting) { titles << m_rawShelves[r]; kinds << m_rawKinds[r]; placed[r] = titles.size() - 1; }
+    for (int i = 0; i < m_items.size(); i++) {
+      const int r = m_items[i].rawShelf;
+      if (r >= 0 && r < m_rawKinds.size() && m_rawKinds[r] != QLatin1String("list")) shelfOf[i] = placed[r];
+    }
+  }
+  // Pages appended at the end only add sections: the model grows. Otherwise (other columns) it starts again.
+  bool grows = titles.size() >= m_shelves.size();
+  for (int i = 0; grows && i < m_shelves.size(); i++) grows = titles[i] == m_shelves[i] && kinds[i] == m_shelfKinds[i];
+  m_shelves = titles; m_shelfKinds = kinds;
+  if (grows) m_sections->append(m_shelves, m_shelfKinds); else m_sections->reset(m_shelves, m_shelfKinds);
+  for (int i = 0; i < m_items.size(); i++)
+    if (m_items[i].shelf != shelfOf[i]) { m_items[i].shelf = shelfOf[i]; emit dataChanged(index(i), index(i), {ShelfRole}); }
+}
+
 void VideoList::loadMore() { if (!m_busy && hasMore()) start(2, QString()); }
 
 void VideoList::clear() {
@@ -65,7 +107,7 @@ void VideoList::clear() {
   beginResetModel(); m_items.clear(); endResetModel();
   m_owner.reset(); m_last = nullptr; m_busy = false; m_error.clear(); m_message.clear();
   m_chipOwner.reset(); m_chipList = nullptr; m_chips.clear(); m_selectedChip = -1;
-  m_shelves.clear(); m_shelfKinds.clear(); m_sections->reset({}, {});
+  m_shelves.clear(); m_shelfKinds.clear(); m_rawShelves.clear(); m_rawKinds.clear(); m_sections->reset({}, {});
   emit changed();
 }
 
@@ -105,9 +147,9 @@ void VideoList::start(int kind, const QString& query, int chip) {
 void VideoList::take(std::shared_ptr<void> owner, const bt_list* l, bool append, const QString& error) {
   // Sections: each page numbers its own shelves; here every item gets a section of the whole list, in page order.
   // Results outside a shelf (and the core's "list" runs) continue the plain run before them, or start one.
-  if (!append) { m_shelves.clear(); m_shelfKinds.clear(); }
+  if (!append) { m_rawShelves.clear(); m_rawKinds.clear(); }
   QHash<int, int> map;
-  int last = m_shelves.size() - 1;
+  int last = m_rawShelves.size() - 1;
   QVector<Video> add;
   for (int i = 0; i < bt_list_count(l); i++) {
     const bt_item* it = bt_list_item(l, i);
@@ -115,30 +157,30 @@ void VideoList::take(std::shared_ptr<void> owner, const bt_list* l, bool append,
     const QString title = it->shelf >= 0 ? u8(bt_list_shelf(l, it->shelf, &kind)) : QString();
     int sec;
     if (it->shelf < 0 || !strcmp(kind, "list")) {
-      if (last >= 0 && m_shelfKinds[last] == QLatin1String("list")) sec = last;
-      else { m_shelves << QString(); m_shelfKinds << QStringLiteral("list"); sec = m_shelves.size() - 1; }
+      if (last >= 0 && m_rawKinds[last] == QLatin1String("list")) sec = last;
+      else { m_rawShelves << QString(); m_rawKinds << QStringLiteral("list"); sec = m_rawShelves.size() - 1; }
     } else {
-      if (!map.contains(it->shelf)) { m_shelves << title; m_shelfKinds << u8(kind); map[it->shelf] = m_shelves.size() - 1; }
+      if (!map.contains(it->shelf)) { m_rawShelves << title; m_rawKinds << u8(kind); map[it->shelf] = m_rawShelves.size() - 1; }
       sec = map[it->shelf];
     }
     last = sec;
     add.push_back({u8(it->id), u8(it->title), u8(it->channel), u8(it->channel_id), u8(it->channel_avatar), u8(it->duration), u8(it->views),
-                   u8(it->published), u8(it->thumbnail), u8(it->snippet), u8(it->playlist_id), it->length_seconds, it->live, sec, it->type, it->index});
+                   u8(it->published), u8(it->thumbnail), u8(it->snippet), u8(it->playlist_id), it->length_seconds, it->live, -1, it->type, it->index, sec});
   }
+  if (l || !append) { m_owner = owner; m_last = l; }   // a failed "more" keeps the page it came from (hasMore for relayout)
   if (append) {
-    m_sections->append(m_shelves, m_shelfKinds);
     if (!add.isEmpty()) { beginInsertRows({}, m_items.size(), m_items.size() + add.size() - 1); m_items += add; endInsertRows(); }
   } else {
-    m_sections->reset(m_shelves, m_shelfKinds);
+    m_shelves.clear(); m_shelfKinds.clear(); m_sections->reset({}, {});
     beginResetModel(); m_items = add; endResetModel();
     m_message = u8(bt_list_message(l));
   }
+  relayout();
   if (bt_list_chip_count(l) > 0) {   // a page with its own chips (the home page): these are the ones shown
     m_chips.clear(); m_selectedChip = -1;
     for (int i = 0; i < bt_list_chip_count(l); i++) { int sel = 0; m_chips << u8(bt_list_chip(l, i, &sel)); if (sel) m_selectedChip = i; }
     m_chipOwner = owner; m_chipList = l;
   }
-  if (l || !append) { m_owner = std::move(owner); m_last = l; }   // a failed "more" keeps the page it came from
   m_error = error;
   emit changed();
 }

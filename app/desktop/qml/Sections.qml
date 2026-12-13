@@ -11,8 +11,11 @@ ColumnLayout {
     id: root
     required property VideoList list
     property bool rows: false   // search results: one per row
+    property bool reflow: false   // the home page: shelves placed by youtube.com's layout rules (VideoList.reflowColumns)
     property int maxColumns: 5
-    readonly property int columns: Math.max(1, Math.min(maxColumns, Math.floor((width + 16) / 300)))
+    // Cards at least 304 px wide, growing to fill the row (4 per row on a full-screen 1920 px window at 150%, as
+    // youtube.com shows them there)
+    readonly property int columns: Math.max(1, Math.min(maxColumns, Math.floor((width + 16) / 320)))
     readonly property int cardWidth: Math.floor((width + 16) / columns) - 16
     readonly property int shortColumns: Math.max(2, Math.min(6, Math.floor((width + 16) / 220)))
     readonly property int shortWidth: Math.floor((width + 16) / shortColumns) - 16
@@ -21,6 +24,7 @@ ColumnLayout {
     signal openPlaylist(string playlistId)
     signal openShorts(var ids, int at)
     spacing: 24
+    Binding { target: root.list; property: "reflowColumns"; value: root.reflow ? root.columns : 0 }
 
     Repeater {
         model: root.list.sections
@@ -74,6 +78,7 @@ ColumnLayout {
                                 VideoCard {
                                     required property string playlistId
                                     required property int playlistIndex
+                                    mix: playlistId.startsWith("RD")
                                     width: root.cardWidth; height: root.cardWidth * 9 / 16 + 120
                                     onOpen: id => root.open(id, playlistId, playlistIndex)
                                     onOpenChannel: id => root.openChannel(id)
@@ -116,8 +121,9 @@ ColumnLayout {
                 id: shelfView
                 ListView {
                     readonly property bool shorts: part.kind === "shorts"
-                    readonly property int itemWidth: shorts ? Math.min(root.shortWidth, 240) : Math.min(root.cardWidth, 260)
-                    implicitHeight: shorts ? itemWidth * 16 / 9 + 84 : itemWidth * 9 / 16 + 140
+                    // one row of cards as wide as the grid's (more to scroll sideways)
+                    readonly property int itemWidth: shorts ? Math.min(root.shortWidth, 240) : root.cardWidth
+                    implicitHeight: shorts ? itemWidth * 16 / 9 + 84 : itemWidth * 9 / 16 + 120
                     orientation: ListView.Horizontal
                     spacing: 16
                     clip: true

@@ -140,6 +140,9 @@ int bt_video_account(bt_core* c, const char* video_id, int* like, int* subscribe
 /* The playlists a video can be saved to (Watch later and the account's own): text, one line each,
    "playlistId\ttitle\tcontains (1/0)\tprivacy"; free with bt_free. */
 int bt_video_playlists(bt_core* c, const char* video_id, char** text);
+/* The channels the account follows, as the site's side menu lists them (needs the web sign-in): text, one line each,
+   "channelId\tname\tpicture\tnew videos (1/0)"; free with bt_free. */
+int bt_subscribed_channels(bt_core* c, char** text);
 /* Acts on the account: "like", "dislike", "removelike", "watchlater_add", "watchlater_remove" (id: a video);
    "playlist_add", "playlist_remove" (id: a video, extra: the playlist); "subscribe", "unsubscribe" (id: a channel,
    UC...); "playlist_create" (id: its title, extra: a video to put in it or NULL; private; result: its id);
@@ -252,6 +255,10 @@ int bt_account_has_channel(bt_core* c);
    minutes); progress goes to the log.
    0 signed in, 1 failed (bt_last_error). */
 int bt_web_signin(bt_core* c);
+/* Renews the web session's short-lived cookies now, as youtube.com does in the background (accounts.youtube.com
+   RotateCookies). The lists do this by themselves once a day and when YouTube answers as if signed out; this is for
+   checking it. 0 renewed, 1 failed (bt_last_error). */
+int bt_web_renew(bt_core* c);
 /* 1 when a web session is saved. */
 int bt_web_signed_in(bt_core* c);
 /* Deletes the saved web session (Google keeps it valid until it expires or is signed out at myaccount.google.com). */

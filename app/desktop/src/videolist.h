@@ -49,8 +49,14 @@ class VideoList : public QAbstractListModel {
   Q_PROPERTY(QStringList shelves READ shelves NOTIFY changed)
   Q_PROPERTY(QStringList shelfKinds READ shelfKinds NOTIFY changed)
   Q_PROPERTY(SectionList* sections READ sections CONSTANT)   // the same, as a model that grows with the pages
+  // The home page's layout rules (0 = off): with this many cards per row, shelves wait until whole rows of the page's
+  // own results come before them, as youtube.com places them: at least 2 rows before the first shelf and 1 between
+  // shelves (the page's richGridRenderer.reflowOptions, minimumRowsOfVideosAtStart / minimumRowsOfVideosBetweenSections,
+  // 2 and 1 on 2026-12-13). A shelf still waiting at the end of the list comes last once there are no more pages.
+  Q_PROPERTY(int reflowColumns READ reflowColumns WRITE setReflowColumns NOTIFY changed)
  public:
-  struct Video { QString id, title, channel, channelId, avatar, duration, views, published, thumbnail, snippet, playlistId; int lengthSeconds = 0, live = 0, shelf = -1, type = 0, position = -1; };
+  // shelf: the section shown in (-1 while a shelf waits for its place); rawShelf: the section in page order
+  struct Video { QString id, title, channel, channelId, avatar, duration, views, published, thumbnail, snippet, playlistId; int lengthSeconds = 0, live = 0, shelf = -1, type = 0, position = -1, rawShelf = -1; };
   enum Role { IdRole = Qt::UserRole + 1, TitleRole, ChannelRole, ChannelIdRole, AvatarRole, DurationRole, ViewsRole, PublishedRole,
               ThumbnailRole, SnippetRole, LiveRole, ShelfRole, TypeRole, PlaylistIdRole, PositionRole };
   // type: 0 video, 1 Short, 2 playlist; playlistId and playlistIndex: a playlist, or the playlist a video is listed in
@@ -68,6 +74,8 @@ class VideoList : public QAbstractListModel {
   int selectedChip() const { return m_selectedChip; }
   QStringList shelves() const { return m_shelves; }
   QStringList shelfKinds() const { return m_shelfKinds; }
+  int reflowColumns() const { return m_reflowColumns; }
+  void setReflowColumns(int n) { if (n != m_reflowColumns) { m_reflowColumns = n; relayout(); emit changed(); } }
 
   Q_INVOKABLE void home();
   Q_INVOKABLE void subscriptions();   // the signed-in account's subscriptions feed
@@ -91,12 +99,14 @@ class VideoList : public QAbstractListModel {
   void start(int kind, const QString& query, int chip = -1);   // 0 home, 1 search, 2 more, 3 chip, 4 subscriptions,
                                                                // 5 history, 6 the account's playlists, 7 one of them
   void take(std::shared_ptr<void> owner, const bt_list* l, bool append, const QString& error);
+  void relayout();   // the sections shown, from the sections in page order and reflowColumns
   QVector<Video> m_items;
   std::shared_ptr<void> m_owner;   // holds m_last
   const bt_list* m_last = nullptr; // the latest page: where the next one comes from
   std::shared_ptr<void> m_chipOwner;   // holds m_chipList: the page whose chips are shown
   const bt_list* m_chipList = nullptr;
-  QStringList m_chips, m_shelves, m_shelfKinds;
+  QStringList m_chips, m_shelves, m_shelfKinds, m_rawShelves, m_rawKinds;
+  int m_reflowColumns = 0;
   SectionList* m_sections;
   int m_selectedChip = -1;
   int m_ticket = 0;

@@ -128,7 +128,7 @@ Item {
         return esc.replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1">$1</a>').replace(/\n/g, "<br>")
     }
 
-    WheelScroll { view: flick }   // browser-like wheel steps
+    WheelScroll { view: flick; passOver: [panel] }   // browser-like wheel steps; the playlist scrolls by itself
     Flickable {
         id: flick
         anchors.fill: parent
@@ -812,10 +812,12 @@ Item {
                                 }
                             }
                         }
-                        ListView {
-                            id: panel
+                        Item {   // the list scrolls by itself (the page's wheel scrolling leaves it alone)
                             Layout.fillWidth: true
                             Layout.fillHeight: true
+                        ListView {
+                            id: panel
+                            anchors.fill: parent
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds
                             model: root.page.playlist
@@ -882,6 +884,8 @@ Item {
                                     }
                                 }
                             }
+                        }
+                            WheelScroll { view: panel }   // the list scrolls on its own, as the page does
                         }
                     }
                 }

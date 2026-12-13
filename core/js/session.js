@@ -56,19 +56,47 @@
     return out.join(" ");
   }
   function webHttp(method, url, headers, body) {
-    if (!webAuth || url.indexOf("https://www.youtube.com/") !== 0) return http(method, url, headers, body);
+    if (!webAuth || !/^https:\/\/(www|accounts)\.youtube\.com\//.test(url)) return http(method, url, headers, body);
     var h = {}, k, i, m;
     for (k in headers) h[k] = headers[k];
     h.cookie = cookieHeader(webAuth.jar);
     if (webAuth.ua) h["user-agent"] = webAuth.ua;
     delete h["x-goog-visitor-id"];
-    if (url.indexOf("/youtubei/") > 0) { h.authorization = sapisidHash(webAuth.jar); h["x-goog-authuser"] = "0"; h["x-origin"] = "https://www.youtube.com"; }
+    if (url.indexOf("https://www.youtube.com/youtubei/") === 0) { h.authorization = sapisidHash(webAuth.jar); h["x-goog-authuser"] = "0"; h["x-origin"] = "https://www.youtube.com"; }
     var r = http(method, url, h, body);
     for (i = 0; i < r.cookies.length; i++) {
       m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]);
       if (m && m[2] && m[2] !== "EXPIRED" && webAuth.jar[m[1]] !== m[2]) { webAuth.jar[m[1]] = m[2]; webAuth.changed = true; }
     }
     return { status: r.status, cookies: [], body: r.body };
+  }
+  // Renews the session's short-lived cookies (__Secure-1PSIDTS, __Secure-3PSIDTS, SIDCC...) the way youtube.com does
+  // in a hidden frame: RotateCookiesPage gives a number, RotateCookies answers with new cookies (webHttp keeps them).
+  // Behaviour learnt from Grayjay's plugin (report/notes-desktop-build.md). Returns "" when renewed, else why not.
+  function rotateWeb() {
+    if (!webAuth) return "not signed in on the web";
+    var why = rotateOnce();
+    // Refused (429 when the cookies are still fresh, or a failure): the daily renewal tries again in an hour, not on
+    // every request.
+    if (why) { webAuth.rotatedAt = Date.now() - 23 * 3600 * 1000; webAuth.changed = true; }
+    return why;
+  }
+  function rotateOnce() {
+    var page = "https://accounts.youtube.com/RotateCookiesPage?origin=https://www.youtube.com&yt_pid=1";
+    var before = webAuth.jar["__Secure-1PSIDTS"];
+    var r = webHttp("GET", page, { referer: "https://www.youtube.com/", accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+      "accept-language": "en-US,en;q=0.9", "sec-fetch-site": "same-site", "sec-fetch-mode": "navigate", "sec-fetch-dest": "iframe" });
+    if (r.status === 401) return "the session has ended; sign in again";
+    if (r.status !== 200) return "RotateCookiesPage HTTP " + r.status;
+    var m = /\binit\(\s*(["'])(-?\d{1,32})\1\s*,/.exec(r.body);
+    if (!m) return "RotateCookiesPage without its number";
+    r = webHttp("POST", "https://accounts.youtube.com/RotateCookies", { origin: "https://accounts.youtube.com", referer: page, "content-type": "application/json",
+      accept: "*/*", "accept-language": "en-US,en;q=0.9", "sec-fetch-site": "same-origin", "sec-fetch-mode": "same-origin", "sec-fetch-dest": "empty" },
+      JSON.stringify([null, m[2], 1]));
+    if (r.status === 401) return "the session has ended; sign in again";
+    if (r.status !== 200) return "RotateCookies HTTP " + r.status;
+    webAuth.rotatedAt = Date.now(); webAuth.changed = true;
+    return webAuth.jar["__Secure-1PSIDTS"] !== before ? "" : "RotateCookies gave no new cookie";
   }
 
   function http(method, url, headers, body) {
@@ -179,7 +207,7 @@
   g.bt_state = function () { var o = { visitorData: S.visitorData, jar: S.jar }; if (S.web) o.web = S.web; if (S.tv) o.tv = S.tv; return JSON.stringify(o); };
 
   // Shared with web.js.
-  g.__bt = { http: http, webHttp: webHttp, why: why,
+  g.__bt = { http: http, webHttp: webHttp, rotateWeb: rotateWeb, why: why,
     setWebAuth: function (a) { webAuth = a; }, webAuth: function () { return webAuth; }, sha1: sha1, cookieHeader: cookieHeader, clean: clean, UA_WEB: UA_WEB, setAuth: function (a) { auth = a || ""; },
     session: function (saved) { S = { C: CLIENTS.tv_simply, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "", web: saved && saved.web ? saved.web : null, tv: saved && saved.tv ? saved.tv : null }; return S; },
     // One list line: i id title channel channelId avatar lengthSeconds duration views published thumbnail live snippet

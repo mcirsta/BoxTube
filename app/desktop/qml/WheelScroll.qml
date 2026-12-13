@@ -13,10 +13,16 @@ MouseArea {
     acceptedButtons: Qt.NoButton
     readonly property real line: 100 / 3
     property real goal: 0
+    property var passOver: []   // parts that scroll by themselves (the watch page's playlist): their wheel turns go to them
 
     function clamp(y) { return Math.max(view.originY, Math.min(view.originY + view.contentHeight - view.height, y)) }
 
     onWheel: wheel => {
+        for (const p of passOver) {
+            if (!p || !p.visible) continue
+            const q = p.mapFromItem(root, wheel.x, wheel.y)
+            if (q.x >= 0 && q.y >= 0 && q.x < p.width && q.y < p.height) { wheel.accepted = false; return }
+        }
         if (wheel.angleDelta.y === 0 || wheel.modifiers & Qt.ControlModifier) { wheel.accepted = false; return }
         if (wheel.pixelDelta.y !== 0) {   // a touchpad that gives distances: follow it exactly
             glide.stop()

@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Home page card: thumbnail, then avatar beside title, channel, views and age.
+// Home page card: thumbnail, then avatar beside title, channel, views and age. A Mix (mix) has its picture on a stack.
 AbstractButton {
     id: root
     required property string videoId
@@ -15,6 +15,7 @@ AbstractButton {
     required property string published
     required property string thumbnail
     required property int live
+    property bool mix: false
     signal open(string videoId)
     signal openChannel(string channelId)
     onClicked: open(videoId)
@@ -22,13 +23,23 @@ AbstractButton {
 
     contentItem: ColumnLayout {
         spacing: 12
-        Thumbnail {
+        Item {
             Layout.fillWidth: true
             Layout.preferredHeight: width * 9 / 16
-            url: root.thumbnail
-            duration: root.duration
-            live: root.live
-            radius: 12
+            Rectangle {   // a Mix: the stack behind the picture, showing above it
+                visible: root.mix
+                x: 12; y: -6
+                width: parent.width - 24; height: 16
+                radius: 8
+                color: Theme.border
+            }
+            Thumbnail {
+                anchors.fill: parent
+                url: root.thumbnail
+                duration: root.duration
+                live: root.live
+                radius: 12
+            }
         }
         RowLayout {
             Layout.fillWidth: true

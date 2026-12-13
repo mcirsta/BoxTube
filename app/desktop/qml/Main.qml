@@ -15,6 +15,16 @@ ApplicationWindow {
     property string mineKind: "subscriptions"   // the account's list shown: subscriptions | history | playlists | playlist
     property string mineId                      // the playlist's id (playlist)
     property string mineTitle: "Latest"
+    readonly property bool anySignedIn: Account.signedIn || Account.webSignedIn
+    // the side menu: shown or not on most pages (kept between runs); on the watch and Shorts pages hidden until asked for
+    Settings { id: sideSetting; category: "sidebar"; property bool open: true }
+    property bool sideOnPlayer: false
+    readonly property bool playerPage: page === "watch" || page === "shorts"
+    readonly property bool sideShown: playerPage ? sideOnPlayer : sideSetting.open
+    onPlayerPageChanged: sideOnPlayer = false
+    function toggleSide() { if (playerPage) sideOnPlayer = !sideOnPlayer; else sideSetting.open = !sideSetting.open }
+    readonly property string sideCurrent: page === "home" ? "home" : page === "channel" ? channelPage.channelId
+                                        : page === "subscriptions" ? (mineKind === "playlist" ? mineId : mineKind) : ""
     width: 1400
     height: 900
     visible: true
@@ -138,7 +148,7 @@ ApplicationWindow {
     }
     function openSubscriptions() { openMine("subscriptions", "", "") }
     function openMine(kind, id, title) {
-        if (!Account.signedIn) return
+        if (!anySignedIn) return
         if (page === "subscriptions") {
             if (kind === mineKind && id === mineId) return
             history.push("subscriptions:" + JSON.stringify({ kind: mineKind, id: mineId, title: mineTitle }))
@@ -157,7 +167,7 @@ ApplicationWindow {
     Connections {   // signed in or out: the home page becomes the account's, or the logged-out one again
         target: Account
         function onAccountChanged() {
-            if (!Account.signedIn && (page === "subscriptions" || history.some(h => h.startsWith("subscriptions")))) { page = "home"; history = [] }
+            if (!anySignedIn && (page === "subscriptions" || history.some(h => h.startsWith("subscriptions")))) { page = "home"; history = [] }
             subsList.clear()
             grid.contentY = 0
             homeList.home()
@@ -195,6 +205,15 @@ ApplicationWindow {
             anchors.leftMargin: 16
             anchors.rightMargin: 16
             spacing: 16
+            AbstractButton {   // shows or hides the side menu
+                id: sideButton
+                Layout.preferredWidth: 40
+                Layout.preferredHeight: 40
+                hoverEnabled: true
+                onClicked: window.toggleSide()
+                background: Rectangle { radius: 20; color: sideButton.hovered ? Theme.hover : "transparent" }
+                contentItem: Glyph { code: "\uE700" }
+            }
             AbstractButton {
                 Layout.preferredWidth: 40
                 Layout.preferredHeight: 40
@@ -233,19 +252,9 @@ ApplicationWindow {
                 onSubmitted: text => submit(text)
             }
             Item { Layout.fillWidth: true }
-            AbstractButton {   // signed in: the subscriptions feed
-                id: subsButton
-                visible: Account.signedIn
-                Layout.preferredHeight: 36
-                leftPadding: 14
-                rightPadding: 14
-                hoverEnabled: true
-                onClicked: openSubscriptions()
-                background: Rectangle { radius: 18; color: window.page === "subscriptions" && window.mineKind === "subscriptions" ? Theme.tint : subsButton.hovered ? Theme.hover : "transparent" }
-                contentItem: Label { text: "Subscriptions"; color: Theme.text; font.pixelSize: 14; font.weight: Font.Medium; verticalAlignment: Text.AlignVCenter }
-            }
-            AbstractButton {   // the app's own settings: appearance
+            AbstractButton {   // the app's own settings (appearance); signed in, they are in the account's menu, as on the site
                 id: moreButton
+                visible: !window.anySignedIn
                 Layout.preferredWidth: 40
                 Layout.preferredHeight: 40
                 hoverEnabled: true
@@ -263,32 +272,12 @@ ApplicationWindow {
                     background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
                     contentItem: Column {
                         Label { leftPadding: 16; bottomPadding: 6; text: qsTr("Appearance"); color: Theme.secondary; font.pixelSize: 13 }
-                        Repeater {
-                            model: [{ mode: "system", label: qsTr("Use device theme") }, { mode: "dark", label: qsTr("Dark theme") },
-                                    { mode: "light", label: qsTr("Light theme") }]
-                            delegate: AbstractButton {
-                                id: choice
-                                required property var modelData
-                                width: 240
-                                height: 40
-                                hoverEnabled: true
-                                onClicked: Theme.setMode(modelData.mode)
-                                background: Rectangle { color: choice.hovered ? Theme.hover : "transparent" }
-                                contentItem: Row {
-                                    leftPadding: 16
-                                    spacing: 10
-                                    Label { width: 16; anchors.verticalCenter: parent.verticalCenter; text: Theme.mode === choice.modelData.mode ? "✓" : ""; color: Theme.text; font.pixelSize: 14 }
-                                    Label { anchors.verticalCenter: parent.verticalCenter; text: choice.modelData.label; color: Theme.text; font.pixelSize: 14 }
-                                }
-                            }
-                        }
+                        ThemeChoices { width: 240 }
                     }
                 }
             }
             AccountButton {
                 Layout.preferredWidth: Math.max(implicitWidth, 32)
-                onOpenSubscriptions: window.openSubscriptions()
-                onOpenMine: (kind, id, title) => window.openMine(kind, id, title)
             }
         }
     }
@@ -301,8 +290,23 @@ ApplicationWindow {
         z: 10
     }
 
+    Sidebar {
+        id: sidebar
+        anchors.left: parent.left
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        visible: window.sideShown
+        current: window.sideCurrent
+        onOpenHome: window.goHome()
+        onOpenMine: (kind, id, title) => window.openMine(kind, id, title)
+        onOpenChannel: id => window.openChannel(id)
+    }
+
     StackLayout {
-        anchors.fill: parent
+        anchors.left: sidebar.visible ? sidebar.right : parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
         currentIndex: ["home", "search", "watch", "channel", "playlist", "shorts", "subscriptions"].indexOf(window.page)
 
         // ---- home: topic chips over the video grid, or the page's own message ("Try searching to get started"
@@ -364,6 +368,7 @@ ApplicationWindow {
                     id: homeSections
                     x: 24
                     width: grid.width - 48
+                    reflow: true
                     list: homeList
                     onOpen: (id, list, index) => window.openIn(id, list, index)
                     onOpenChannel: id => window.openChannel(id)

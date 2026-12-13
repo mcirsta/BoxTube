@@ -4,12 +4,10 @@ import QtQuick.Layouts
 import BoxTube
 
 // Right end of the header. Logged out: "Sign in", which opens the sign-in panel with its two ways (in the browser, with
-// a code). Signed in either way: the account's picture, with a menu (name, Subscriptions, History, Watch later, Liked
-// videos, Playlists when signed in with a code; the way not used yet; Sign out).
+// a code). Signed in either way: the account's picture, with a menu (name; the way not used yet; Sign out; appearance).
+// The account's lists are in the side menu.
 Item {
     id: root
-    signal openSubscriptions()
-    signal openMine(string kind, string id, string title)   // history, playlists, a playlist (Watch later, Liked videos)
     readonly property bool anySignedIn: Account.signedIn || Account.webSignedIn
     implicitWidth: anySignedIn ? avatarButton.width : signInButton.implicitWidth
     implicitHeight: 40
@@ -67,41 +65,34 @@ Item {
                     RoundedImage { Layout.preferredWidth: 40; Layout.preferredHeight: 40; radius: 20; url: Account.photo }
                     Column {
                         Layout.fillWidth: true
-                        Label { width: parent.width; text: Account.signedIn ? Account.name : "Signed in"; color: Theme.text; font.pixelSize: 16; font.weight: Font.Medium; elide: Text.ElideRight }
+                        Label { width: parent.width; text: Account.name.length ? Account.name : "Signed in"; color: Theme.text; font.pixelSize: 16; font.weight: Font.Medium; elide: Text.ElideRight }
                         Label {
                             width: parent.width; color: Theme.secondary; font.pixelSize: 14; elide: Text.ElideRight
-                            text: Account.signedIn ? Account.handle : "in the browser"
+                            text: Account.signedIn ? Account.handle : Account.handle.length ? Account.handle + " · in the browser" : "in the browser"
                         }
                     }
                     Item { Layout.preferredWidth: 4 }
                 }
                 Rectangle { width: parent.width; height: 1; color: Theme.border }
-                Repeater {
-                    model: (Account.signedIn ? [ { label: "Subscriptions", act: "subs" }, { label: "History", act: "history" }, { label: "Watch later", act: "WL" },
-                                                 { label: "Liked videos", act: "LL" }, { label: "Playlists", act: "playlists" } ]
-                                             : [ { label: "Sign in with a code too (likes, subscriptions, history, playlists)", act: "code" } ])
-                           .concat(Account.webSignedIn ? [] : [ { label: "Sign in in the browser too (your home's topics)", act: "web" } ])
-                           .concat([ { label: "Sign out", act: "out" } ])
-                    delegate: AbstractButton {
-                        id: item
-                        required property var modelData
-                        width: parent.width
-                        height: Math.max(40, itemLabel.implicitHeight + 16)
-                        hoverEnabled: true
-                        onClicked: {
-                            menu.close()
-                            const a = modelData.act
-                            if (a === "code") { Account.signIn(); panel.open() }
-                            else if (a === "web") { Account.signInWeb(); panel.open() }
-                            else if (a === "subs") root.openSubscriptions()
-                            else if (a === "history" || a === "playlists") root.openMine(a, "", "")
-                            else if (a === "WL" || a === "LL") root.openMine("playlist", a, modelData.label)
-                            else Account.signOut()
-                        }
-                        background: Rectangle { color: item.hovered ? Theme.tint : "transparent" }
-                        contentItem: Label { id: itemLabel; leftPadding: 16; rightPadding: 16; text: item.modelData.label; color: Theme.text; font.pixelSize: 14; wrapMode: Text.Wrap; verticalAlignment: Text.AlignVCenter }
-                    }
+                Item { width: 1; height: 8 }
+                MenuEntry {
+                    width: parent.width
+                    visible: !Account.signedIn
+                    glyph: "\uE8D7"
+                    label: "Sign in with a code too (likes, subscribing, saving to playlists)"
+                    onClicked: { menu.close(); Account.signIn(); panel.open() }
                 }
+                MenuEntry {
+                    width: parent.width
+                    visible: !Account.webSignedIn
+                    glyph: "\uE774"
+                    label: "Sign in in the browser too (your home's topics, your channels in the side menu)"
+                    onClicked: { menu.close(); Account.signInWeb(); panel.open() }
+                }
+                MenuEntry { width: parent.width; glyph: "\uE7E8"; label: "Sign out"; onClicked: { menu.close(); Account.signOut() } }
+                Rectangle { width: parent.width; height: 1; color: Theme.border }
+                Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: "Appearance"; color: Theme.secondary; font.pixelSize: 13 }
+                ThemeChoices { width: parent.width }
                 Item { width: 1; height: 8 }
             }
         }

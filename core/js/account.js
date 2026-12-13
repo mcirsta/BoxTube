@@ -85,28 +85,35 @@
       }
     }
     if (!jar.SAPISID) throw new Error("the web session has no SAPISID cookie; sign in again");
-    g.__bt.setWebAuth({ ua: a.ua || "", jar: jar, changed: !a.jar });
+    g.__bt.setWebAuth({ ua: a.ua || "", jar: jar, changed: !a.jar, rotatedAt: a.jar ? a.rotatedAt || 0 : Date.now() });
     return "ok";
   };
   // The session to save again when YouTube changed a cookie (its rotating ones), else "".
   g.bt_web_account_state = function () {
     var w = g.__bt.webAuth();
-    return w && w.changed ? JSON.stringify({ ua: w.ua, jar: w.jar }) : "";
+    return w && w.changed ? JSON.stringify({ ua: w.ua, jar: w.jar, rotatedAt: w.rotatedAt || 0 }) : "";
   };
 
-  g.bt_account_info = function () {
-    if (!account) throw new Error("not signed in");
-    var C = { clientName: "TVHTML5", clientVersion: "7.20261209.18.00" };
-    var r = g.__bt.http("POST", "https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false", {
-      "content-type": "application/json", "user-agent": UA_TV, "x-youtube-client-name": "7", "x-youtube-client-version": C.clientVersion },
-      JSON.stringify({ context: { client: { clientName: C.clientName, clientVersion: C.clientVersion, hl: "en" } } }));
-    if (r.status !== 200) throw new Error("accounts_list HTTP " + r.status);
-    var found = null, body = r.body;
+  // Renews the web session's cookies now (btcli webrenew); "" when renewed, else why not.
+  g.bt_web_renew = function () { return g.__bt.rotateWeb(); };
+
+  g.bt_account_info = function () {   // signed in with the code: the TV client; in the browser only: the web client
+    var body;
+    if (account) {
+      var C = { clientName: "TVHTML5", clientVersion: "7.20261209.18.00" };
+      var r = g.__bt.http("POST", "https://www.youtube.com/youtubei/v1/account/accounts_list?prettyPrint=false", {
+        "content-type": "application/json", "user-agent": UA_TV, "x-youtube-client-name": "7", "x-youtube-client-version": C.clientVersion },
+        JSON.stringify({ context: { client: { clientName: C.clientName, clientVersion: C.clientVersion, hl: "en" } } }));
+      if (r.status !== 200) throw new Error("accounts_list HTTP " + r.status);
+      body = r.body;
+    } else if (g.__bt.webAuth()) body = JSON.stringify(g.__bt.webCall("account/accounts_list", {}));
+    else throw new Error("not signed in");
+    var found = null;
     (function walk(o) {
       if (found || !o || typeof o !== "object") return;
       if (o.accountItem || o.accountItemRenderer) { found = o.accountItem || o.accountItemRenderer; return; }
       for (var k in o) walk(o[k]);
-    })(JSON.parse(r.body));
+    })(JSON.parse(body));
     function text(t) { if (!t) return ""; if (t.simpleText != null) return t.simpleText; var s = "", i; for (i = 0; t.runs && i < t.runs.length; i++) s += t.runs[i].text; return s; }
     var channel = /"hasChannel":true/.test(body) ? 1 : 0;   // without a channel YouTube refuses to create playlists
     if (!found) return "\t\t\t" + channel;

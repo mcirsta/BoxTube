@@ -68,7 +68,16 @@
     if (!S.web) S.web = { version: VERSION_FALLBACK, at: 0 };
     return S;
   }
-  function call(S, ep, body) {
+  // The web session's cookies are renewed once a day, and whenever YouTube answers as if signed out (session.js rotateWeb).
+  var DAY = 24 * 3600 * 1000;
+  function renewWeb(why) {
+    var e = B.rotateWeb();
+    __host_log("web session renewed (" + why + ")" + (e ? ": failed, " + e : ""));
+    return !e;
+  }
+  function call(S, ep, body, retried) {
+    var W = B.webAuth();
+    if (W && !retried && Date.now() - (W.rotatedAt || 0) > DAY) renewWeb("a day old");
     var client = { clientName: "WEB", clientVersion: S.web.version, hl: "en", userAgent: B.UA_WEB };
     if (S.visitorData && !B.webAuth()) client.visitorData = S.visitorData;   // signed in, the account is the visitor
     body.context = { client: client };
@@ -78,6 +87,11 @@
     if (r.status !== 200) throw new Error(ep + " request HTTP " + r.status + B.why(r));
     for (var i = 0; i < r.cookies.length; i++) { var m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]); if (m) S.jar[m[1]] = m[2]; }
     var j = JSON.parse(r.body);
+    var ctx = j.responseContext && j.responseContext.mainAppWebResponseContext;
+    if (W && ctx && ctx.loggedOut === true) {
+      if (!retried && renewWeb("YouTube answered signed out")) return call(S, ep, body, true);
+      __host_log("web session: YouTube answers signed out; sign in again in the browser");
+    }
     if (!S.visitorData && j.responseContext && j.responseContext.visitorData) S.visitorData = j.responseContext.visitorData;
     // Newer parts of the page (comments) keep their data in an entity table; the layout points at it by key.
     ENT = {};
@@ -157,7 +171,10 @@
     function lockup(l) {   // the newer layout: related videos, playlists (search, a channel's Playlists tab, a playlist's videos)
       var playlist = l.contentType === "LOCKUP_CONTENT_TYPE_PLAYLIST";
       if (l.contentType !== "LOCKUP_CONTENT_TYPE_VIDEO" && !playlist) return;
-      if (playlist && /^RD/.test(l.contentId || "")) return;   // mixes: endless, made for the viewer; not a page of their own
+      // A Mix (RD...): endless, made for the viewer, with no page of its own. Listed as its first video, played with the
+      // Mix as the watch page's playlist; the card shows "Mix" where a video has its length.
+      var mix = playlist && /^RD/.test(l.contentId || "");
+      if (mix) playlist = false;
       var md = (l.metadata && l.metadata.lockupMetadataViewModel) || {}, rows = (md.metadata && md.metadata.contentMetadataViewModel && md.metadata.contentMetadataViewModel.metadataRows) || [];
       var ct = l.contentImage && l.contentImage.collectionThumbnailViewModel;
       var tv = ct ? ct.primaryThumbnail && ct.primaryThumbnail.thumbnailViewModel : l.contentImage && l.contentImage.thumbnailViewModel, live = 0, duration = "", k, m, b;
@@ -182,10 +199,11 @@
           published: rows.length > 1 ? row(1).join(" · ") : "", thumbnail: tv && tv.image ? pick(tv.image.sources, 720, true) : "" });
         return;
       }
-      add({ id: l.contentId, title: text(md.title), channel: one ? "" : row(0).join(" "), channelId: browseId(md.image), avatar: avatar && avatar.avatarViewModel ? pick(avatar.avatarViewModel.image.sources, 68) : "",
+      if (mix && !we.videoId) return;
+      add({ id: mix ? we.videoId : l.contentId, title: text(md.title), channel: one ? "" : row(0).join(" "), channelId: browseId(md.image), avatar: avatar && avatar.avatarViewModel ? pick(avatar.avatarViewModel.image.sources, 68) : "",
         lengthSeconds: seconds(duration), duration: live ? "" : duration, views: r1[0] || "", published: r1.slice(1).join(" · "),
         thumbnail: tv && tv.image ? pick(tv.image.sources, 720, true) : "", live: live, snippet: "",
-        playlistId: we.playlistId || "", index: we.playlistId && we.index != null ? we.index : -1 });
+        playlistId: mix ? l.contentId : we.playlistId || "", index: mix ? 0 : we.playlistId && we.index != null ? we.index : -1 });
     }
     walk(root);
     function walk(o) {
@@ -299,7 +317,7 @@
 
   // A playlist page: header fields and its videos (each with the playlist id and its index, to play it in the playlist).
   function playlist(S, id, lines) {
-    if (!/^[\w-]{10,}$/.test(id)) throw new Error("not a playlist id: " + id);
+    if (!/^[\w-]{2,}$/.test(id)) throw new Error("not a playlist id: " + id);   // also WL, LL, YS: Watch later, Liked videos, Saved Shorts
     var j = call(S, "browse", { browseId: "VL" + id });
     function w(key, value) { lines.push(["w", key, B.clean(String(value == null ? "" : value))].join("\t")); }
     var h = (j.header && j.header.pageHeaderRenderer && j.header.pageHeaderRenderer.content && j.header.pageHeaderRenderer.content.pageHeaderViewModel) || {};
@@ -324,6 +342,24 @@
     var hero = h.heroImage && h.heroImage.contentPreviewImageViewModel && h.heroImage.contentPreviewImageViewModel.image;
     w("thumbnail", hero ? absolute(pick(hero.sources, 720)) : "");
     collect(j.contents, "browse", lines);
+  }
+
+  // The channels the account follows, as the site's side menu lists them: "u <channel id> <name> <picture> <new 1/0>".
+  function channels(S, lines) {
+    var j = call(S, "guide", {}), k;
+    function walk(list) {
+      for (var i = 0; list && i < list.length; i++) {
+        var e = list[i], g = e.guideEntryRenderer;
+        if (g) {
+          var id = g.navigationEndpoint && g.navigationEndpoint.browseEndpoint && g.navigationEndpoint.browseEndpoint.browseId;
+          if (id && /^UC/.test(id)) lines.push(["u", id, B.clean(text(g.formattedTitle)), absolute(g.thumbnail ? pick(g.thumbnail.thumbnails, 88) : ""),
+            g.presentationStyle === "GUIDE_ENTRY_PRESENTATION_STYLE_NEW_CONTENT" ? 1 : 0].join("\t"));
+        }
+        if (e.guideCollapsibleEntryRenderer) walk(e.guideCollapsibleEntryRenderer.expandableItems);
+        if (e.guideCollapsibleSectionEntryRenderer) walk(e.guideCollapsibleSectionEntryRenderer.sectionItems);
+      }
+    }
+    for (k = 0; j.items && k < j.items.length; k++) if (j.items[k].guideSubscriptionsSectionRenderer) walk(j.items[k].guideSubscriptionsSectionRenderer.items);
   }
 
   // A channel: header ("w" lines), its tabs ("t <title> <params> <selected>": the ones shown here: home, videos, live)
@@ -373,6 +409,9 @@
     return out;
   }
 
+  // One web client request outside the lists (account.js: the web sign-in's name and picture).
+  B.webCall = function (ep, body) { return call({ web: { version: VERSION_FALLBACK }, jar: {}, visitorData: "" }, ep, body); };
+
   g.bt_web = function (kind, arg, savedJson) {
     var saved = null, lines = [];
     try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
@@ -382,6 +421,11 @@
     else if (kind === "watch") watch(S, String(arg), lines);
     else if (kind === "channel") channel(S, arg, lines);
     else if (kind === "playlist") playlist(S, String(arg), lines);
+    // the signed-in account's own (a web sign-in): its subscriptions feed, history, playlists, and the channels it follows
+    else if (kind === "subscriptions") collect(call(S, "browse", { browseId: "FEsubscriptions" }).contents, "browse", lines);
+    else if (kind === "history") collect(call(S, "browse", { browseId: "FEhistory" }).contents, "browse", lines);
+    else if (kind === "playlists") collect(call(S, "browse", { browseId: "FEplaylist_aggregation" }).contents, "browse", lines);
+    else if (kind === "channels") channels(S, lines);
     else if (kind === "more") {
       var a = String(arg), i = a.indexOf(":");
       if (i < 0) throw new Error("bad page token");

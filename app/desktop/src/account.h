@@ -19,6 +19,7 @@ class Account : public QObject {
   Q_PROPERTY(QString name READ name NOTIFY changed)
   Q_PROPERTY(QString handle READ handle NOTIFY changed)
   Q_PROPERTY(QString photo READ photo NOTIFY changed)
+  Q_PROPERTY(QVariantList channels READ channels NOTIFY changed)   // followed channels (web sign-in): {id, name, photo, fresh}
   Q_PROPERTY(bool hasChannel READ hasChannel NOTIFY changed)   // without a YouTube channel no playlists can be created
   // Sign-in in progress: "" none, "starting", "waiting" (code and url shown), "browser" (the browser window is open),
   // "error"
@@ -45,6 +46,7 @@ class Account : public QObject {
   QString handle() const { return m_handle; }
   QString photo() const { return m_photo; }
   bool hasChannel() const { return m_hasChannel; }
+  QVariantList channels() const { return m_channels; }
   QString state() const { return m_state; }
   QString code() const { return m_code; }
   QString url() const { return m_url; }
@@ -80,7 +82,7 @@ class Account : public QObject {
   QString m_videoId, m_actionError;
   int m_like = 0, m_ticket = 0;
   bool m_subscribed = false, m_videoKnown = false;
-  QVariantList m_playlists;
+  QVariantList m_playlists, m_channels;
   bool m_signedIn = false, m_webSignedIn = false, m_hasChannel = true;
   QString m_name, m_handle, m_photo, m_state, m_code, m_url, m_error;
   std::shared_ptr<std::atomic<bool>> m_cancel;   // the current sign-in's stop flag

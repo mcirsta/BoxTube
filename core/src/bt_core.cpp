@@ -891,12 +891,14 @@ static bool runPage(bt_core* c, const std::string& expr, std::string& out) {
 static int runList(bt_core* c, const char* kind, const std::string& arg, bt_list** out) {
   if (!c || !out) return 1;
   *out = nullptr; t_err.clear();
-  // The account's own lists, and their next pages ("tv:<token>"), come from the full TV client (tv.js): the
-  // subscriptions feed, and the home page while signed in with the TV token only (with a web session the web
-  // client's home is the signed-in one, chips included).
-  const bool tv = !strcmp(kind, "subscriptions") || !strcmp(kind, "history") || !strcmp(kind, "playlists") || !strcmp(kind, "playlist") ||
-                  (!strcmp(kind, "home") && bt_signed_in(c) && !bt_web_signed_in(c)) || (!strcmp(kind, "more") && arg.compare(0, 3, "tv:") == 0);
-  const std::string fn = tv ? "bt_tv" : c->cfg.lists == 1 ? "bt_list" : "bt_web";
+  // The account's own lists, and their next pages ("tv:<token>"), come from the full TV client (tv.js) while
+  // signed in with the TV token: the subscriptions feed, history, playlists, and the home page if there is no web
+  // session (with one the web client's home is the signed-in one, chips included). Signed in only in the browser,
+  // the web client gives them all.
+  const bool account = !strcmp(kind, "subscriptions") || !strcmp(kind, "history") || !strcmp(kind, "playlists") || !strcmp(kind, "playlist");
+  const bool tv = (account && bt_signed_in(c)) || (!strcmp(kind, "home") && bt_signed_in(c) && !bt_web_signed_in(c)) ||
+                  (!strcmp(kind, "more") && arg.compare(0, 3, "tv:") == 0);
+  const std::string fn = tv ? "bt_tv" : c->cfg.lists == 1 && !account ? "bt_list" : "bt_web";
   std::string v;
   if (!runPage(c, fn + "(" + jstr(kind) + "," + jstr(tv && arg.compare(0, 3, "tv:") == 0 ? arg.substr(3) : arg) + ",$SAVED)", v)) return 1;
   bt_list* l = new bt_list();
@@ -922,19 +924,19 @@ int bt_search(bt_core* c, const char* query, bt_list** out) {
 }
 int bt_home(bt_core* c, bt_list** out) { return runList(c, "home", "", out); }
 int bt_subscriptions(bt_core* c, bt_list** out) {
-  if (c && !bt_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
+  if (c && !bt_signed_in(c) && !bt_web_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
   return runList(c, "subscriptions", "", out);
 }
 int bt_history(bt_core* c, bt_list** out) {
-  if (c && !bt_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
+  if (c && !bt_signed_in(c) && !bt_web_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
   return runList(c, "history", "", out);
 }
 int bt_my_playlists(bt_core* c, bt_list** out) {
-  if (c && !bt_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
+  if (c && !bt_signed_in(c) && !bt_web_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
   return runList(c, "playlists", "", out);
 }
 int bt_my_playlist(bt_core* c, const char* playlist_id, bt_list** out) {
-  if (c && !bt_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
+  if (c && !bt_signed_in(c) && !bt_web_signed_in(c)) { t_err = "not signed in"; if (out) *out = nullptr; return 1; }
   return runList(c, "playlist", playlist_id ? playlist_id : "", out);
 }
 int bt_video_account(bt_core* c, const char* video_id, int* like, int* subscribed) {
@@ -951,6 +953,16 @@ int bt_video_account(bt_core* c, const char* video_id, int* like, int* subscribe
   return 0;
 }
 static char* dupText(const std::string& s) { char* p = (char*)malloc(s.size() + 1); if (p) { memcpy(p, s.data(), s.size()); p[s.size()] = 0; } return p; }
+int bt_subscribed_channels(bt_core* c, char** text) {
+  if (!c || !text) return 1;
+  *text = nullptr; t_err.clear();
+  if (!bt_web_signed_in(c)) { t_err = "not signed in in the browser"; return 1; }
+  std::string v, out;
+  if (!runPage(c, "bt_web(\"channels\",\"\",$SAVED)", v)) return 1;
+  for (const std::string& line : split(v, '\n')) if (line.size() > 2 && line[0] == 'u' && line[1] == '\t') out += line.substr(2) + "\n";
+  *text = dupText(out);
+  return *text ? 0 : 1;
+}
 int bt_video_playlists(bt_core* c, const char* video_id, char** text) {
   if (!c || !video_id || !text) return 1;
   *text = nullptr; t_err.clear();
@@ -1200,6 +1212,19 @@ int bt_web_signin(bt_core* c) {
   if (!secret_save(webAccountFile(c), v)) { t_err = "could not save the web session"; return 1; }
   return 0;
 }
+int bt_web_renew(bt_core* c) {
+  if (!c) return 1;
+  t_err.clear();
+  std::lock_guard<std::recursive_mutex> lock(c->mu);
+  Runtime rt; std::string v;
+  if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
+  if (!useWebAccount(c, rt)) { t_err = "not signed in on the web"; return 1; }
+  const bool ok = rt.run("bt_web_renew()", v);
+  saveWebAccount(c, rt);
+  if (!ok) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
+  if (!v.empty()) { t_err = v; return 1; }
+  return 0;
+}
 int bt_web_signed_in(bt_core* c) { std::string a; return c && secret_load(webAccountFile(c), a) ? 1 : 0; }
 int bt_web_signout(bt_core* c) {
   if (!c) return 1;
@@ -1216,8 +1241,11 @@ int bt_account_info(bt_core* c, const char** name, const char** handle, const ch
   std::lock_guard<std::recursive_mutex> lock(c->mu);
   Runtime rt; std::string v;
   if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
-  if (!useAccount(c, rt)) { t_err = "not signed in"; return 1; }
-  if (!rt.run("bt_account_info()", v)) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
+  const bool tv = useAccount(c, rt), web = useWebAccount(c, rt);
+  if (!tv && !web) { t_err = "not signed in"; return 1; }
+  const bool ok = rt.run("bt_account_info()", v);
+  if (web) saveWebAccount(c, rt);
+  if (!ok) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
   const std::vector<std::string> p = split(v, '\t');
   c->accName = p.size() > 0 ? p[0] : ""; c->accHandle = p.size() > 1 ? p[1] : ""; c->accPhoto = p.size() > 2 ? p[2] : "";
   c->accChannel = p.size() > 3 && p[3] == "1" ? 1 : 0;

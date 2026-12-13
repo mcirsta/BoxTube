@@ -47,17 +47,30 @@ int main(int argc, char** argv) {
     puts(rc ? bt_last_error(core) : "signed in on the web");
     bt_close(core); return rc;
   }
+  if (!strcmp(argv[1], "webrenew")) {
+    const int rc = bt_web_renew(core);
+    puts(rc ? bt_last_error(core) : "web session renewed");
+    bt_close(core); return rc;
+  }
   if (!strcmp(argv[1], "websignout")) {
     const int rc = bt_web_signout(core);
     puts(rc ? bt_last_error(core) : "web session removed");
     bt_close(core); return rc;
   }
   if (!strcmp(argv[1], "account")) {
-    if (!bt_signed_in(core)) { puts("not signed in"); bt_close(core); return 0; }
+    if (!bt_signed_in(core) && !bt_web_signed_in(core)) { puts("not signed in"); bt_close(core); return 0; }
     const char *name = "", *handle = "", *photo = "";
     if (bt_account_info(core, &name, &handle, &photo)) { fprintf(stderr, "account: %s\n", bt_last_error(core)); bt_close(core); return 1; }
     printf("signed in as %s %s\nphoto %s\n", name, handle, photo);
     bt_close(core); return 0;
+  }
+  if (!strcmp(argv[1], "channels")) {   // the channels the account follows (web sign-in)
+    char* text = nullptr;
+    if (bt_subscribed_channels(core, &text)) { fprintf(stderr, "channels: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+    int n = 0; for (const char* p = text; *p; p++) n += *p == '\n';
+    printf("%d channels\n", n);
+    fputs(text, stdout);
+    bt_free(text); bt_close(core); return 0;
   }
   if (!strcmp(argv[1], "signout")) {
     const int rc = bt_signout(core);
