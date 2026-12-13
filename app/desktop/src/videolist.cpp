@@ -33,6 +33,7 @@ QVariant VideoList::data(const QModelIndex& index, int role) const {
     case TypeRole: return v.type;
     case PlaylistIdRole: return v.playlistId;
     case PositionRole: return v.position;
+    case MembersRole: return v.members != 0;
     default: return {};
   }
 }
@@ -41,7 +42,7 @@ QHash<int, QByteArray> VideoList::roleNames() const {
   return {{IdRole, "videoId"}, {TitleRole, "title"}, {ChannelRole, "channel"}, {ChannelIdRole, "channelId"}, {AvatarRole, "avatar"},
           {DurationRole, "duration"}, {ViewsRole, "views"}, {PublishedRole, "published"}, {ThumbnailRole, "thumbnail"},
           {SnippetRole, "snippet"}, {LiveRole, "live"}, {ShelfRole, "shelf"}, {TypeRole, "type"}, {PlaylistIdRole, "playlistId"},
-          {PositionRole, "playlistIndex"}};
+          {PositionRole, "playlistIndex"}, {MembersRole, "members"}};
 }
 
 void VideoList::home() { start(0, QString()); }
@@ -167,7 +168,7 @@ void VideoList::take(std::shared_ptr<void> owner, const bt_list* l, bool append,
     }
     last = sec;
     add.push_back({u8(it->id), u8(it->title), u8(it->channel), u8(it->channel_id), u8(it->channel_avatar), u8(it->duration), u8(it->views),
-                   u8(it->published), u8(it->thumbnail), u8(it->snippet), u8(it->playlist_id), it->length_seconds, it->live, -1, it->type, it->index, sec});
+                   u8(it->published), u8(it->thumbnail), u8(it->snippet), u8(it->playlist_id), it->length_seconds, it->live, -1, it->type, it->index, sec, it->members});
   }
   if (l || !append) { m_owner = owner; m_last = l; }   // a failed "more" keeps the page it came from (hasMore for relayout)
   if (append) {

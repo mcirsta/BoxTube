@@ -15,6 +15,7 @@ AbstractButton {
     required property string published
     required property string thumbnail
     required property int live
+    required property bool members   // for the channel's paying members only
     property bool mix: false
     signal open(string videoId)
     signal openChannel(string channelId)
@@ -75,11 +76,14 @@ AbstractButton {
                     Layout.fillWidth: true
                     text: root.channel
                     visible: text.length > 0
-                    color: Theme.secondary
+                    color: channelLink.containsMouse ? Theme.text : Theme.secondary
+                    font.underline: channelLink.containsMouse
                     font.pixelSize: 14
                     elide: Text.ElideRight
-                    MouseArea {   // the channel's page
+                    MouseArea {   // the channel's page; underlined on hover, like a link
+                        id: channelLink
                         anchors.fill: parent
+                        hoverEnabled: enabled
                         enabled: root.channelId.length > 0
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                         onClicked: root.openChannel(root.channelId)
@@ -88,9 +92,25 @@ AbstractButton {
                 Label {
                     Layout.fillWidth: true
                     text: [root.views, root.published].filter(s => s.length > 0).join(" • ")
+                    visible: text.length > 0
                     color: Theme.secondary
                     font.pixelSize: 14
                     elide: Text.ElideRight
+                }
+                Rectangle {   // "Members only", as YouTube marks it
+                    visible: root.members
+                    Layout.preferredWidth: membersLabel.implicitWidth + 12
+                    Layout.preferredHeight: membersLabel.implicitHeight + 4
+                    radius: 4
+                    color: Theme.tint
+                    Label {
+                        id: membersLabel
+                        anchors.centerIn: parent
+                        text: "\u2605 " + qsTr("Members only")
+                        color: Theme.text
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
                 }
             }
         }

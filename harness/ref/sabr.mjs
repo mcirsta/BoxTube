@@ -150,3 +150,81 @@ export async function sabrProbe({ url, ustreamerConfig, audio, video = null, poT
   }
   return res;
 }
+
+// ---------------- rebuild (plan-sabr.md, step 0) ----------------
+// Collects the media of one or two formats into an image of each original file: every MEDIA_HEADER says where its
+// bytes belong (start_range, content_length), so the result can be compared byte for byte with the same format
+// downloaded by address. Checks each packet against the track it fills (itag, last-modified, range inside the file).
+// startMs > 0 starts there with nothing buffered (a seek): which segments come first, and is the init segment resent?
+// Header fields (LuanRT/googlevideo media_header.proto): 1 header_id, 3 itag, 4 lmt, 6 start_range, 8 is_init_seg,
+// 9 sequence_number, 11 start_ms, 12 duration_ms, 14 content_length.
+export async function sabrRebuild({ url, ustreamerConfig, audio, video = null, poToken = null, client, ua, maxBytes = 8 << 20, maxRequests = 40, startMs = 0, log = () => {} }) {
+  let u = new URL(url), playbackCookie = null, playerTimeMs = startMs, rn = 1, empty = 0;
+  const tracks = new Map();   // itag -> { fmt, size, img: Buffer, have: [[s,e]...], segs, init, firstSeq, firstStart }
+  for (const f of [audio, video].filter(Boolean)) tracks.set(f.itag, { fmt: f, size: +f.contentLength, img: Buffer.alloc(+f.contentLength), have: [], segs: 0, init: null, firstSeq: null, firstStartMs: null, firstStartByte: null });
+  const ranges = new Map(), initialized = [], open = new Map();
+  const res = { requests: 0, http: [], sps: [], errors: [], redirects: 0, backoffMs: [], foreign: {}, mismatches: [], contextUpdates: 0, tracks: {} };
+  const add = (t, s, e) => { t.have.push([s, e]); t.have.sort((a, b) => a[0] - b[0]); const m = []; for (const r of t.have) { if (m.length && r[0] <= m[m.length - 1][1]) m[m.length - 1][1] = Math.max(m[m.length - 1][1], r[1]); else m.push([...r]); } t.have = m; };
+  const covered = (t, s, e) => t.have.some((r) => r[0] <= s && r[1] >= e);
+  const prefix = (t) => (t.have.length && t.have[0][0] === 0 ? t.have[0][1] : 0);
+  const total = (t) => t.have.reduce((n, r) => n + r[1] - r[0], 0);
+  const done = () => [...tracks.values()].every((t) => (startMs ? total(t) : prefix(t)) >= Math.min(maxBytes, t.size));
+  for (let i = 0; i < maxRequests && !done(); i++) {
+    const body = buildRequest({ playerTimeMs, audio, video, ustreamerConfig, poToken, playbackCookie, client, ranges: [...ranges.values()], initialized });
+    u.searchParams.set("rn", String(rn++));
+    const r = await fetch(u, { method: "POST", body, headers: { "content-type": "application/x-protobuf", accept: "application/vnd.yt-ump", "accept-encoding": "identity", "user-agent": ua, origin: "https://www.youtube.com", referer: "https://www.youtube.com/" } });
+    res.http.push(r.status); res.requests++;
+    if (r.status !== 200) { res.errors.push("HTTP " + r.status); break; }
+    const buf = Buffer.from(await r.arrayBuffer());
+    if (!buf.length) { if (++empty >= 3) { res.errors.push("empty answers"); break; } continue; }
+    empty = 0;
+    let redirect = null, backoffMs = 0, sps = null, stop = false, got = 0;
+    for (const part of umpParts(buf)) {
+      if (part.truncated) { res.errors.push("truncated part " + part.type); continue; }
+      if (part.type === 21) { const h = open.get(part.data[0]); if (h) { h.chunks.push(part.data.subarray(1)); got += part.data.length - 1; } continue; }
+      if (part.type === 22) {
+        const h = open.get(part.data[0]); open.delete(part.data[0]);
+        if (!h) continue;
+        const data = Buffer.concat(h.chunks), t = tracks.get(h.itag);
+        if (!t) { res.foreign[h.itag] = (res.foreign[h.itag] || 0) + data.length; continue; }   // a format we did not ask for
+        if (h.lmt && t.fmt.lastModified && String(h.lmt) !== String(t.fmt.lastModified)) { res.mismatches.push(`itag ${h.itag} lmt ${h.lmt} != ${t.fmt.lastModified}`); continue; }
+        if (h.start + data.length > t.size || (h.len && h.len !== data.length)) { res.mismatches.push(`itag ${h.itag} seq ${h.seq} range ${h.start}+${data.length} (header ${h.len}) size ${t.size}`); continue; }
+        data.copy(t.img, h.start); add(t, h.start, h.start + data.length);
+        if (h.init) t.init = { start: h.start, len: data.length };
+        else {
+          t.segs++;
+          if (t.firstSeq === null) { t.firstSeq = h.seq; t.firstStartMs = h.startMs; t.firstStartByte = h.start; }
+          const cur = ranges.get(h.itag);
+          if (!cur) ranges.set(h.itag, { fmt: t.fmt, startMs: h.startMs, durationMs: h.durationMs, startSeq: h.seq, endSeq: h.seq });
+          else if (h.seq > cur.endSeq) { cur.endSeq = h.seq; cur.durationMs = h.startMs + h.durationMs - cur.startMs; }
+        }
+        continue;
+      }
+      let m; try { m = pbDecode(part.data); } catch (e) { res.errors.push((PART[part.type] || part.type) + ": " + e.message); continue; }
+      if (part.type === 20) open.set(num(m, 1), { itag: num(m, 3), lmt: m.has(4) ? String(m.get(4)[0]) : null, start: num(m, 6) || 0, init: !!num(m, 8), seq: num(m, 9), startMs: num(m, 11) || 0, durationMs: num(m, 12) || 0, len: num(m, 14) || 0, chunks: [] });
+      else if (part.type === 58) { sps = num(m, 1); res.sps.push(sps); }
+      else if (part.type === 44) { res.errors.push(`SABR_ERROR ${str(m, 1)} code=${num(m, 2)}`); stop = true; }
+      else if (part.type === 43) redirect = str(m, 1);
+      else if (part.type === 46) { res.errors.push("RELOAD_PLAYER_RESPONSE"); stop = true; }
+      else if (part.type === 35) { if (m.has(7)) playbackCookie = Buffer.from(m.get(7)[0]); backoffMs = num(m, 4) || 0; if (backoffMs) res.backoffMs.push(backoffMs); }
+      else if (part.type === 42) { const fid = m.has(2) ? pbDecode(m.get(2)[0]) : new Map(); const itag = num(fid, 1); if (tracks.has(itag) && !initialized.some((f) => f.itag === itag)) initialized.push(tracks.get(itag).fmt); }
+      else if (part.type === 57) res.contextUpdates++;
+    }
+    log(`request ${i + 1}: t=${playerTimeMs} ms, ${got} media bytes, sps ${sps}${backoffMs ? ", backoff " + backoffMs : ""}${redirect ? ", redirect" : ""}`);
+    if (stop) break;
+    if (redirect) { u = new URL(redirect); res.redirects++; continue; }
+    const ends = [...ranges.values()].map((x) => x.startMs + x.durationMs);
+    const next = ends.length === tracks.size ? Math.min(...ends) : playerTimeMs;
+    if (!got && next === playerTimeMs && sps === 3) { res.errors.push("refused (ATTESTATION_REQUIRED)"); break; }
+    playerTimeMs = next;
+    if (backoffMs) await new Promise((ok) => setTimeout(ok, Math.min(backoffMs, 10000)));
+  }
+  for (const [itag, t] of tracks) {
+    const ir = t.fmt.initRange, xr = t.fmt.indexRange;
+    res.tracks[itag] = { size: t.size, prefix: prefix(t), ranges: t.have.length, segments: t.segs, init: t.init,
+      initRange: ir ? `${ir.start}-${ir.end}` : null, initCovered: ir ? covered(t, +ir.start, +ir.end + 1) : null,
+      indexRange: xr ? `${xr.start}-${xr.end}` : null, indexCovered: xr ? covered(t, +xr.start, +xr.end + 1) : null,
+      firstSeq: t.firstSeq, firstStartMs: t.firstStartMs, firstStartByte: t.firstStartByte, img: t.img };
+  }
+  return res;
+}

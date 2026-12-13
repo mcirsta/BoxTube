@@ -455,8 +455,9 @@ Item {
                         id: channelText
                         spacing: 0
                         TapHandler { onTapped: root.openChannel(root.page.channelId) }   // the channel's page
-                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                        HoverHandler { id: channelHover; cursorShape: Qt.PointingHandCursor }
                         Label {
+                            font.underline: channelHover.hovered   // like a link
                             text: root.page.channel + (root.page.verified ? "  ✓" : "")
                             color: Theme.text
                             font.pixelSize: 16

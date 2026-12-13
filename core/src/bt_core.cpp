@@ -6,6 +6,7 @@
 #include "bt_secret.h"
 #include "bt_chrome.h"
 #include "bt_net.h"
+#include "bt_sabr.h"
 #include "../../harness/native/engine.h"
 #include "../../harness/native/platform.h"
 #include "../../harness/native/slicer.h"
@@ -335,7 +336,8 @@ struct Players {
 };
 
 // ---------------------------------------------------------------- video
-struct FormatRec { std::string mime, codecs, quality, url, lang, trackName; bt_format f{}; bool muxed = false; };
+struct FormatRec { std::string mime, codecs, quality, url, lang, trackName; bt_format f{}; bool muxed = false;
+                   std::string lmt, xtags; };   // for SABR: how the server names the format
 struct CaptionRec { std::string lang, name, url; bt_caption c{}; };
 struct bt_video {
   std::vector<std::pair<std::string, std::string>> fields;
@@ -364,6 +366,7 @@ static bool parseVideo(const std::string& text, bt_video& v) {
       r.f.itag = atoi(p[1].c_str()); r.f.width = atoi(p[4].c_str()); r.f.height = atoi(p[5].c_str()); r.f.fps = atoi(p[6].c_str());
       r.f.bitrate = atoll(p[7].c_str()); r.f.content_length = atoll(p[8].c_str()); r.f.audio_sample_rate = atoi(p[9].c_str()); r.f.audio_channels = atoi(p[10].c_str());
       if (p.size() >= 17) { r.f.audio_track = atoi(p[14].c_str()); r.lang = p[15]; r.trackName = p[16]; }
+      if (p.size() >= 19) { r.lmt = p[17]; r.xtags = p[18]; }
       v.formats.push_back(std::move(r));
     } else if (p.size() >= 5 && p[0] == "s") {
       CaptionRec r; r.lang = p[1]; r.name = p[2]; r.c.automatic = atoi(p[3].c_str()); r.url = p[4];
@@ -605,6 +608,57 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
   if (got) *got = n;
   if (http_status) *http_status = status;
   return t_err.empty() ? 0 : 1;
+}
+
+// SABR (report/plan-sabr.md): both tracks over the streaming protocol, every byte to cb with its offset in its file.
+int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio, long long start_ms, int max_requests, bt_sabr_cb cb, void* user) {
+  if (!c || !v || !audio || !cb) return 1;
+  t_err.clear();
+  const std::string url = bt_video_field(v, "sabr_url");
+  if (url.empty()) { t_err = "no SABR address for this video"; return 1; }
+  const FormatRec* recs[2] = {nullptr, nullptr};
+  for (const FormatRec& r : v->formats) { if (&r.f == audio) recs[0] = &r; if (video && &r.f == video) recs[1] = &r; }
+  if (!recs[0] || (video && !recs[1])) { t_err = "format not of this video"; return 1; }
+  std::vector<sabr::Format> tracks;
+  for (const FormatRec* r : recs) if (r) { sabr::Format f; f.itag = r->f.itag; f.lmt = r->lmt; f.xtags = r->xtags; f.size = r->f.content_length; f.height = r->f.height; tracks.push_back(f); }
+  sabr::Client cl;
+  const std::vector<std::string> ci = split(bt_video_field(v, "sabr_client"), ',');
+  if (ci.size() >= 6) { cl.id = atoi(ci[0].c_str()); cl.version = ci[1]; cl.osName = ci[2]; cl.osVersion = ci[3]; cl.deviceMake = ci[4]; cl.deviceModel = ci[5]; }
+  cl.userAgent = bt_video_field(v, "user_agent");
+  std::string pot; { std::lock_guard<std::recursive_mutex> lock(c->mu); pot = v->pot; }
+  sabr::Session s(url, sabr::base64Decode(bt_video_field(v, "sabr_config")), cl, sabr::base64Decode(pot), tracks, c->http.getCaFile());
+
+  struct Out : sabr::Sink {
+    const bt_format* f[2]; bt_sabr_cb cb; void* user;
+    bool data(const sabr::Segment& sg, long long at, const unsigned char* p, size_t n) override { return cb(user, f[sg.track], at, p, n) == 0; }
+  } out;
+  out.f[0] = audio; out.f[1] = video; out.cb = cb; out.user = user;
+  long long t = start_ms;
+  int idle = 0; bool minted = false;
+  for (int i = 0; i < max_requests; i++) {
+    const sabr::Answer a = s.request(t, out);
+    if (a.stopped) return 0;
+    if (!a.error.empty()) { t_err = a.error; return 1; }
+    if (a.foreignBytes) c->log("SABR: skipped " + std::to_string(a.foreignBytes) + " bytes of formats not asked for");
+    if (a.redirected) continue;
+    if (s.finished()) return 0;
+    // No token, or one the server does not take (2 pending, 3 required): make one for the session, once (as bt_fetch).
+    if ((a.protection == 2 || a.protection == 3) && !minted && c->cfg.pot_mode != 1 && !v->visitor.empty()) {
+      minted = true;
+      std::lock_guard<std::recursive_mutex> lock(c->mu);
+      if (v->pot.empty()) { std::string st; int bytes = 0; const std::string p = sessionPot(c, v->clientKey, v->visitor, st, bytes); if (!p.empty()) const_cast<bt_video*>(v)->pot = p; }
+      if (!v->pot.empty()) { c->log("SABR: attestation " + std::string(a.protection == 2 ? "pending" : "required") + "; sending the session's PO token"); s.setPoToken(sabr::base64Decode(v->pot)); }
+    }
+    const long long next = s.bufferedEndMs();
+    if (!a.mediaBytes && next <= t) {
+      if (a.protection == 3) { t_err = "SABR: the server wants a PO token it accepts (attestation required)"; return 1; }
+      if (++idle >= 3) { t_err = "SABR: the server sends nothing more"; return 1; }
+    } else idle = 0;
+    if (next > t) t = next;
+    if (a.backoffMs > 0) plat_sleep_ms((int)(a.backoffMs < 30000 ? a.backoffMs : 30000));
+  }
+  t_err = "SABR: request limit reached";
+  return 1;
 }
 
 }  // extern "C"
@@ -877,6 +931,7 @@ static ItemRec itemOf(const std::vector<std::string>& p, int shelf) {
   r.views = p[8]; r.published = p[9]; r.thumbnail = p[10]; r.snippet = p[12];
   r.it.length_seconds = atoi(p[6].c_str()); r.it.live = atoi(p[11].c_str()); r.shelf = shelf;
   if (p.size() >= 16) { r.type = atoi(p[13].c_str()); r.playlistId = p[14]; r.index = atoi(p[15].c_str()); }
+  if (p.size() >= 17) r.it.members = atoi(p[16].c_str());
   return r;
 }
 static void finishItems(bt_list& l) {

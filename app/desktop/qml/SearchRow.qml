@@ -67,12 +67,13 @@ AbstractButton {
                 }
                 Label {
                     text: root.channel
-                    color: Theme.secondary
+                    color: channelHover.hovered ? Theme.text : Theme.secondary
+                    font.underline: channelHover.hovered
                     font.pixelSize: 12
                 }
-                // avatar and name: the channel's page
+                // avatar and name: the channel's page; the name underlined on hover, like a link
                 TapHandler { enabled: root.channelId.length > 0; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openChannel(root.channelId) }
-                HoverHandler { enabled: root.channelId.length > 0; cursorShape: Qt.PointingHandCursor }
+                HoverHandler { id: channelHover; enabled: root.channelId.length > 0; cursorShape: Qt.PointingHandCursor }
             }
             Label {
                 Layout.fillWidth: true

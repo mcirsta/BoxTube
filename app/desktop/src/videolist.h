@@ -56,9 +56,9 @@ class VideoList : public QAbstractListModel {
   Q_PROPERTY(int reflowColumns READ reflowColumns WRITE setReflowColumns NOTIFY changed)
  public:
   // shelf: the section shown in (-1 while a shelf waits for its place); rawShelf: the section in page order
-  struct Video { QString id, title, channel, channelId, avatar, duration, views, published, thumbnail, snippet, playlistId; int lengthSeconds = 0, live = 0, shelf = -1, type = 0, position = -1, rawShelf = -1; };
+  struct Video { QString id, title, channel, channelId, avatar, duration, views, published, thumbnail, snippet, playlistId; int lengthSeconds = 0, live = 0, shelf = -1, type = 0, position = -1, rawShelf = -1, members = 0; };
   enum Role { IdRole = Qt::UserRole + 1, TitleRole, ChannelRole, ChannelIdRole, AvatarRole, DurationRole, ViewsRole, PublishedRole,
-              ThumbnailRole, SnippetRole, LiveRole, ShelfRole, TypeRole, PlaylistIdRole, PositionRole };
+              ThumbnailRole, SnippetRole, LiveRole, ShelfRole, TypeRole, PlaylistIdRole, PositionRole, MembersRole };
   // type: 0 video, 1 Short, 2 playlist; playlistId and playlistIndex: a playlist, or the playlist a video is listed in
   explicit VideoList(QObject* parent = nullptr) : QAbstractListModel(parent), m_sections(new SectionList(this)) {}
   SectionList* sections() const { return m_sections; }

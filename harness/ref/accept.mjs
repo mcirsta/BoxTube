@@ -22,7 +22,7 @@ import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { ROOT, fetchChallenge, generateIT, harnessCmd } from "./net.mjs";
 import { makeRuntime } from "./node-ref.mjs";
-import { sabrProbe, SPS } from "./sabr.mjs";
+import { sabrProbe, sabrRebuild, SPS } from "./sabr.mjs";
 import { attMint, attPrepare } from "./att.mjs";
 
 const arg = (k, d) => { const i = process.argv.indexOf("--" + k); return i > 0 ? process.argv[i + 1] : d; };
@@ -470,6 +470,39 @@ try {
       result.potAcceptedBy.gvsSabr = result.sabr.potAccepted;
       result.potAcceptedBy.gvsSabrAttLogFlow = result.sabr.attLogFlowPotAccepted;
       if ((result.sabr.potAccepted || result.sabr.attLogFlowPotAccepted) && result.sabr.corruptedPotRejected && result.sabr.randomPotRejected) via.push("sabr:" + S.key);
+
+      // --sabr-rebuild FILE (plan-sabr.md step 0): the format of the plain download (--itag) rebuilt over SABR into
+      // FILE.<itag>, compared byte for byte with --save-media; then a seek (nothing buffered, start at --seek-pct of
+      // the length). Needs --sabr-client same, so both come from one player response.
+      const rebuildTo = arg("sabr-rebuild", "");
+      if (rebuildTo && fmt && S.key === clientKey) {
+        const okTok = (r) => r && r.sps.length && r.sps.every((x) => x === 1);
+        const token = okTok(out.sabr_pot_visitor_bound) ? pots[S.sess.visitorData] : okTok(out.sabr_pot_video_bound) ? potS : okTok(out.sabr_no_pot) ? null : pots[S.sess.visitorData] || potS;
+        const full = (f) => f && { ...fid(f), contentLength: f.contentLength, initRange: f.initRange, indexRange: f.indexRange, mime: f.mimeType };
+        const isAudio = /^audio\//.test(fmt.mimeType);
+        const a = isAudio ? fmt : audio, v = isAudio ? null : fmt;
+        const base2 = { ...common, audio: full(a), video: full(v), poToken: token ? b64u(token) : null, log: (l) => console.log("  sabr", l) };
+        const t0r = Date.now();
+        const rb = await sabrRebuild({ ...base2, maxBytes: wantMb << 20 });
+        const tr = rb.tracks[fmt.itag];
+        writeFileSync(rebuildTo + "." + fmt.itag, tr.img.subarray(0, tr.prefix));
+        let same = null, plainBytes = 0;
+        if (saveMedia && existsSync(saveMedia)) {
+          const plain = readFileSync(saveMedia); plainBytes = plain.length;
+          const n = Math.min(plain.length, tr.prefix);
+          same = n > 0 && plain.subarray(0, n).equals(tr.img.subarray(0, n));
+          if (!same) { let k = 0; while (k < n && plain[k] === tr.img[k]) k++; step("sabr_rebuild_diff", { firstDifferentByte: k }); }
+        }
+        const view = (x) => { const { img, ...rest } = x; return rest; };
+        step("sabr_rebuild", { client: S.key, token: token ? (token === pots[S.sess.visitorData] ? "visitor-bound" : "video-bound") : "none", ms: Date.now() - t0r, requests: rb.requests, sps: [...new Set(rb.sps)], backoffMs: rb.backoffMs, redirects: rb.redirects, errors: rb.errors, foreign: rb.foreign, mismatches: rb.mismatches, contextUpdates: rb.contextUpdates,
+          tracks: Object.fromEntries(Object.entries(rb.tracks).map(([k, x]) => [k, view(x)])), comparedBytes: Math.min(plainBytes, tr.prefix), identical: same });
+        // a seek: nothing buffered, start well into the video
+        const dur = +(fmt.approxDurationMs || 0), at = Math.round(dur * +arg("seek-pct", "0.5"));
+        if (dur) {
+          const sk = await sabrRebuild({ ...base2, startMs: at, maxBytes: 1 << 20, maxRequests: 4 });
+          step("sabr_seek", { atMs: at, requests: sk.requests, errors: sk.errors, mismatches: sk.mismatches, foreign: sk.foreign, tracks: Object.fromEntries(Object.entries(sk.tracks).map(([k, x]) => [k, { firstSeq: x.firstSeq, firstStartMs: x.firstStartMs, firstStartByte: x.firstStartByte, init: x.init, segments: x.segments, ranges: x.ranges }])) });
+        }
+      }
     }
   }
   // (potRequiredObserved / potValidatedObserved keep their original meaning: plain-HTTPS GVS `pot` parameter only.)

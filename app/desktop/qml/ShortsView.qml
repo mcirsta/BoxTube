@@ -117,9 +117,10 @@ Item {
                 Label {
                     text: info.channel
                     color: "white"
+                    font.underline: shortChannel.containsMouse
                     font.pixelSize: 14
                     font.weight: Font.Medium
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.openChannel(info.channelId) }
+                    MouseArea { id: shortChannel; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openChannel(info.channelId) }
                 }
             }
             Label {

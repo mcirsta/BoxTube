@@ -229,7 +229,7 @@
     session: function (saved) { S = { C: CLIENTS.tv_simply, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "", web: saved && saved.web ? saved.web : null, tv: saved && saved.tv ? saved.tv : null }; return S; },
     // One list line: i id title channel channelId avatar lengthSeconds duration views published thumbnail live snippet
     line: function (o) { return ["i", o.id, clean(o.title), clean(o.channel), clean(o.channelId), clean(o.avatar), o.lengthSeconds || 0, clean(o.duration), clean(o.views), clean(o.published), clean(o.thumbnail), o.live || 0, clean(o.snippet),
-      o.type || 0, clean(o.playlistId), o.index == null ? -1 : o.index].join("\t"); } };   // type: 0 video, 1 Short, 2 playlist
+      o.type || 0, clean(o.playlistId), o.index == null ? -1 : o.index, o.members ? 1 : 0].join("\t"); } };   // type: 0 video, 1 Short, 2 playlist
 
   g.bt_player = function (sts) {
     var C = S.C, client = { clientName: C.name, clientVersion: C.version, userAgent: C.ua }, k;
@@ -255,6 +255,7 @@
     }
     var hn = /\/n\/([^\/]+)/.exec(sd.hlsManifestUrl || "");   // a live manifest carries n in its path, solved like the formats'
     S.hlsN = hn ? hn[1] : "";
+    S.sabrN = qget(sd.serverAbrStreamingUrl || "", "n") || "";   // SABR address (plan-sabr.md): n solved like the formats'
     if (!S.fmts.length) throw new Error("no direct format URLs for this client (" + all.length + " formats listed)");
     return ps.status;
   };
@@ -262,6 +263,7 @@
   g.bt_challenges = function () {
     var seen = {}, out = [], i, x;
     if (S && S.hlsN) { seen["n" + S.hlsN] = 1; out.push("yt_solve('n'," + JSON.stringify(S.hlsN) + ")"); }
+    if (S && S.sabrN && !seen["n" + S.sabrN]) { seen["n" + S.sabrN] = 1; out.push("yt_solve('n'," + JSON.stringify(S.sabrN) + ")"); }
     for (i = 0; S && S.fmts && i < S.fmts.length; i++) {
       x = S.fmts[i];
       if (x.nIn && !seen["n" + x.nIn]) { seen["n" + x.nIn] = 1; out.push("yt_solve('n'," + JSON.stringify(x.nIn) + ")"); }
@@ -286,6 +288,18 @@
     v("live", vd.isLive ? 1 : vd.isUpcoming ? 2 : 0); v("hls", hls);
     v("dash", sd.dashManifestUrl || "");
     v("client", S.key); v("player", S.playerId); v("sts", S.sts); v("user_agent", S.C.ua);
+    // SABR (plan-sabr.md): the address with n solved, the streamer config (base64url) and the client as the requests
+    // must name it. Empty when the answer has no SABR address.
+    var sabr = sd.serverAbrStreamingUrl || "", mc = S.pr.playerConfig && S.pr.playerConfig.mediaCommonConfig;
+    if (sabr && S.sabrN) {
+      if (!(S.sabrN in nDone)) nDone[S.sabrN] = yt_solve("n", S.sabrN);
+      if (typeof nDone[S.sabrN] !== "string" || nDone[S.sabrN] === S.sabrN) sabr = "";   // unsolved: no SABR, the rest still works
+      else sabr = qset(sabr, "n", nDone[S.sabrN]);
+    }
+    var ex = S.C.extra || {};
+    v("sabr_url", sabr);
+    v("sabr_config", sabr && mc && mc.mediaUstreamerRequestConfig && mc.mediaUstreamerRequestConfig.videoPlaybackUstreamerConfig || "");
+    v("sabr_client", [S.C.id, S.C.version, ex.osName || "", ex.osVersion || "", ex.deviceMake || "", ex.deviceModel || ""].join(","));
     // Subtitles: one line per track, its address asking for WebVTT.
     //   s  language  name  auto (1: speech recognition)  url
     var ct = S.pr.captions && S.pr.captions.playerCaptionsTracklistRenderer && S.pr.captions.playerCaptionsTracklistRenderer.captionTracks || [];
@@ -327,8 +341,11 @@
       var track = !f.audioTrack && !acont ? 0 : acont === "original" || /\.4$/.test(at.id || "") || /original/i.test(at.displayName || "") ? 1 : at.audioIsDefault ? 2 : 3;
       // f  itag  mime  codecs  width  height  fps  bitrate  contentLength  sampleRate  channels  quality  muxed  url
       //    track (0 only one, 1 original, 2 YouTube's default, 3 another dub)  language  trackName
+      //    for SABR: lastModified  xtags  init "start-end"  index "start-end" (bytes, inclusive)
+      var rng = function (r) { return r ? r.start + "-" + r.end : ""; };
       lines.push(["f", f.itag, clean(mm[1]), clean(mm[2]), f.width || 0, f.height || 0, f.fps || 0, f.bitrate || 0, f.contentLength || 0,
-        f.audioSampleRate || 0, f.audioChannels || 0, clean(f.qualityLabel || ""), x.muxed ? 1 : 0, url, track, clean(lang), clean(at.displayName || "")].join("\t"));
+        f.audioSampleRate || 0, f.audioChannels || 0, clean(f.qualityLabel || ""), x.muxed ? 1 : 0, url, track, clean(lang), clean(at.displayName || ""),
+        clean(f.lastModified || ""), clean(f.xtags || ""), rng(f.initRange), rng(f.indexRange)].join("\t"));
     }
     return lines.join("\n");
   };

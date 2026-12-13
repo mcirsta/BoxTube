@@ -82,10 +82,13 @@ Item {
                         Label {
                             text: root.page.owner
                             color: "white"
+                            font.underline: ownerLink.containsMouse
                             font.pixelSize: 14
                             font.weight: Font.Medium
-                            MouseArea {
+                            MouseArea {   // underlined on hover, like a link
+                                id: ownerLink
                                 anchors.fill: parent
+                                hoverEnabled: enabled
                                 enabled: root.page.ownerId.length > 0
                                 cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                                 onClicked: root.openChannel(root.page.ownerId)
@@ -200,17 +203,33 @@ Item {
                                     maximumLineCount: 2
                                     elide: Text.ElideRight
                                 }
-                                Label {
+                                RowLayout {   // the channel (underlined on hover, like a link), views, age
                                     Layout.fillWidth: true
-                                    text: [row.channel, row.views, row.published].filter(s => s.length > 0).join(" • ")
-                                    color: Theme.secondary
-                                    font.pixelSize: 12
-                                    elide: Text.ElideRight
-                                    MouseArea {
-                                        anchors.fill: parent
-                                        enabled: row.channelId.length > 0
-                                        cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                                        onClicked: root.openChannel(row.channelId)
+                                    spacing: 0
+                                    Label {
+                                        Layout.maximumWidth: parent.width
+                                        text: row.channel
+                                        visible: text.length > 0
+                                        color: rowChannel.containsMouse ? Theme.text : Theme.secondary
+                                        font.underline: rowChannel.containsMouse
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
+                                        MouseArea {
+                                            id: rowChannel
+                                            anchors.fill: parent
+                                            hoverEnabled: enabled
+                                            enabled: row.channelId.length > 0
+                                            cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                                            onClicked: root.openChannel(row.channelId)
+                                        }
+                                    }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: (row.channel.length > 0 ? " • " : "") + [row.views, row.published].filter(s => s.length > 0).join(" • ")
+                                        visible: row.views.length > 0 || row.published.length > 0
+                                        color: Theme.secondary
+                                        font.pixelSize: 12
+                                        elide: Text.ElideRight
                                     }
                                 }
                             }

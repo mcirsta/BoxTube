@@ -75,11 +75,14 @@ AbstractButton {
                 Layout.fillWidth: true
                 visible: text.length > 0
                 text: root.channel
-                color: Theme.secondary
+                color: channelLink.containsMouse ? Theme.text : Theme.secondary
+                font.underline: channelLink.containsMouse
                 font.pixelSize: 14
                 elide: Text.ElideRight
-                MouseArea {   // the owner's channel
+                MouseArea {   // the owner's channel; underlined on hover, like a link
+                    id: channelLink
                     anchors.fill: parent
+                    hoverEnabled: enabled
                     enabled: root.channelId.length > 0
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
                     onClicked: root.openChannel(root.channelId)

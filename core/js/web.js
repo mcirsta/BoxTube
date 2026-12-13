@@ -154,8 +154,12 @@
         B.clean(tb.likeCountNotliked), B.clean(tb.replyCount), rt ? ep + ":" + rt : "", flags, p.replyLevel || 0, esc(p.content && p.content.content)].join("\t"));
     }
     function videoRenderer(v) {   // search, home, older watch pages
-      var live = 0, k, b, o;
-      for (k = 0; v.badges && k < v.badges.length; k++) { b = v.badges[k].metadataBadgeRenderer; if (b && /LIVE/.test(b.style || "")) live = 1; }
+      var live = 0, members = 0, k, b, o;
+      for (k = 0; v.badges && k < v.badges.length; k++) {
+        b = v.badges[k].metadataBadgeRenderer;
+        if (b && /LIVE/.test(b.style || "")) live = 1;
+        if (b && /MEMBERS_ONLY/.test(b.style || "")) members = 1;
+      }
       for (k = 0; v.thumbnailOverlays && k < v.thumbnailOverlays.length; k++) {
         o = v.thumbnailOverlays[k].thumbnailOverlayTimeStatusRenderer;
         if (o && o.style === "LIVE") live = 1; else if (o && o.style === "UPCOMING") live = 2;
@@ -166,7 +170,7 @@
       var snip = v.detailedMetadataSnippets && v.detailedMetadataSnippets[0] ? text(v.detailedMetadataSnippets[0].snippetText) : text(v.descriptionSnippet);
       add({ id: v.videoId, title: text(v.title), channel: text(owner), channelId: browseId(owner), avatar: av ? pick(av.thumbnail.thumbnails, 68) : "",
         lengthSeconds: seconds(duration), duration: duration, views: text(v.shortViewCountText) || text(v.viewCountText), published: text(v.publishedTimeText),
-        thumbnail: pick(v.thumbnail && v.thumbnail.thumbnails, 720, true), live: live, snippet: snip });
+        thumbnail: pick(v.thumbnail && v.thumbnail.thumbnails, 720, true), live: live, snippet: snip, members: members });
     }
     function playlistRow(v) {   // a playlist's video in the older layout (Watch later): "2.8M views • 15 years ago"
       var info = v.videoInfo && v.videoInfo.runs || [], duration = text(v.lengthText), we = watchEndpoint(v.navigationEndpoint);
@@ -182,7 +186,15 @@
       // Mix as the watch page's playlist; the card shows "Mix" where a video has its length.
       var mix = playlist && /^RD/.test(l.contentId || "");
       if (mix) playlist = false;
-      var md = (l.metadata && l.metadata.lockupMetadataViewModel) || {}, rows = (md.metadata && md.metadata.contentMetadataViewModel && md.metadata.contentMetadataViewModel.metadataRows) || [];
+      var md = (l.metadata && l.metadata.lockupMetadataViewModel) || {}, allRows = (md.metadata && md.metadata.contentMetadataViewModel && md.metadata.contentMetadataViewModel.metadataRows) || [];
+      // A row of badges alone is not a text row: it marks the video. A members-only video has "Members only"
+      // (BADGE_MEMBERS_ONLY), or where YouTube offers a free trial of the membership "Try for RON 0" (BADGE_COMMERCE).
+      var rows = [], members = 0;
+      for (var ri = 0; ri < allRows.length; ri++) {
+        for (var bi = 0; allRows[ri].badges && bi < allRows[ri].badges.length; bi++)
+          if (/MEMBERS_ONLY|COMMERCE/.test(((allRows[ri].badges[bi].badgeViewModel) || {}).badgeStyle || "")) members = 1;
+        if (allRows[ri].metadataParts && allRows[ri].metadataParts.length) rows.push(allRows[ri]);
+      }
       var ct = l.contentImage && l.contentImage.collectionThumbnailViewModel;
       var tv = ct ? ct.primaryThumbnail && ct.primaryThumbnail.thumbnailViewModel : l.contentImage && l.contentImage.thumbnailViewModel, live = 0, duration = "", k, m, b;
       var we = watchEndpoint(l.rendererContext);
@@ -207,9 +219,10 @@
         return;
       }
       if (mix && !we.videoId) return;
+      if (r1.length === 1 && !/view|watching/i.test(r1[0])) r1 = ["", r1[0]];   // the date alone (members-only videos)
       add({ id: mix ? we.videoId : l.contentId, title: text(md.title), channel: one ? "" : row(0).join(" "), channelId: browseId(md.image), avatar: avatar && avatar.avatarViewModel ? pick(avatar.avatarViewModel.image.sources, 68) : "",
         lengthSeconds: seconds(duration), duration: live ? "" : duration, views: r1[0] || "", published: r1.slice(1).join(" · "),
-        thumbnail: tv && tv.image ? pick(tv.image.sources, 720, true) : "", live: live, snippet: "",
+        thumbnail: tv && tv.image ? pick(tv.image.sources, 720, true) : "", live: live, snippet: "", members: members,
         playlistId: mix ? l.contentId : we.playlistId || "", index: mix ? 0 : we.playlistId && we.index != null ? we.index : -1 });
     }
     walk(root);

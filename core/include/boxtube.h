@@ -79,6 +79,15 @@ typedef int (*bt_data_cb)(void* user, const unsigned char* data, size_t n);
 int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset, long long length,
              bt_data_cb cb, void* user, long long* got, int* http_status);
 
+/* SABR (report/plan-sabr.md): the tracks over YouTube's streaming protocol instead of their addresses, for videos
+   whose answer has a SABR address (bt_video_field "sabr_url"). audio, and video if not NULL, from start_ms; cb gets
+   every byte of both with its offset in its file (in order within a segment, segments as the server sends them,
+   about 10 s of both tracks per request); it returns non-zero to stop. Ends at the end of the video, when cb stops,
+   or after max_requests. Nothing is kept here: memory stays a few kilobytes. Returns 0 on success. */
+typedef int (*bt_sabr_cb)(void* user, const bt_format* f, long long offset, const unsigned char* data, size_t n);
+int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio, long long start_ms,
+                  int max_requests, bt_sabr_cb cb, void* user);
+
 /* Saves a video to a file: a video format and an audio format downloaded side by side and joined into one file
    without re-encoding; path's extension picks the container (bt_download_ext gives the one that holds both). A path
    ending in .mp3 with no video gets the audio re-encoded to MP3 at 192 kbps.
@@ -135,6 +144,7 @@ typedef struct bt_item {
                               video count "17 videos", published its second line) */
   const char* playlist_id; /* a playlist; for a video, the playlist it is listed in (a playlist page), else "" */
   int index;               /* a video's position in that playlist, from 0; -1 if none */
+  int members;             /* 1: for the channel's paying members only ("Members only") */
 } bt_item;
 typedef struct bt_list bt_list;
 int bt_search(bt_core* c, const char* query, bt_list** out);   /* 0 on success */

@@ -127,6 +127,7 @@ int main(int argc, char** argv) {
         printf("%s %s  %-8s %-12s %-14s %s | %s%s", it->type == 1 ? "S" : it->type == 2 ? "P" : " ", it->type == 2 ? it->playlist_id : it->id,
                it->live == 1 ? "LIVE" : it->live == 2 ? "upcoming" : it->duration, it->views, it->published, it->title, it->channel, *it->channel_avatar || it->type ? "" : " (no avatar)");
         if (it->index >= 0) printf(" #%d", it->index);
+        if (it->members) printf(" [members]");
         printf("\n");
       }
       if (*bt_list_message(l)) printf("message: %s\n", bt_list_message(l));
@@ -224,6 +225,57 @@ int main(int argc, char** argv) {
     if (rc) fprintf(stderr, "download failed: %s\n", bt_download_error()); else printf("saved in %.0f ms\n", nowMs() - d0);
     bt_video_free(dv); bt_close(core);
     return rc;
+  }
+  if (!strcmp(argv[1], "sabr")) {   // sabr <videoId> --out <base> [--itag N] [--aitag N] [--audio-only] [--start MS] [--compare]
+    const char* out = arg(argc, argv, "--out", nullptr);
+    if (argc < 3 || !out) { fputs("sabr <videoId> --out <base> [--itag N (video)] [--aitag N (audio, default 140)] [--audio-only] [--start MS] [--compare]\n", stderr); bt_close(core); return 2; }
+    bt_video* dv = nullptr;
+    if (bt_resolve(core, argv[2], nullptr, &dv)) { fprintf(stderr, "resolve failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+    const int vi = atoi(arg(argc, argv, "--itag", "0")), ai = atoi(arg(argc, argv, "--aitag", "140"));
+    const bt_format *fv = nullptr, *fa = nullptr;
+    for (int i = 0; i < bt_video_format_count(dv); i++) { const bt_format* f = bt_video_format(dv, i); if (vi && f->itag == vi) fv = f; if (f->itag == ai) fa = f; }
+    if (flag(argc, argv, "--audio-only")) fv = nullptr;
+    if (!fa || (vi && !fv)) { fputs("no such formats\n", stderr); bt_video_free(dv); bt_close(core); return 1; }
+    // Each track to <base>.<itag>, written where SABR says its bytes go (no buffer of our own).
+    struct Files { const bt_format* f[2]; FILE* fp[2]; long long bytes[2]; } fl{{fa, fv}, {nullptr, nullptr}, {0, 0}};
+    for (int k = 0; k < 2; k++) if (fl.f[k]) {
+      const std::string p = std::string(out) + "." + std::to_string(fl.f[k]->itag);
+      fl.fp[k] = fopen(p.c_str(), "wb");
+      if (!fl.fp[k]) { fprintf(stderr, "cannot write %s\n", p.c_str()); bt_video_free(dv); bt_close(core); return 1; }
+      printf("%s  %d %s, %lld bytes\n", p.c_str(), fl.f[k]->itag, fl.f[k]->codecs, fl.f[k]->content_length);
+    }
+    const double d0 = nowMs();
+    const int rc = bt_sabr_fetch(core, dv, fv, fa, atoll(arg(argc, argv, "--start", "0")), 1000, [](void* u, const bt_format* f, long long at, const unsigned char* p, size_t n) -> int {
+      Files* x = (Files*)u; const int k = f == x->f[0] ? 0 : 1;
+      if (_fseeki64(x->fp[k], at, SEEK_SET) || fwrite(p, 1, n, x->fp[k]) != n) return 1;
+      x->bytes[k] += (long long)n;
+      return 0;
+    }, &fl);
+    for (int k = 0; k < 2; k++) if (fl.fp[k]) fclose(fl.fp[k]);
+    if (rc) fprintf(stderr, "sabr failed: %s\n", bt_last_error(core));
+    printf("%s in %.0f ms: audio %lld bytes, video %lld bytes\n", rc ? "stopped" : "done", nowMs() - d0, fl.bytes[0], fl.bytes[1]);
+    // --compare: the same bytes by the format's address (bt_fetch), checked piece by piece against the file.
+    int bad = 0;
+    if (flag(argc, argv, "--compare")) for (int k = 0; k < 2; k++) if (fl.f[k]) {
+      const std::string p = std::string(out) + "." + std::to_string(fl.f[k]->itag);
+      FILE* fp = fopen(p.c_str(), "rb");
+      struct Cmp { FILE* fp; long long at, diff; std::vector<unsigned char> buf; } cmp{fp, 0, -1, {}};
+      long long got = 0; int st = 0;
+      const long long total = fl.f[k]->content_length;
+      for (long long off = 0; off < total && cmp.diff < 0 && fp; off += 1 << 20) {
+        const long long len = total - off < (1 << 20) ? total - off : (1 << 20);
+        if (bt_fetch(core, dv, fl.f[k], off, len, [](void* u, const unsigned char* d, size_t n) -> int {
+              Cmp* c = (Cmp*)u; c->buf.resize(n);
+              if (fread(c->buf.data(), 1, n, c->fp) != n) { c->diff = c->at; return 1; }
+              for (size_t i = 0; i < n; i++) if (c->buf[i] != d[i]) { c->diff = c->at + (long long)i; return 1; }
+              c->at += (long long)n; return 0; }, &cmp, &got, &st) && cmp.diff < 0) { fprintf(stderr, "plain fetch failed: %s\n", bt_last_error(core)); bad = 1; break; }
+      }
+      if (fp) fclose(fp);
+      if (cmp.diff >= 0) { printf("itag %d: DIFFERENT from byte %lld\n", fl.f[k]->itag, cmp.diff); bad = 1; }
+      else if (!bad) printf("itag %d: identical to the plain download, %lld bytes\n", fl.f[k]->itag, cmp.at);
+    }
+    bt_video_free(dv); bt_close(core);
+    return rc || bad;
   }
   bt_video* v = nullptr;
   if (flag(argc, argv, "--prepare")) {   // as an app does when idle: read the player version ahead

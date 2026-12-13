@@ -46,7 +46,8 @@ RowLayout {
                 leftPadding: root.creator ? 6 : 0
                 rightPadding: root.creator ? 6 : 0
                 background: Rectangle { visible: root.creator; radius: 10; color: "#888888" }
-                MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: root.openChannel(root.channelId) }
+                font.underline: authorLink.containsMouse   // like a link
+                MouseArea { id: authorLink; anchors.fill: parent; hoverEnabled: true; cursorShape: Qt.PointingHandCursor; onClicked: root.openChannel(root.channelId) }
             }
             Label {
                 text: root.published
