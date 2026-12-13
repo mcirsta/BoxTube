@@ -1,0 +1,23 @@
+@echo off
+rem Usage: vsenv.cmd x64 scripts\build-ffmpeg-dl-win.cmd [setup|reconfigure|wipe|build]
+rem A small static FFmpeg for downloads (core/src/bt_download.cpp), from the same source as mpv's
+rem (third_party\mpv-0.42.0\subprojects\ffmpeg, the Meson port) into build\third_party\ffmpeg-dl-x64.
+rem Everything off, then only what joining and MP3 need: reading MP4/WebM parts, writing MP4, M4A, WebM, MKV and MP3,
+rem the AAC and Opus decoders and Windows' own MP3 encoder (Media Foundation, which needs d3d11va). LGPL (no GPL parts).
+rem What each writer needs is listed too (mov: rtp, ac3 parser; matroska: pgs merge): the port does not add it by itself.
+set PATH=C:\proj\BoxTube\tools\nasm\nasm-3.02;%PATH%
+set MESON=python -I -m mesonbuild.mesonmain
+set B=build\third_party\ffmpeg-dl-x64
+if "%1"=="build" goto build
+set RECONF=
+if "%1"=="reconfigure" set RECONF=--reconfigure
+if "%1"=="wipe" set RECONF=--wipe
+%MESON% setup %RECONF% %B% third_party\mpv-0.42.0\subprojects\ffmpeg --native-file scripts\mpv-clang-cl.ini --buildtype=release ^
+ --auto-features=disabled -Ddefault_library=static -Dprograms=disabled -Dtests=disabled -Dw32threads=enabled ^
+ -Davcodec=enabled -Davformat=enabled -Dswresample=enabled -Davdevice=disabled -Davfilter=disabled -Dswscale=disabled ^
+ -Dmediafoundation=enabled -Dd3d11va=enabled -Dfile_protocol=enabled -Dmov_demuxer=enabled -Dmatroska_demuxer=enabled ^
+ -Dmov_muxer=enabled -Dmp4_muxer=enabled -Dipod_muxer=enabled -Drtp_muxer=enabled -Dac3_parser=enabled -Dpgs_frame_merge_bsf=enabled -Dwebm_muxer=enabled -Dmatroska_muxer=enabled -Dmp3_muxer=enabled ^
+ -Daac_decoder=enabled -Dopus_decoder=enabled -Dmp3_mf_encoder=enabled -Daac_adtstoasc_bsf=enabled -Dvp9_superframe_bsf=enabled || exit /b 1
+if "%1"=="setup" exit /b 0
+:build
+ninja -C %B% || exit /b 1

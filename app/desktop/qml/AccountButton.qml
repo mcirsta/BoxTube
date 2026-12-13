@@ -93,6 +93,8 @@ Item {
                 Rectangle { width: parent.width; height: 1; color: Theme.border }
                 Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: "Appearance"; color: Theme.secondary; font.pixelSize: 13 }
                 ThemeChoices { width: parent.width }
+                Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: "Downloads"; color: Theme.secondary; font.pixelSize: 13 }
+                DownloadChoices { width: parent.width }
                 Item { width: 1; height: 8 }
             }
         }

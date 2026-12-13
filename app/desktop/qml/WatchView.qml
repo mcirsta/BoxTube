@@ -217,7 +217,7 @@ Item {
                     Item {
                         id: controls
                         anchors.fill: parent
-                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - 110)) || seekBar.pressed || volume.pressed || settings.opened || keyShow.running
+                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - 110)) || seekBar.pressed || volume.pressed || settings.opened || shareMenu.opened || downloadMenu.opened || keyShow.running
                         opacity: shown ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 150 } }
@@ -280,21 +280,7 @@ Item {
                                 Layout.preferredWidth: 36
                                 Layout.preferredHeight: 36
                                 onClicked: player.togglePause()
-                                contentItem: Item {
-                                    // play triangle or pause bars
-                                    Canvas {
-                                        anchors.centerIn: parent
-                                        width: 20; height: 20
-                                        property bool paused: player.paused
-                                        onPausedChanged: requestPaint()
-                                        onPaint: {
-                                            const c = getContext("2d")
-                                            c.reset(); c.fillStyle = "white"
-                                            if (paused) { c.beginPath(); c.moveTo(4, 2); c.lineTo(18, 10); c.lineTo(4, 18); c.closePath(); c.fill() }
-                                            else { c.fillRect(4, 2, 4, 16); c.fillRect(12, 2, 4, 16) }
-                                        }
-                                    }
-                                }
+                                contentItem: Glyph { code: player.paused ? "\uE768" : "\uE769"; color: "white"; font.pixelSize: 18 }   // play or pause
                             }
                             AbstractButton {   // mute (M): a speaker, struck through while muted or at 0
                                 Layout.preferredWidth: 32
@@ -303,20 +289,9 @@ Item {
                                 onClicked: player.muted = !player.muted
                                 ToolTip.visible: hovered
                                 ToolTip.text: player.muted ? qsTr("Unmute (m)") : qsTr("Mute (m)")
-                                contentItem: Canvas {
-                                    width: 32; height: 36
-                                    property bool off: player.muted || player.volume <= 0
-                                    property real level: player.volume
-                                    onOffChanged: requestPaint()
-                                    onLevelChanged: requestPaint()
-                                    onPaint: {
-                                        const c = getContext("2d")
-                                        c.reset(); c.fillStyle = "white"; c.strokeStyle = "white"; c.lineWidth = 2
-                                        c.beginPath(); c.moveTo(5, 14); c.lineTo(10, 14); c.lineTo(16, 9); c.lineTo(16, 27); c.lineTo(10, 22); c.lineTo(5, 22); c.closePath(); c.fill()
-                                        if (off) { c.beginPath(); c.moveTo(20, 13); c.lineTo(29, 23); c.moveTo(29, 13); c.lineTo(20, 23); c.stroke(); return }
-                                        c.beginPath(); c.arc(17, 18, 5, -Math.PI / 4, Math.PI / 4); c.stroke()
-                                        if (level > 50) { c.beginPath(); c.arc(17, 18, 10, -Math.PI / 4, Math.PI / 4); c.stroke() }
-                                    }
+                                contentItem: Glyph {   // the speaker: struck through while muted or at 0, louder with more waves
+                                    code: player.muted || player.volume <= 0 ? "\uE74F" : player.volume < 34 ? "\uE993" : player.volume < 67 ? "\uE994" : "\uE995"
+                                    color: "white"; font.pixelSize: 18
                                 }
                             }
                             Slider {
@@ -382,6 +357,48 @@ Item {
                                     }
                                 }
                             }
+                            AbstractButton {   // download (DownloadMenu); while saving, how far it is
+                                id: downloadButton
+                                visible: Downloads.choices.length > 0 || Downloads.busy
+                                Layout.preferredWidth: Downloads.busy ? 40 + downloadProgress.implicitWidth : 36
+                                Layout.preferredHeight: 36
+                                hoverEnabled: true
+                                onClicked: downloadMenu.opened ? downloadMenu.close() : downloadMenu.open()
+                                ToolTip.visible: hovered && !downloadMenu.opened
+                                ToolTip.text: qsTr("Download")
+                                contentItem: Row {
+                                    Glyph { width: 36; height: 36; code: "\uE896"; color: "white"; font.pixelSize: 18 }
+                                    Label {
+                                        id: downloadProgress
+                                        visible: Downloads.busy
+                                        anchors.verticalCenter: parent.verticalCenter
+                                        text: Downloads.progress >= 0 ? Math.round(Downloads.progress * 100) + "%" : "…"
+                                        color: "white"
+                                        font.pixelSize: 13
+                                    }
+                                }
+                                DownloadMenu {
+                                    id: downloadMenu
+                                    x: downloadButton.width - width
+                                    y: -height - 12
+                                }
+                            }
+                            AbstractButton {   // share: the video's link (ShareMenu)
+                                id: shareButton
+                                Layout.preferredWidth: 36
+                                Layout.preferredHeight: 36
+                                hoverEnabled: true
+                                onClicked: shareMenu.opened ? shareMenu.close() : shareMenu.open()
+                                ToolTip.visible: hovered && !shareMenu.opened
+                                ToolTip.text: qsTr("Share")
+                                contentItem: Glyph { code: "\uE72D"; color: "white"; font.pixelSize: 18 }
+                                ShareMenu {
+                                    id: shareMenu
+                                    player: root.player
+                                    x: shareButton.width - width
+                                    y: -height - 12
+                                }
+                            }
                             AbstractButton {   // settings: quality, audio track, subtitles, speed
                                 id: gear
                                 Layout.preferredWidth: 36
@@ -390,23 +407,7 @@ Item {
                                 onClicked: settings.opened ? settings.close() : settings.open()
                                 ToolTip.visible: hovered && !settings.opened
                                 ToolTip.text: qsTr("Settings")
-                                contentItem: Canvas {
-                                    width: 36; height: 36
-                                    onPaint: {
-                                        const c = getContext("2d"), cx = 18, cy = 18
-                                        c.reset(); c.fillStyle = "white"
-                                        c.beginPath()
-                                        for (let i = 0; i < 16; i++) {   // eight teeth: outer and inner radius in turn
-                                            const a = i * Math.PI / 8, r = i % 2 ? 7.5 : 10
-                                            const a0 = a - Math.PI / 16, a1 = a + Math.PI / 16
-                                            if (i === 0) c.moveTo(cx + r * Math.cos(a0), cy + r * Math.sin(a0)); else c.lineTo(cx + r * Math.cos(a0), cy + r * Math.sin(a0))
-                                            c.lineTo(cx + r * Math.cos(a1), cy + r * Math.sin(a1))
-                                        }
-                                        c.closePath()
-                                        c.moveTo(cx + 3.5, cy); c.arc(cx, cy, 3.5, 0, 2 * Math.PI, true)
-                                        c.fill("evenodd")
-                                    }
-                                }
+                                contentItem: Glyph { code: "\uE713"; color: "white"; font.pixelSize: 18 }   // a gear
                                 PlayerSettings {
                                     id: settings
                                     player: root.player
@@ -421,23 +422,7 @@ Item {
                                 onClicked: root.setFullscreen(!root.fullscreen)
                                 ToolTip.visible: hovered
                                 ToolTip.text: root.fullscreen ? qsTr("Exit full screen (Esc)") : qsTr("Full screen (F)")
-                                contentItem: Canvas {
-                                    width: 36; height: 36
-                                    property bool full: root.fullscreen
-                                    onFullChanged: requestPaint()
-                                    onPaint: {   // four corners, pointing out (to go fullscreen) or in (to leave it)
-                                        const c = getContext("2d")
-                                        c.reset(); c.strokeStyle = "white"; c.lineWidth = 2.5
-                                        const a = 9, b = 27, k = 6
-                                        const corners = [[a, a, 1, 1], [b, a, -1, 1], [a, b, 1, -1], [b, b, -1, -1]]
-                                        for (const [x, y, dx, dy] of corners) {
-                                            c.beginPath()
-                                            if (!full) { c.moveTo(x, y + dy * k); c.lineTo(x, y); c.lineTo(x + dx * k, y) }
-                                            else { c.moveTo(x, y + dy * k); c.lineTo(x + dx * k, y + dy * k); c.lineTo(x + dx * k, y) }
-                                            c.stroke()
-                                        }
-                                    }
-                                }
+                                contentItem: Glyph { code: root.fullscreen ? "\uE73F" : "\uE740"; color: "white"; font.pixelSize: 18 }   // out to full screen, back in
                             }
                         }
                     }

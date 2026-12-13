@@ -197,6 +197,34 @@ int main(int argc, char** argv) {
     bt_list_free(own); bt_page_free(page); bt_close(core);
     return 0;
   }
+  if (!strcmp(argv[1], "download")) {   // download <videoId> --out <file without extension> [--itag N] [--aitag N] [--audio-only]
+    const char* out = arg(argc, argv, "--out", nullptr);
+    if (argc < 3 || !out) { fputs("download <videoId> --out <file without extension> [--itag N (video)] [--aitag N (audio)] [--audio-only | --mp3]\n", stderr); bt_close(core); return 2; }
+    bt_video* dv = nullptr;
+    if (bt_resolve(core, argv[2], nullptr, &dv)) { fprintf(stderr, "resolve failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+    const int vi = atoi(arg(argc, argv, "--itag", "0")), ai = atoi(arg(argc, argv, "--aitag", "0"));
+    const bt_format *fv = nullptr, *fa = nullptr;
+    for (int i = 0; i < bt_video_format_count(dv); i++) {   // default: the tallest H.264 video and the best AAC audio
+      const bt_format* f = bt_video_format(dv, i);
+      if (f->height > 0 && strstr(f->mime, "audio") == nullptr && strchr(f->codecs, ',') == nullptr) {
+        if (vi ? f->itag == vi : strstr(f->codecs, "avc1") && (!fv || f->height > fv->height || (f->height == fv->height && f->bitrate > fv->bitrate))) fv = f;
+      } else if (f->height == 0 && strstr(f->mime, "audio")) {
+        if (ai ? f->itag == ai : strstr(f->codecs, "mp4a") && (!fa || f->bitrate > fa->bitrate)) fa = f;
+      }
+    }
+    const bool mp3 = flag(argc, argv, "--mp3");   // the audio re-encoded to MP3
+    if (flag(argc, argv, "--audio-only") || mp3) fv = nullptr;
+    if (!fv && !fa) { fputs("no such formats\n", stderr); bt_video_free(dv); bt_close(core); return 1; }
+    const std::string path = std::string(out) + "." + (mp3 ? "mp3" : bt_download_ext(fv, fa));
+    printf("video    %s\naudio    %s\nfile     %s\n", fv ? (std::to_string(fv->itag) + " " + fv->quality + " " + fv->codecs).c_str() : "-", fa ? (std::to_string(fa->itag) + " " + fa->codecs).c_str() : "-", path.c_str());
+    const double d0 = nowMs();
+    const int rc = bt_download(core, dv, fv, fa, path.c_str(), [](void*, long long done, long long total) -> int {
+      fprintf(stderr, "\r%lld / %lld MB   ", done >> 20, total >> 20); return 0; }, nullptr);
+    fputs("\n", stderr);
+    if (rc) fprintf(stderr, "download failed: %s\n", bt_download_error()); else printf("saved in %.0f ms\n", nowMs() - d0);
+    bt_video_free(dv); bt_close(core);
+    return rc;
+  }
   bt_video* v = nullptr;
   if (flag(argc, argv, "--prepare")) {   // as an app does when idle: read the player version ahead
     const double p0 = nowMs();

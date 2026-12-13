@@ -79,6 +79,20 @@ typedef int (*bt_data_cb)(void* user, const unsigned char* data, size_t n);
 int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset, long long length,
              bt_data_cb cb, void* user, long long* got, int* http_status);
 
+/* Saves a video to a file: a video format and an audio format downloaded side by side and joined into one file
+   without re-encoding; path's extension picks the container (bt_download_ext gives the one that holds both). A path
+   ending in .mp3 with no video gets the audio re-encoded to MP3 at 192 kbps.
+   video NULL: the audio alone; audio NULL: the video alone. While downloading, the parts are kept next to path
+   (path.v.part, path.a.part) and removed after. progress (may be NULL) gets the bytes done and the total (0 if
+   unknown) a few times a second, on the calling thread; it returns non-zero to cancel. Blocks; 0 on success, else
+   bt_download_error (this thread) says why ("cancelled" when cancelled). */
+typedef int (*bt_progress_cb)(void* user, long long done, long long total);
+int bt_download(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio, const char* path,
+                bt_progress_cb progress, void* user);
+const char* bt_download_error(void);
+/* "mp4" (H.264 or AV1 with AAC), "webm" (VP9 with Opus), else "mkv"; the audio alone: "m4a" or "webm". */
+const char* bt_download_ext(const bt_format* video, const bt_format* audio);
+
 /* Read-ahead reader over one format, for players that pull bytes (libmpv stream callbacks). It downloads 1 MiB
    ranges ahead of the read position on its own thread and drops what lies behind. One thread reads; cancel may be
    called from any thread. The bt_video must outlive its streams. readahead_bytes 0 = 8 MiB.

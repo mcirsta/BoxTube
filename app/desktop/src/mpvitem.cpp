@@ -1,6 +1,8 @@
 #include "mpvitem.h"
 #include <QDateTime>
 #include "videorenderer.h"
+#include "downloads.h"
+#include <QQmlEngine>
 #include <QGuiApplication>
 #include <QMetaObject>
 #include <QPointer>
@@ -216,6 +218,8 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
   const bt_format* vf = p->live ? nullptr : bt_video_format(p->video, p->videoIndex);
   const bt_format* af = !p->live && p->audioIndex >= 0 ? bt_video_format(p->video, p->audioIndex) : nullptr;
   m_live = p->live;
+  if (QQmlEngine* e = qmlEngine(this))   // the share and download menu's video
+    if (Downloads* d = e->singletonInstance<Downloads*>("BoxTube", "Downloads")) d->setVideo(p->own, af && af->audio_language ? QString::fromUtf8(af->audio_language) : QString(), p->live);
   {
     // Readable: "1080p60 · H.264 · 3.6 Mbps   Audio: Opus · 156 kbps"; average bitrates (size / length) where known.
     const double secs = atof(bt_video_field(p->video, "length_seconds") ? bt_video_field(p->video, "length_seconds") : "0");
