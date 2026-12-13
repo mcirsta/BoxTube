@@ -129,13 +129,30 @@
   }
   function clean(s) { return String(s == null ? "" : s).replace(/[\t\r\n]+/g, " "); }
 
-  g.bt_boot = function (clientKey, vid, savedJson) {
+  // The current player version, from the small embed script (565 bytes; the watch page is 1.6 MB and slow to build),
+  // read ahead of any video: "<player id>\n<variant path>\n<variant>" for the client.
+  g.bt_player_version = function (clientKey) {
+    var C = CLIENTS[clientKey];
+    if (!C) throw new Error("unknown client " + clientKey);
+    var r = http("GET", "https://www.youtube.com/iframe_api", { "user-agent": UA_WEB });
+    if (r.status !== 200) throw new Error("embed script HTTP " + r.status);
+    var m = /\/s\\?\/player\\?\/([0-9a-f]{8})\\?\//.exec(r.body);
+    if (!m) throw new Error("no player id in the embed script");
+    return [m[1], VARIANTS[C.variant], C.variant].join("\n");
+  };
+
+  // knownPlayer: the player id read ahead (bt_player_version); with it and a saved session the page is not needed.
+  g.bt_boot = function (clientKey, vid, savedJson, knownPlayer) {
     var C = CLIENTS[clientKey];
     if (!C) throw new Error("unknown client " + clientKey);
     if (!/^[\w-]{11}$/.test(vid)) throw new Error("not a video id: " + vid);
     var saved = null;
     try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
     var jar = saved && saved.jar ? saved.jar : { SOCS: "CAI" };
+    if (knownPlayer && saved && saved.visitorData) {
+      S = { C: C, key: clientKey, vid: vid, jar: jar, visitorData: saved.visitorData, web: saved.web || null, playerId: knownPlayer, pr: null, fmts: null, sts: 0 };
+      return [knownPlayer, VARIANTS[C.variant], C.variant, C.ua].join("\n");
+    }
     var url = C.boot === "tv" ? "https://www.youtube.com/tv" : "https://www.youtube.com/watch?v=" + vid + "&bpctr=9999999999&has_verified=1";
     var r = http("GET", url, { "user-agent": C.boot === "watch" ? UA_WEB : C.ua, "accept-language": "en-US,en;q=0.9", cookie: cookieHeader(jar) });
     if (r.status !== 200) throw new Error("bootstrap page HTTP " + r.status);

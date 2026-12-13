@@ -233,6 +233,10 @@ unsigned long long bt_image_start(bt_core* c, const char* url, int width, bt_ima
 void bt_image_cancel(bt_core* c, unsigned long long handle);
 /* Opens the connections to the picture sites now (an app at its start), so the first pictures need no handshake. */
 void bt_preconnect(bt_core* c);
+/* Gets ready to play before any video is chosen (an app when idle, e.g. after its first page): reads the current player
+   version from a small script and has its code downloaded and prepared, so bt_resolve then skips fetching the video's
+   page (about half a second). Kept for 6 hours. 0 on success. */
+int bt_prepare_playback(bt_core* c);
 void bt_free(void* p);
 
 /* Signing in to a YouTube account (opt-in; logged out is the default). The TV app's way: show the code and the

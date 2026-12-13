@@ -1,4 +1,5 @@
 // BoxTube desktop. Usage: boxtube [YouTube link or video id]
+#include <thread>
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -51,6 +52,7 @@ int main(int argc, char* argv[]) {
   g_btCore = bt_open(&cfg);
   if (!g_btCore) qFatal("cannot open the BoxTube core");
   bt_preconnect(g_btCore);   // the picture sites, while the first lists load
+  std::thread([] { if (bt_prepare_playback(g_btCore)) qWarning("prepare playback: %s", bt_last_error(g_btCore)); }).detach();   // the player version, before any video is chosen
 
   QQmlApplicationEngine engine;
   engine.addImageProvider("bt", new ThumbnailProvider);

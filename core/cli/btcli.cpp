@@ -198,6 +198,12 @@ int main(int argc, char** argv) {
     return 0;
   }
   bt_video* v = nullptr;
+  if (flag(argc, argv, "--prepare")) {   // as an app does when idle: read the player version ahead
+    const double p0 = nowMs();
+    if (bt_prepare_playback(core)) fprintf(stderr, "prepare failed: %s\n", bt_last_error(core));
+    else printf("prepared in %.0f ms\n", nowMs() - p0);
+    t0 = nowMs();
+  }
   if (bt_resolve(core, argv[1], arg(argc, argv, "--client", nullptr), &v)) { fprintf(stderr, "resolve failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
   double tResolve = nowMs() - t0;
   printf("title    %s\nauthor   %s\nlength   %s s\nclient   %s\nplayer   %s (%s; page names %s), sts %s\nresolve  %.0f ms\npot      %s (integrity token %s bytes)\n", bt_video_field(v, "title"), bt_video_field(v, "author"), bt_video_field(v, "length_seconds"),

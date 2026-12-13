@@ -37,6 +37,7 @@ struct bt_core {
   std::mutex stateMu;        // reading and writing the account and session files
   std::mutex renewMu;        // the web session's daily cookie renewal, once for every call
   std::unique_ptr<Net> net;  // every API request and picture (bt_net.h)
+  std::string preparedPlayer; double preparedAt = 0;   // the player version read ahead (bt_prepare_playback; under mu)
   bt_config cfg{};
   Http http;
   std::string accName, accHandle, accPhoto;   // bt_account_info
@@ -445,10 +446,40 @@ bt_core* bt_open(const bt_config* cfg) {
 void bt_close(bt_core* c) { if (!c) return; if (g_core == c) g_core = nullptr; delete c; }
 const char* bt_last_error(bt_core* c) { return c ? t_err.c_str() : "no core"; }
 
+static int resolveWith(bt_core* c, const char* video_id, const char* client, const std::string& known, bt_video** out);
+// A player version read ahead is used for 6 hours (YouTube accepts a player's signature timestamp for days); a video
+// that fails with it resolves again the usual way, from its page.
 int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** out) {
   if (!c || !video_id || !out) return 1;
-  *out = nullptr; t_err.clear();
   std::lock_guard<std::recursive_mutex> lock(c->mu);
+  const std::string known = plat_now_ms() - c->preparedAt < 6 * 3600 * 1000.0 ? c->preparedPlayer : "";
+  int rc = resolveWith(c, video_id, client, known, out);
+  if (rc && !known.empty()) {
+    c->log("resolving with the prepared player " + known + " failed (" + t_err + "); again from the page");
+    c->preparedPlayer.clear(); c->preparedAt = 0;
+    rc = resolveWith(c, video_id, client, "", out);
+  }
+  return rc;
+}
+int bt_prepare_playback(bt_core* c) {
+  if (!c) return 1;
+  t_err.clear();
+  std::lock_guard<std::recursive_mutex> lock(c->mu);
+  Runtime rt; std::string v;
+  if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
+  const std::string clientKey = bt_signed_in(c) ? "tv_samsung" : "tv_simply";   // as bt_resolve picks it
+  if (!rt.run("bt_player_version(" + jstr(clientKey) + ")", v)) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
+  const std::vector<std::string> b = split(v, '\n');
+  if (b.size() < 3) { t_err = "unexpected player version answer"; return 1; }
+  Players players(c);
+  PlayerUse pu; std::string why;
+  if (!players.want(b[0], b[1], b[2], pu, why)) { t_err = "player " + b[0] + " not usable: " + why; return 1; }
+  c->preparedPlayer = b[0]; c->preparedAt = plat_now_ms();
+  c->log("prepared player " + b[0] + " (" + pu.source + ")");
+  return 0;
+}
+static int resolveWith(bt_core* c, const char* video_id, const char* client, const std::string& known, bt_video** out) {
+  *out = nullptr; t_err.clear();
   Runtime rt; std::string v;
   if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
   // Signed in, videos resolve through the full TV client, the only one YouTube accepts the account from: its viewing
@@ -457,11 +488,12 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
   const std::string clientKey = client && *client ? client : signedIn ? "tv_samsung" : "tv_simply";
   const std::string sessFile = c->data + "/session-" + clientKey + ".json";
   std::string saved; { std::lock_guard<std::mutex> l(c->stateMu); host_read(sessFile, saved); }
-  if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + "," + jstr(saved) + ")", v)) { t_err = rt.err; return 1; }
+  if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + "," + jstr(saved) + "," + jstr(known) + ")", v)) { t_err = rt.err; return 1; }
   const std::vector<std::string> b = split(v, '\n');
   if (b.size() < 4) { t_err = "unexpected bootstrap answer"; return 1; }
   const std::string id = b[0], variantPath = b[1], variant = b[2];
-  c->log("page names player " + id + " (" + variant + ")");
+  if (id == known) c->log("prepared player " + id + " (" + variant + ")");
+  else { c->log("page names player " + id + " (" + variant + ")"); c->preparedPlayer = id; c->preparedAt = plat_now_ms(); }
 
   // PO token for the session. Mode 0 (default) only reuses a token made earlier because a download was refused;
   // mode 2 makes one now (in its own runtime, before the player is loaded, to keep the peak low).
