@@ -220,7 +220,11 @@ ApplicationWindow {
                 visible: window.history.length > 0 || window.page !== "home"
                 onClicked: window.history.length > 0 ? back() : goHome()
                 background: Rectangle { radius: 20; color: parent.hovered ? Theme.hover : "transparent" }
-                contentItem: Label { text: "←"; font.pixelSize: 22; color: Theme.text; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                contentItem: Image {   // an arrow inside a ring
+                    source: Theme.dark ? "qrc:/ui/back-dark.svg" : "qrc:/ui/back-light.svg"
+                    sourceSize: Qt.size(28, 28)
+                    fillMode: Image.Pad
+                }
                 hoverEnabled: true
             }
             AbstractButton {   // logo and name: the home page
@@ -272,9 +276,9 @@ ApplicationWindow {
                     background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
                     contentItem: Column {
                         Label { leftPadding: 16; bottomPadding: 6; text: qsTr("Appearance"); color: Theme.secondary; font.pixelSize: 13 }
-                        ThemeChoices { width: 240 }
+                        ThemeChoices { width: 240; onChosen: moreMenu.close() }
                         Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: qsTr("Downloads"); color: Theme.secondary; font.pixelSize: 13 }
-                        DownloadChoices { width: 240 }
+                        DownloadChoices { width: 240; onChosen: moreMenu.close() }
                     }
                 }
             }

@@ -23,6 +23,7 @@ endif()
 set(BT_ICON_SIZES 16 20 24 32 40 48 64 128 256 512)
 list(TRANSFORM BT_ICON_SIZES REPLACE "(.+)" "${BT_ROOT}/app/icons/png/boxtube-\\1.png" OUTPUT_VARIABLE BT_ICON_PNGS)
 qt_add_resources(boxtube "icons" PREFIX "/icons" BASE "${BT_ROOT}/app/icons/png" FILES ${BT_ICON_PNGS})
+qt_add_resources(boxtube "ui" PREFIX "/ui" BASE "${BT_ROOT}/app/icons/ui" FILES ${BT_ROOT}/app/icons/ui/back-light.svg ${BT_ROOT}/app/icons/ui/back-dark.svg)
 set_source_files_properties(qml/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(boxtube URI BoxTube VERSION 1.0 QML_FILES qml/Main.qml qml/Theme.qml qml/RoundedImage.qml qml/Thumbnail.qml
   qml/SearchBar.qml qml/VideoCard.qml qml/SearchRow.qml qml/RelatedRow.qml qml/WatchView.qml qml/ChannelView.qml
