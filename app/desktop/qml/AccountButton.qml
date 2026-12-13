@@ -53,10 +53,16 @@ Item {
             id: menu
             y: parent.height + 8
             x: parent.width - width
-            width: 280
+            width: 300
             padding: 0
+            property int page: 0   // 0 the menu, 1 Appearance
+            onClosed: page = 0
             background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
             contentItem: Column {
+              AppearancePage { width: parent.width; visible: menu.page === 1; topPadding: 8; bottomPadding: 8; onBack: menu.page = 0; onChosen: menu.close() }
+              Column {
+                width: parent.width
+                visible: menu.page === 0
                 RowLayout {
                     width: parent.width
                     height: 76
@@ -90,14 +96,14 @@ Item {
                     onClicked: { menu.close(); Account.signInWeb(); panel.open() }
                 }
                 MenuEntry { width: parent.width; glyph: "\uE7E8"; label: "Sign out"; onClicked: { menu.close(); Account.signOut() } }
+                Item { width: 1; height: 8 }
                 Rectangle { width: parent.width; height: 1; color: Theme.border }
-                Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: "Appearance"; color: Theme.secondary; font.pixelSize: 13 }
-                ThemeChoices { width: parent.width; onChosen: menu.close() }
-                Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: "Downloads"; color: Theme.secondary; font.pixelSize: 13 }
+                Item { width: 1; height: 8 }
+                AppearanceEntry { width: parent.width; onClicked: menu.page = 1 }
                 DownloadChoices { width: parent.width; onChosen: menu.close() }
-                Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: "Playback"; color: Theme.secondary; font.pixelSize: 13 }
                 StreamingChoices { width: parent.width; onChosen: menu.close() }
                 Item { width: 1; height: 8 }
+              }
             }
         }
     }

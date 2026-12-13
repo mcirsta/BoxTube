@@ -9,7 +9,8 @@ MenuEntry {
     id: root
     signal chosen()   // the menu closes
     Settings { id: store; category: "playback"; property bool sabr: false }
-    glyph: store.sabr ? "" : ""
+    glyph: "\uE93E"
+    toggle: store.sabr ? 1 : 0
     label: qsTr("Always stream over SABR")
     onClicked: { store.sabr = !store.sabr; store.sync(); root.chosen() }
 }

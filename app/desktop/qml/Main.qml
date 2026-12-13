@@ -269,18 +269,21 @@ ApplicationWindow {
                     id: moreMenu
                     y: moreButton.height + 6
                     x: moreButton.width - width
-                    width: 240
+                    width: 300
                     padding: 0
                     topPadding: 8
                     bottomPadding: 8
+                    property int page: 0   // 0 the menu, 1 Appearance
+                    onClosed: page = 0
                     background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
                     contentItem: Column {
-                        Label { leftPadding: 16; bottomPadding: 6; text: qsTr("Appearance"); color: Theme.secondary; font.pixelSize: 13 }
-                        ThemeChoices { width: 240; onChosen: moreMenu.close() }
-                        Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: qsTr("Downloads"); color: Theme.secondary; font.pixelSize: 13 }
-                        DownloadChoices { width: 240; onChosen: moreMenu.close() }
-                        Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: qsTr("Playback"); color: Theme.secondary; font.pixelSize: 13 }
-                        StreamingChoices { width: 240; onChosen: moreMenu.close() }
+                        AppearancePage { width: 300; visible: moreMenu.page === 1; onBack: moreMenu.page = 0; onChosen: moreMenu.close() }
+                        Column {
+                            visible: moreMenu.page === 0
+                            AppearanceEntry { width: 300; onClicked: moreMenu.page = 1 }
+                            DownloadChoices { width: 300; onChosen: moreMenu.close() }
+                            StreamingChoices { width: 300; onChosen: moreMenu.close() }
+                        }
                     }
                 }
             }

@@ -6,7 +6,9 @@ import BoxTube
 MenuEntry {
     id: root
     signal chosen()   // the menu closes
-    glyph: Downloads.autoSave ? "\uE73E" : ""
-    label: qsTr("Save automatically to %1").arg(Downloads.autoFolder)
+    glyph: "\uE896"
+    toggle: Downloads.autoSave ? 1 : 0
+    label: qsTr("Save downloads automatically")
+    detail: Downloads.autoFolder
     onClicked: { Downloads.autoSave = !Downloads.autoSave; root.chosen() }
 }
