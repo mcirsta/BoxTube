@@ -235,8 +235,19 @@ Item {
                     }
                     // The pointer over the player, the controls included: a MouseArea's hover would pass to the
                     // buttons under the pointer, hide the controls, get it back and show them again (a blinking bar).
-                    // The bar stays while the pointer rests on it (its lowest 110 pixels).
-                    HoverHandler { id: pointer; onPointChanged: idle.restart() }
+                    // The bar stays while the pointer rests on it (the seek bar and the buttons).
+                    HoverHandler {
+                        id: pointer
+                        property point last: Qt.point(-1, -1)
+                        // Qt also sends hover events to a pointer at rest whenever what is under it changes (the
+                        // picture, the time): only a real move shows the bar again.
+                        onPointChanged: {
+                            const p = point.position
+                            if (Math.abs(p.x - last.x) < 1 && Math.abs(p.y - last.y) < 1) return
+                            last = p
+                            idle.restart()
+                        }
+                    }
                     Timer { id: idle; interval: 2500 }
 
                     Rectangle {   // SponsorBlock: "Skipped: Sponsor   Undo", for a few seconds after a skip
@@ -267,7 +278,7 @@ Item {
                     Item {
                         id: controls
                         anchors.fill: parent
-                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - 110)) || seekBar.pressed || volume.pressed || settings.opened || shareMenu.opened || downloadMenu.opened || keyShow.running
+                        readonly property bool shown: player.paused || (pointer.hovered && (idle.running || pointer.point.position.y > height - (buttons.height + seekBar.height + 8))) || seekBar.pressed || volume.pressed || settings.opened || shareMenu.opened || downloadMenu.opened || keyShow.running
                         opacity: shown ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { NumberAnimation { duration: 150 } }
