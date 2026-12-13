@@ -90,7 +90,7 @@ typedef int (*bt_progress_cb)(void* user, long long done, long long total);
 int bt_download(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio, const char* path,
                 bt_progress_cb progress, void* user);
 const char* bt_download_error(void);
-/* "mp4" (H.264 or AV1 with AAC), "webm" (VP9 with Opus), else "mkv"; the audio alone: "m4a" or "webm". */
+/* "mp4" for H.264 video, "mkv" for VP9 and AV1; the audio alone: "m4a" (AAC) or "opus". */
 const char* bt_download_ext(const bt_format* video, const bt_format* audio);
 
 /* Read-ahead reader over one format, for players that pull bytes (libmpv stream callbacks). It downloads 1 MiB

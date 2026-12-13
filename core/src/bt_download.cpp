@@ -235,14 +235,11 @@ bool endsWith(const std::string& s, const char* tail) { const size_t n = strlen(
 
 }  // namespace
 
+// H.264 into MP4, the file nearly every player and device takes; VP9 and AV1 into MKV, which the players that decode
+// them all read. The audio alone: AAC as M4A, Opus as .opus (Ogg).
 extern "C" const char* bt_download_ext(const bt_format* video, const bt_format* audio) {
-  const bool aacAudio = audio && has(audio->codecs, "mp4a"), opusAudio = audio && has(audio->codecs, "opus");
-  if (!video) return aacAudio ? "m4a" : "webm";
-  const bool mp4Video = has(video->mime, "mp4");   // H.264 or AV1 in MP4
-  if (!audio) return mp4Video ? "mp4" : "webm";
-  if (mp4Video && aacAudio) return "mp4";
-  if (!mp4Video && opusAudio) return "webm";      // VP9 with Opus
-  return "mkv";                                    // anything with anything
+  if (video) return has(video->codecs, "avc1") ? "mp4" : "mkv";
+  return audio && has(audio->codecs, "opus") ? "opus" : "m4a";
 }
 
 extern "C" const char* bt_download_error(void) { return t_dlErr.c_str(); }

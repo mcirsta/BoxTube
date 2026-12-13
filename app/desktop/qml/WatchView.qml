@@ -359,6 +359,7 @@ Item {
                             }
                             AbstractButton {   // download (DownloadMenu); while saving, how far it is
                                 id: downloadButton
+                                focusPolicy: Qt.NoFocus   // Space stays with the player
                                 visible: Downloads.choices.length > 0 || Downloads.busy
                                 Layout.preferredWidth: Downloads.busy ? 40 + downloadProgress.implicitWidth : 36
                                 Layout.preferredHeight: 36
@@ -385,6 +386,7 @@ Item {
                             }
                             AbstractButton {   // share: the video's link (ShareMenu)
                                 id: shareButton
+                                focusPolicy: Qt.NoFocus   // Space stays with the player
                                 Layout.preferredWidth: 36
                                 Layout.preferredHeight: 36
                                 hoverEnabled: true
@@ -794,15 +796,37 @@ Item {
                                 x: 16; y: 12
                                 width: parent.width - 32
                                 spacing: 4
-                                Label {
+                                RowLayout {
                                     Layout.fillWidth: true
-                                    text: root.page.playlistTitle
-                                    color: Theme.text
-                                    font.pixelSize: 20
-                                    font.weight: Font.Bold
-                                    elide: Text.ElideRight
-                                    TapHandler { onTapped: root.openPlaylist(root.page.playlistId) }
-                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                    Label {
+                                        Layout.fillWidth: true
+                                        text: root.page.playlistTitle
+                                        color: Theme.text
+                                        font.pixelSize: 20
+                                        font.weight: Font.Bold
+                                        elide: Text.ElideRight
+                                        TapHandler { onTapped: root.openPlaylist(root.page.playlistId) }
+                                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                                    }
+                                    AbstractButton {   // download the whole playlist (ListDownloadMenu)
+                                        id: playlistDownload
+                                        focusPolicy: Qt.NoFocus   // Space stays with the player
+                                        Layout.preferredWidth: 32
+                                        Layout.preferredHeight: 32
+                                        hoverEnabled: true
+                                        onClicked: playlistDownloadMenu.opened ? playlistDownloadMenu.close() : playlistDownloadMenu.open()
+                                        ToolTip.visible: hovered && !playlistDownloadMenu.opened
+                                        ToolTip.text: qsTr("Download the playlist")
+                                        background: Rectangle { radius: 16; color: playlistDownload.hovered ? Theme.hover : "transparent" }
+                                        contentItem: Glyph { code: "\uE896"; font.pixelSize: 16 }
+                                        ListDownloadMenu {
+                                            id: playlistDownloadMenu
+                                            list: root.page.playlist
+                                            title: root.page.playlistTitle
+                                            x: playlistDownload.width - width
+                                            y: playlistDownload.height + 4
+                                        }
+                                    }
                                 }
                                 Label {
                                     Layout.fillWidth: true

@@ -114,6 +114,27 @@ Item {
                             verticalAlignment: Text.AlignVCenter
                         }
                     }
+                    AbstractButton {   // download the whole playlist (ListDownloadMenu)
+                        id: listDownload
+                        focusPolicy: Qt.NoFocus
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        hoverEnabled: true
+                        onClicked: listMenu.opened ? listMenu.close() : listMenu.open()
+                        background: Rectangle { radius: 18; color: parent.hovered ? "#4dffffff" : "#33ffffff" }
+                        contentItem: Row {
+                            spacing: 8
+                            leftPadding: (listDownload.width - implicitWidth) / 2
+                            Glyph { anchors.verticalCenter: parent.verticalCenter; code: "\uE896"; color: "white"; font.pixelSize: 15 }
+                            Label { anchors.verticalCenter: parent.verticalCenter; text: qsTr("Download all"); color: "white"; font.pixelSize: 14; font.weight: Font.Medium }
+                        }
+                        ListDownloadMenu {
+                            id: listMenu
+                            list: root.page.videos
+                            title: root.page.title
+                            y: listDownload.height + 4
+                        }
+                    }
                     Label {
                         Layout.fillWidth: true
                         visible: text.length > 0

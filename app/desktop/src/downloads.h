@@ -10,6 +10,7 @@
 #include <atomic>
 #include <memory>
 #include "boxtube.h"
+#include "videolist.h"
 
 class Downloads : public QObject {
   Q_OBJECT
@@ -45,6 +46,11 @@ class Downloads : public QObject {
   Q_INVOKABLE void cancel();
   Q_INVOKABLE void showFile();                       // the saved file in its folder (Explorer)
   Q_INVOKABLE void copyLink(double atSeconds = -1);  // the video's address; atSeconds >= 0: starting there
+  // A whole list (a playlist): every video, one after another, into a folder named after it inside folder (empty:
+  // autoFolder). kind: 0 MP4 (H.264 + AAC), 1 the best quality (MKV, or MP4 when that is H.264), 2 M4A, 3 Opus, 4 MP3.
+  // Pages not loaded yet are loaded first; files already there are skipped.
+  Q_INVOKABLE QVariantList listChoices() const;
+  Q_INVOKABLE void startList(VideoList* list, const QString& title, int kind, const QUrl& folder = QUrl());
 
  signals:
   void videoChanged();
@@ -65,4 +71,5 @@ class Downloads : public QObject {
   bool m_autoSave = false;
   QString fileName(int choice) const;   // "<title>.<ext>"
   void run(int choice, const QString& path);
+  void runList(const QStringList& ids, const QString& dir, int kind);
 };

@@ -87,6 +87,7 @@ class VideoList : public QAbstractListModel {
   Q_INVOKABLE void openChip(int index);   // the videos of one topic chip (from the home page's chips)
   Q_INVOKABLE void loadMore();   // the next page, appended; nothing while busy or at the end
   Q_INVOKABLE QVariantMap videoAt(int row) const;   // videoId, playlistId, playlistIndex, type of one row ({} past the end)
+  QStringList videoIds() const;   // the videos and Shorts listed, in order (not live ones, not playlists)
   Q_INVOKABLE void clear();
 
   // A page of results owned elsewhere (the watch page's related videos). owner keeps it alive.

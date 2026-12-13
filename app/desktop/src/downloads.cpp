@@ -1,5 +1,6 @@
 #include "downloads.h"
 #include "mpvitem.h"
+#include "videolist.h"
 #include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
@@ -13,6 +14,7 @@
 #include <QStandardPaths>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
 #include <map>
 #include <thread>
 
@@ -48,6 +50,34 @@ QString codecName(const char* c) {
   return s.section('.', 0, 0);
 }
 bool has(const char* s, const char* part) { return s && strstr(s, part) != nullptr; }
+
+QString safeName(QString name) {   // a title as a file or folder name
+  name.replace(QRegularExpression(QStringLiteral("[<>:\"/\\\\|?*\\x00-\\x1f]")), QStringLiteral(" "));
+  name = name.simplified().left(150);
+  while (name.endsWith('.')) name.chop(1);
+  return name;
+}
+
+// The formats for a list download's kind (Downloads::startList): the original audio track.
+void pickFormats(const bt_video* v, int kind, const bt_format*& fv, const bt_format*& fa) {
+  fv = fa = nullptr;
+  const bt_format *aac = nullptr, *opus = nullptr, *h264 = nullptr, *best = nullptr;
+  for (int i = 0; i < bt_video_format_count(v); i++) {
+    const bt_format* f = bt_video_format(v, i);
+    if (f->height == 0 && has(f->mime, "audio") && f->audio_track <= 1) {
+      if (has(f->codecs, "mp4a") && (!aac || f->bitrate > aac->bitrate)) aac = f;
+      if (has(f->codecs, "opus") && (!opus || f->bitrate > opus->bitrate)) opus = f;
+    } else if (f->height > 0 && !has(f->mime, "audio") && !strchr(f->codecs, ',')) {
+      auto better = [](const bt_format* a, const bt_format* b) { return !b || a->height > b->height || (a->height == b->height && a->bitrate > b->bitrate); };
+      if (has(f->codecs, "avc1") && better(f, h264)) h264 = f;
+      if (better(f, best)) best = f;
+    }
+  }
+  if (kind == 0) { fv = h264 ? h264 : best; fa = aac ? aac : opus; }
+  else if (kind == 1) { fv = best; fa = best && has(best->codecs, "avc1") ? (aac ? aac : opus) : (opus ? opus : aac); }
+  else if (kind == 2) fa = aac ? aac : opus;
+  else fa = opus ? opus : aac;
+}
 }  // namespace
 
 void Downloads::setVideo(std::shared_ptr<bt_video> video, const QString& audioLanguage, bool live) {
@@ -69,8 +99,8 @@ void Downloads::setVideo(std::shared_ptr<bt_video> video, const QString& audioLa
       int& best = has(f->codecs, "mp4a") ? aac : opus;
       if (best < 0 || f->bitrate > bt_video_format(v, best)->bitrate) best = i;
     }
-    // The video: per height and frame rate, the best H.264 (into MP4 with AAC) and the best VP9 (into WebM with Opus);
-    // AV1 only where neither is offered (the tallest sizes), into MP4 with AAC.
+    // The video: per height and frame rate, the best H.264 (into MP4 with AAC) and the best VP9 (into MKV with Opus);
+    // AV1 only where neither is offered (the tallest sizes), into MKV with Opus.
     struct Key { int h, fps; bool operator<(const Key& o) const { return h != o.h ? h > o.h : fps > o.fps; } };
     std::map<Key, std::map<QString, int>> best;
     for (int i = 0; i < bt_video_format_count(v); i++) {
@@ -98,7 +128,7 @@ void Downloads::setVideo(std::shared_ptr<bt_video> video, const QString& audioLa
       const bool h264 = byCodec.count("H.264"), vp9 = byCodec.count("VP9");
       if (h264) add(byCodec["H.264"], aac >= 0 ? aac : opus, q);
       if (vp9) add(byCodec["VP9"], opus >= 0 ? opus : aac, q);
-      if (!h264 && !vp9 && byCodec.count("AV1")) add(byCodec["AV1"], aac >= 0 ? aac : opus, q);
+      if (!h264 && !vp9 && byCodec.count("AV1")) add(byCodec["AV1"], opus >= 0 ? opus : aac, q);
     }
     if (aac >= 0) add(-1, aac, tr("Audio"));
     if (opus >= 0) add(-1, opus, tr("Audio"));
@@ -118,10 +148,7 @@ QString Downloads::fileName(int choice) const {
   const Choice ch = m_choices[choice];
   const bt_format* fv = ch.video >= 0 ? bt_video_format(m_video.get(), ch.video) : nullptr;
   const bt_format* fa = ch.audio >= 0 ? bt_video_format(m_video.get(), ch.audio) : nullptr;
-  QString name = QString::fromUtf8(bt_video_field(m_video.get(), "title"));
-  name.replace(QRegularExpression(QStringLiteral("[<>:\"/\\\\|?*\\x00-\\x1f]")), QStringLiteral(" "));
-  name = name.simplified().left(150);
-  while (name.endsWith('.')) name.chop(1);
+  QString name = safeName(QString::fromUtf8(bt_video_field(m_video.get(), "title")));
   if (name.isEmpty()) name = QString::fromUtf8(bt_video_field(m_video.get(), "id"));
   return name + '.' + (ch.mp3 ? QStringLiteral("mp3") : QString::fromUtf8(bt_download_ext(fv, fa)));
 }
@@ -191,6 +218,7 @@ void Downloads::cancel() { if (m_cancel) *m_cancel = true; }
 
 void Downloads::showFile() {
   if (m_file.isEmpty() || !QFileInfo::exists(m_file)) return;
+  if (QFileInfo(m_file).isDir()) { QProcess::startDetached(QStringLiteral("explorer.exe"), {QDir::toNativeSeparators(m_file)}); return; }   // a list's folder
   // Explorer reads /select,"<path>" only as one argument with the quotes around the path alone: Qt's own quoting of
   // the whole argument makes it open the Documents folder instead.
   QProcess p;
@@ -204,4 +232,92 @@ void Downloads::copyLink(double atSeconds) {
   QString link = QStringLiteral("https://www.youtube.com/watch?v=") + QString::fromUtf8(bt_video_field(m_video.get(), "id"));
   if (atSeconds >= 1) link += QStringLiteral("&t=%1s").arg(qint64(atSeconds));
   QGuiApplication::clipboard()->setText(link);
+}
+
+QVariantList Downloads::listChoices() const {
+  return {QVariantMap{{"label", tr("Videos · MP4")}, {"detail", tr("H.264 + AAC, the most compatible")}},
+          QVariantMap{{"label", tr("Videos · best quality")}, {"detail", tr("MKV (MP4 when H.264)")}},
+          QVariantMap{{"label", tr("Audio · M4A")}, {"detail", QStringLiteral("AAC")}},
+          QVariantMap{{"label", tr("Audio · OPUS")}, {"detail", QStringLiteral("Opus")}},
+          QVariantMap{{"label", tr("Audio · MP3")}, {"detail", QStringLiteral("192 kbps")}}};
+}
+
+void Downloads::startList(VideoList* list, const QString& title, int kind, const QUrl& folder) {
+  if (m_busy || !list || kind < 0 || kind > 4) return;
+  const QString base = folder.isEmpty() ? autoFolder() : folder.toLocalFile();
+  if (base.isEmpty()) return;
+  if (!folder.isEmpty()) QSettings().setValue("downloads/lastFolder", base);
+  QString name = safeName(title);
+  if (name.isEmpty()) name = tr("Playlist");
+  const QString dir = QDir::toNativeSeparators(base + '/' + name);
+  m_busy = true; m_progress = -1; m_file.clear(); m_status = tr("Listing %1").arg(name);
+  emit stateChanged();
+  auto cancel = std::make_shared<std::atomic<bool>>(false);
+  m_cancel = cancel;
+  const int ticket = ++m_ticket;
+  // The pages not loaded yet first (a long playlist comes 100 at a time), then the videos.
+  QPointer<VideoList> l(list);
+  auto conn = std::make_shared<QMetaObject::Connection>();
+  auto step = [this, l, dir, kind, cancel, ticket, conn] {
+    if (ticket != m_ticket) { QObject::disconnect(*conn); return; }
+    if (*cancel || !l) {
+      QObject::disconnect(*conn);
+      m_busy = false; m_status = tr("Download cancelled"); emit stateChanged();
+      return;
+    }
+    if (l->busy()) return;   // a page on its way: its changed() comes back here
+    if (l->hasMore()) { l->loadMore(); return; }
+    QObject::disconnect(*conn);
+    runList(l->videoIds(), dir, kind);
+  };
+  *conn = connect(list, &VideoList::changed, this, step, Qt::QueuedConnection);
+  QMetaObject::invokeMethod(this, step, Qt::QueuedConnection);
+}
+
+void Downloads::runList(const QStringList& ids, const QString& dir, int kind) {
+  if (ids.isEmpty()) { m_busy = false; m_status = tr("Nothing to download"); emit stateChanged(); return; }
+  QDir().mkpath(dir);
+  const int ticket = m_ticket;
+  auto cancel = m_cancel;
+  QPointer<Downloads> self(this);
+  std::thread([self, ticket, cancel, ids, dir, kind] {
+    auto post = [&](auto f) { QMetaObject::invokeMethod(qApp, [self, ticket, f] { if (self && ticket == self->m_ticket) { f(self.data()); emit self->stateChanged(); } }, Qt::QueuedConnection); };
+    int saved = 0, skipped = 0, failed = 0;
+    const int n = ids.size();
+    for (int i = 0; i < n && !*cancel; i++) {
+      post([i, n](Downloads* d) { d->m_status = tr("Saving %1 of %2").arg(i + 1).arg(n); d->m_progress = double(i) / n; });
+      bt_video* raw = nullptr;
+      if (bt_resolve(MpvItem::core(), ids[i].toUtf8().constData(), nullptr, &raw)) {
+        qWarning("download: %s: %s", ids[i].toUtf8().constData(), bt_last_error(MpvItem::core())); failed++; continue;
+      }
+      std::unique_ptr<bt_video, void (*)(bt_video*)> v(raw, bt_video_free);
+      const bt_format *fv, *fa;
+      pickFormats(v.get(), kind, fv, fa);
+      if (kind >= 2) fv = nullptr;
+      if (!fv && !fa) { failed++; continue; }
+      QString name = safeName(QString::fromUtf8(bt_video_field(v.get(), "title")));
+      if (name.isEmpty()) name = ids[i];
+      const QString path = dir + '/' + name + '.' + (kind == 4 ? QStringLiteral("mp3") : QString::fromUtf8(bt_download_ext(fv, fa)));
+      if (QFileInfo::exists(path)) { skipped++; continue; }   // from an earlier run
+      post([i, n, name](Downloads* d) { d->m_status = tr("Saving %1 of %2 · %3").arg(i + 1).arg(n).arg(name); });
+      struct Ctx { std::shared_ptr<std::atomic<bool>> cancel; std::function<void(double)> at; } ctx{cancel, [&](double p) {
+        post([i, n, p](Downloads* d) { d->m_progress = (i + (p >= 0 ? p : 0)) / n; });
+      }};
+      const QByteArray target = QDir::toNativeSeparators(path).toUtf8();
+      const int rc = bt_download(MpvItem::core(), v.get(), fv, fa, target.constData(), [](void* u, long long done, long long total) -> int {
+        Ctx* c = (Ctx*)u;
+        c->at(total > 0 ? double(done) / total : -1);
+        return *c->cancel ? 1 : 0;
+      }, &ctx);
+      if (rc) { if (!*cancel) { qWarning("download: %s: %s", ids[i].toUtf8().constData(), bt_download_error()); failed++; } }
+      else saved++;
+    }
+    const bool stopped = *cancel;
+    post([=](Downloads* d) {
+      d->m_busy = false; d->m_progress = stopped ? 0 : 1; d->m_file = dir;
+      QString s = stopped ? tr("Stopped: %1 of %2 saved").arg(saved + skipped).arg(n) : tr("Saved %1 of %2").arg(saved + skipped).arg(n);
+      if (failed) s += tr(", %1 failed").arg(failed);
+      d->m_status = s;
+    });
+  }).detach();
 }

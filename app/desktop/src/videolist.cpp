@@ -257,6 +257,12 @@ void WatchPage::clear() {
   emit changed();
 }
 
+QStringList VideoList::videoIds() const {
+  QStringList ids;
+  for (const Video& v : m_items) if (v.type != 2 && v.live == 0 && !v.id.isEmpty() && !ids.contains(v.id)) ids << v.id;
+  return ids;
+}
+
 QVariantMap VideoList::videoAt(int row) const {
   if (row < 0 || row >= m_items.size()) return {};
   const Video& v = m_items.at(row);
