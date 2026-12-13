@@ -47,15 +47,16 @@ void Account::watch(const QString& videoId) {
   const int ticket = ++m_ticket;
   m_videoId = videoId; m_like = 0; m_subscribed = false; m_playlists.clear(); m_videoKnown = false; m_actionError.clear();
   emit videoChanged();
-  if (!m_signedIn || videoId.isEmpty()) return;
+  if (!(m_signedIn || m_webSignedIn) || videoId.isEmpty()) return;
   QPointer<Account> self(this);
   const QByteArray id = videoId.toUtf8();
-  std::thread([self, ticket, id] {
+  const bool tv = m_signedIn;   // the playlists to save to come only with the TV sign-in
+  std::thread([self, ticket, id, tv] {
     int like = 0, sub = 0;
     char* text = nullptr;
     const int rc = bt_video_account(MpvItem::core(), id.constData(), &like, &sub);
     if (rc) qWarning("account: %s", bt_last_error(MpvItem::core()));
-    else if (bt_video_playlists(MpvItem::core(), id.constData(), &text)) qWarning("account: playlists: %s", bt_last_error(MpvItem::core()));
+    else if (tv && bt_video_playlists(MpvItem::core(), id.constData(), &text)) qWarning("account: playlists: %s", bt_last_error(MpvItem::core()));
     QVariantList lists;
     for (const QString& line : u8(text).split('\n', Qt::SkipEmptyParts)) {
       const QStringList f = line.split('\t');
@@ -97,14 +98,14 @@ void Account::act(const QByteArray& action, const QByteArray& id, const QByteArr
 }
 
 void Account::setLike(int like) {
-  if (!m_signedIn || m_videoId.isEmpty() || like == m_like) return;
+  if (!(m_signedIn || m_webSignedIn) || m_videoId.isEmpty() || like == m_like) return;
   const int was = m_like; const QString vid = m_videoId;
   m_like = like;
   act(like > 0 ? "like" : like < 0 ? "dislike" : "removelike", vid.toUtf8(), {}, [was, vid](Account* a) { if (a->m_videoId == vid) a->m_like = was; });
 }
 
 void Account::setSubscribed(bool on, const QString& channelId) {
-  if (!m_signedIn || channelId.isEmpty() || on == m_subscribed) return;
+  if (!(m_signedIn || m_webSignedIn) || channelId.isEmpty() || on == m_subscribed) return;
   const QString vid = m_videoId;
   m_subscribed = on;
   act(on ? "subscribe" : "unsubscribe", channelId.toUtf8(), {}, [on, vid](Account* a) { if (a->m_videoId == vid) a->m_subscribed = !on; });

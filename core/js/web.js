@@ -420,6 +420,43 @@
   // One web client request outside the lists (account.js: the web sign-in's name and picture).
   B.webCall = function (ep, body) { return call({ web: { version: VERSION_FALLBACK }, jar: {}, visitorData: "" }, ep, body); };
 
+  // The web sign-in's like and subscription for a video, from its watch page: "like\tsubscribed" (like 1, -1 or 0).
+  g.bt_web_state = function (vid, savedJson) {
+    var saved = null; try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
+    if (!/^[\w-]{11}$/.test(String(vid))) throw new Error("not a video id: " + vid);
+    var j = call(webSession(saved), "next", { videoId: String(vid), contentCheckOk: true, racyCheckOk: true }), like = 0, sub = 0;
+    for (var k in ENT) {
+      var e = ENT[k].likeStatusEntity;
+      if (e && e.likeStatus) like = e.likeStatus === "LIKE" ? 1 : e.likeStatus === "DISLIKE" ? -1 : 0;
+      var se = ENT[k].subscriptionStateEntity;
+      if (se && se.subscribed !== undefined) sub = se.subscribed ? 1 : 0;
+    }
+    (function find(x) {   // the older form of the subscribe button
+      if (!x || typeof x !== "object") return;
+      if (x.subscribeButtonRenderer && x.subscribeButtonRenderer.subscribed !== undefined) { sub = x.subscribeButtonRenderer.subscribed ? 1 : 0; return; }
+      for (var q in x) find(x[q]);
+    })(j.contents && j.contents.twoColumnWatchNextResults && j.contents.twoColumnWatchNextResults.results);
+    return like + "\t" + sub;
+  };
+
+  // The web sign-in's actions: like, dislike, removelike (id: a video), subscribe, unsubscribe (id: a channel, UC...).
+  g.bt_web_act = function (action, id, savedJson) {
+    var saved = null; try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
+    var video = /^[\w-]{11}$/.test(String(id)), channel = /^UC[\w-]{22}$/.test(String(id));
+    var A = {
+      like: ["like/like", video, { target: { videoId: id } }],
+      dislike: ["like/dislike", video, { target: { videoId: id } }],
+      removelike: ["like/removelike", video, { target: { videoId: id } }],
+      subscribe: ["subscription/subscribe", channel, { channelIds: [id] }],
+      unsubscribe: ["subscription/unsubscribe", channel, { channelIds: [id] }]
+    }[action];
+    if (!A) throw new Error(action + " needs the TV sign-in");
+    if (!A[1]) throw new Error("not valid for " + action + ": " + id);
+    var j = call(webSession(saved), A[0], A[2]);
+    if (j.status && j.status !== "STATUS_SUCCEEDED") throw new Error(action + ": " + j.status);
+    return "";
+  };
+
   g.bt_web = function (kind, arg, savedJson) {
     var saved = null, lines = [];
     try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}

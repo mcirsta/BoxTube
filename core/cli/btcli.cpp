@@ -108,7 +108,7 @@ int main(int argc, char** argv) {
   if (!strcmp(argv[1], "state") || !strcmp(argv[1], "act")) {   // the account's like/subscription for a video; an action
     if (argc < (argv[1][0] == 's' ? 3 : 4)) { fputs("state <videoId> | act <action> <id> [extra]\n", stderr); bt_close(core); return 2; }
     int like = 0, sub = 0; char* text = nullptr;
-    const int rc = argv[1][0] == 's' ? bt_video_account(core, argv[2], &like, &sub) || bt_video_playlists(core, argv[2], &text)
+    const int rc = argv[1][0] == 's' ? bt_video_account(core, argv[2], &like, &sub) || (bt_signed_in(core) && bt_video_playlists(core, argv[2], &text))
                  : bt_account_act(core, argv[2], argv[3], argc > 4 && argv[4][0] != '-' ? argv[4] : nullptr, &text);
     if (rc) fprintf(stderr, "failed: %s\n", bt_last_error(core));
     else if (argv[1][0] == 's') printf("like %d  subscribed %d\nplaylists:\n%s\n", like, sub, text ? text : "");

@@ -1010,9 +1010,10 @@ int bt_video_account(bt_core* c, const char* video_id, int* like, int* subscribe
   if (subscribed) *subscribed = 0;
   if (!c || !video_id) return 1;
   t_err.clear();
-  if (!bt_signed_in(c)) { t_err = "not signed in"; return 1; }
+  const bool tv = bt_signed_in(c) != 0;   // signed in only in the browser, the web client answers
+  if (!tv && !bt_web_signed_in(c)) { t_err = "not signed in"; return 1; }
   std::string v;
-  if (!runPage(c, "bt_tv_state(" + jstr(video_id) + ",$SAVED)", v)) return 1;
+  if (!runPage(c, std::string(tv ? "bt_tv_state(" : "bt_web_state(") + jstr(video_id) + ",$SAVED)", v)) return 1;
   const std::vector<std::string> p = split(v, '\t');
   if (like && p.size() > 0) *like = atoi(p[0].c_str());
   if (subscribed && p.size() > 1) *subscribed = atoi(p[1].c_str());
@@ -1042,9 +1043,11 @@ int bt_account_act(bt_core* c, const char* action, const char* id, const char* e
   if (result) *result = nullptr;
   if (!c || !action || !id) return 1;
   t_err.clear();
-  if (!bt_signed_in(c)) { t_err = "not signed in"; return 1; }
+  const bool tv = bt_signed_in(c) != 0;   // signed in only in the browser: likes and subscriptions (bt_web_act)
+  if (!tv && !bt_web_signed_in(c)) { t_err = "not signed in"; return 1; }
   std::string v;
-  if (!runPage(c, "bt_tv_act(" + jstr(action) + "," + jstr(id) + "," + jstr(extra ? extra : "") + ",$SAVED)", v)) return 1;
+  if (!runPage(c, tv ? "bt_tv_act(" + jstr(action) + "," + jstr(id) + "," + jstr(extra ? extra : "") + ",$SAVED)"
+                     : "bt_web_act(" + jstr(action) + "," + jstr(id) + ",$SAVED)", v)) return 1;
   if (result) *result = dupText(v);
   return 0;
 }

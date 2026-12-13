@@ -11,7 +11,7 @@ Item {
     property alias player: player
     required property WatchPage page
     // Signed in: the account's like and subscription for this video (Account), for the buttons under the title.
-    readonly property string accountVideo: Account.signedIn ? page.videoId : ""
+    readonly property string accountVideo: Account.signedIn || Account.webSignedIn ? page.videoId : ""
     onAccountVideoChanged: Account.watch(accountVideo)
     Connections { target: Account; function onAccountChanged() { Account.watch(root.accountVideo) } }
     signal open(string videoId)
@@ -483,7 +483,7 @@ Item {
                     }
                     // Signed in: Subscribe / Subscribed, acting on the account (shown once its state is known)
                     Pill {
-                        visible: Account.signedIn && Account.videoKnown && root.page.channelId.length > 0
+                        visible: (Account.signedIn || Account.webSignedIn) && Account.videoKnown && root.page.channelId.length > 0
                         Layout.leftMargin: 12
                         Layout.preferredHeight: 36
                         text: Account.subscribed ? "Subscribed" : "Subscribe"
@@ -491,9 +491,9 @@ Item {
                         onClicked: Account.setSubscribed(!Account.subscribed, root.page.channelId)
                     }
                     Item { Layout.fillWidth: true }
-                    // Signed in: like, dislike, and adding to playlists (Watch later and the account's own)
+                    // Signed in: like, dislike, and adding to playlists (Watch later and the account's own; TV sign-in)
                     Row {
-                        visible: Account.signedIn && Account.videoKnown
+                        visible: (Account.signedIn || Account.webSignedIn) && Account.videoKnown
                         spacing: 8
                         Row {
                             Pill {
@@ -512,6 +512,7 @@ Item {
                         }
                         Pill {
                             id: addButton
+                            visible: Account.signedIn
                             text: Account.saved ? "✓ In playlist" : "＋ Add to playlist"
                             selected: Account.saved
                             onClicked: listMenu.opened ? listMenu.close() : listMenu.open()
@@ -629,7 +630,7 @@ Item {
                         }
                     }
                     Rectangle {
-                        visible: root.page.likes.length > 0 && !(Account.signedIn && Account.videoKnown)
+                        visible: root.page.likes.length > 0 && !((Account.signedIn || Account.webSignedIn) && Account.videoKnown)
                         Layout.preferredHeight: 36
                         Layout.preferredWidth: likesLabel.implicitWidth + 32
                         radius: 18
