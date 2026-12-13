@@ -662,11 +662,10 @@ Item {
                     Layout.fillWidth: true
                     Layout.preferredHeight: aboutText.implicitHeight + 24
                     radius: 12
-                    color: aboutArea.containsMouse && !open ? Theme.hover : Theme.tint
+                    color: aboutHover.hovered && !open ? Theme.hover : Theme.tint
+                    HoverHandler { id: aboutHover }   // sees the pointer over the text too (its links take the MouseArea's hover)
                     MouseArea {
-                        id: aboutArea
                         anchors.fill: parent
-                        hoverEnabled: true
                         cursorShape: about.open ? Qt.ArrowCursor : Qt.PointingHandCursor
                         onClicked: if (!about.open) about.open = true
                     }
