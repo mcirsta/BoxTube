@@ -27,8 +27,10 @@ int main(int argc, char** argv) {
   const char* pm = arg(argc, argv, "--pot", "needed");   // needed | never | always
   cfg.pot_mode = !strcmp(pm, "never") ? 1 : !strcmp(pm, "always") ? 2 : 0;
   cfg.lists = flag(argc, argv, "--tv") ? 1 : 0;
+  const bool forceSabr = flag(argc, argv, "--sabr");   // downloads and --stream-test over SABR
   bt_core* core = bt_open(&cfg);
   if (!core) { fputs("cannot open the core\n", stderr); return 1; }
+  bt_force_sabr(core, forceSabr);
 
   // Account (opt-in): sign in with a code entered in the person's own browser, show it, or sign out.
   if (!strcmp(argv[1], "signin")) {
@@ -217,6 +219,7 @@ int main(int argc, char** argv) {
     if (flag(argc, argv, "--audio-only") || mp3) fv = nullptr;
     if (!fv && !fa) { fputs("no such formats\n", stderr); bt_video_free(dv); bt_close(core); return 1; }
     const std::string path = std::string(out) + "." + (mp3 ? "mp3" : bt_download_ext(fv, fa));
+    if (bt_use_sabr(dv, fv, fa, forceSabr)) printf("over     SABR\n");
     printf("video    %s\naudio    %s\nfile     %s\n", fv ? (std::to_string(fv->itag) + " " + fv->quality + " " + fv->codecs).c_str() : "-", fa ? (std::to_string(fa->itag) + " " + fa->codecs).c_str() : "-", path.c_str());
     const double d0 = nowMs();
     const int rc = bt_download(core, dv, fv, fa, path.c_str(), [](void*, long long done, long long total) -> int {

@@ -43,6 +43,7 @@ struct bt_core {
   Http http;
   std::string accName, accHandle, accPhoto;   // bt_account_info
   int accChannel = 0;
+  std::atomic<int> forceSabr{0};   // bt_force_sabr
   void log(const std::string& s) { if (cfg.log) cfg.log(cfg.log_user, s.c_str()); }
 };
 static bt_core* g_core = nullptr;
@@ -649,6 +650,7 @@ int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const b
   std::unique_ptr<sabr::Session> sp = sabrSession(c, v, video, audio);
   if (!sp) return 1;
   sabr::Session& s = *sp;
+  c->log("SABR: fetching itag " + std::to_string(audio->itag) + (video ? " and " + std::to_string(video->itag) : std::string()) + " from " + std::to_string(start_ms) + " ms");
 
   struct Out : sabr::Sink {
     const bt_format* f[2]; bt_sabr_cb cb; void* user;
@@ -1029,6 +1031,9 @@ bt_stream* bt_sabr_stream_open(bt_core* c, const bt_video* v, const bt_format* v
   return st;
 }
 
+void bt_force_sabr(bt_core* c, int on) { if (c) c->forceSabr = on ? 1 : 0; }
+int bt_sabr_forced(bt_core* c) { return c ? c->forceSabr.load() : 0; }
+
 int bt_use_sabr(const bt_video* v, const bt_format* video, const bt_format* audio, int force) {
   if (!v || (!video && !audio) || !*bt_video_field(v, "sabr_url")) return 0;
   for (const FormatRec& r : v->formats) if (r.muxed && (&r.f == video || &r.f == audio)) return 0;
@@ -1041,7 +1046,7 @@ static long long sabrRead(bt_stream* st, void* buf, long long n) {
   SabrFeed& F = *st->feed; SabrFeed::Track& T = F.t[st->track];
   std::unique_lock<std::mutex> lk(F.m);
   for (;;) {
-    if (st->cancelled || F.closing) return -1;
+    if (st->cancelled || F.closing) { t_err = "cancelled"; return -1; }
     if (T.pos >= T.size || n == 0) return 0;
     auto it = T.have.upper_bound(T.pos);
     if (it != T.have.begin()) {
@@ -1097,7 +1102,7 @@ long long bt_stream_read(bt_stream* s, void* buf, long long n) {
   if (s->feed) return sabrRead(s, buf, n);
   std::unique_lock<std::mutex> lk(s->m);
   while (s->live) {
-    if (s->cancelled || s->closing) return -1;
+    if (s->cancelled || s->closing) { t_err = "cancelled"; return -1; }
     if (!s->q.empty()) {
       const std::string& f = s->q.front();
       const long long avail = (long long)(f.size() - s->qOff), k = n < avail ? n : avail;
@@ -1111,7 +1116,7 @@ long long bt_stream_read(bt_stream* s, void* buf, long long n) {
     s->cv.wait(lk);
   }
   for (;;) {
-    if (s->cancelled || s->closing) return -1;
+    if (s->cancelled || s->closing) { t_err = "cancelled"; return -1; }
     const long long p = s->pos.load();
     if (p >= s->size || n == 0) return 0;
     auto it = s->chunks.find(p / bt_stream::CHUNK);

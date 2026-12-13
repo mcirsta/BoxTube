@@ -195,6 +195,7 @@ void Downloads::run(int choice, const QString& path) {
   const QByteArray target = QDir::toNativeSeparators(path).toUtf8();
   std::thread([self, ticket, video, fv, fa, target, cancel, path, shown] {
     struct Ctx { QPointer<Downloads> self; int ticket; std::shared_ptr<std::atomic<bool>> cancel; } ctx{self, ticket, cancel};
+    bt_force_sabr(MpvItem::core(), QSettings().value("playback/sabr", false).toBool());   // the Playback setting, for downloads too
     const int rc = bt_download(MpvItem::core(), video.get(), fv, fa, target.constData(), [](void* u, long long done, long long total) -> int {
       Ctx* c = (Ctx*)u;
       const double p = total > 0 ? double(done) / total : -1;
@@ -304,6 +305,7 @@ void Downloads::runList(const QStringList& ids, const QString& dir, int kind) {
         post([i, n, p](Downloads* d) { d->m_progress = (i + (p >= 0 ? p : 0)) / n; });
       }};
       const QByteArray target = QDir::toNativeSeparators(path).toUtf8();
+      bt_force_sabr(MpvItem::core(), QSettings().value("playback/sabr", false).toBool());   // the Playback setting, for downloads too
       const int rc = bt_download(MpvItem::core(), v.get(), fv, fa, target.constData(), [](void* u, long long done, long long total) -> int {
         Ctx* c = (Ctx*)u;
         c->at(total > 0 ? double(done) / total : -1);

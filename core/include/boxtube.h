@@ -120,6 +120,9 @@ bt_stream* bt_sabr_stream_open(bt_core* c, const bt_video* v, const bt_format* v
 /* Whether to read video and audio (either may be NULL) over SABR: the video has a SABR address, neither is muxed, and
    one of them has no address of its own (url ""), or force (a test switch). */
 int bt_use_sabr(const bt_video* v, const bt_format* video, const bt_format* audio, int force);
+/* The test switch for downloads (bt_download): on, they go over SABR whenever the video has a SABR address. */
+void bt_force_sabr(bt_core* c, int on);
+int bt_sabr_forced(bt_core* c);
 void bt_stream_close(bt_stream* s);
 /* What the stream has downloaded so far: bytes, and the milliseconds spent downloading them (request to last byte,
    summed over its requests; idle time while the read-ahead is full is not counted). bytes * 8000 / ms is the speed

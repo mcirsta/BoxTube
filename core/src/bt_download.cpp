@@ -7,6 +7,7 @@
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 #include <thread>
@@ -36,9 +37,11 @@ std::wstring wide(const std::string& s) {
   return w;
 }
 FILE* openFile(const std::string& path, const char* mode) { return _wfopen(wide(path).c_str(), wide(mode).c_str()); }
+int seekFile(FILE* f, long long at) { return _fseeki64(f, at, SEEK_SET); }
 void removeFile(const std::string& path) { _wremove(wide(path).c_str()); }
 #else
 FILE* openFile(const std::string& path, const char* mode) { return fopen(path.c_str(), mode); }
+int seekFile(FILE* f, long long at) { return fseeko(f, (off_t)at, SEEK_SET); }
 void removeFile(const std::string& path) { remove(path.c_str()); }
 #endif
 
@@ -68,6 +71,39 @@ struct Part {
       if (got < len) { if (size > 0 && off < size) err = "the download stopped early"; break; }
     }
     if (fclose(out) != 0 && err.empty()) err = "cannot write " + path;
+  }
+};
+
+// Both formats over one SABR session (report/plan-sabr.md, step 3): each byte goes into its part file at its offset.
+// The server sends each track in order; a gap would be an error. Bytes of the session's audio when only the video is
+// wanted are dropped (the session needs an audio track).
+struct SabrParts {
+  bt_core* c; const bt_video* v; const bt_format* video; const bt_format* audio;   // the session's tracks
+  Part* part[2] = {nullptr, nullptr};   // 0 audio, 1 video: the files wanted
+  std::atomic<bool>* cancel;
+  void run() {
+    FILE* out[2] = {nullptr, nullptr};
+    long long end[2] = {0, 0};   // written without a gap up to here
+    std::string err;
+    for (int k = 0; k < 2 && err.empty(); k++) if (part[k] && !(out[k] = openFile(part[k]->path, "wb"))) err = "cannot write " + part[k]->path;
+    struct Ctx { SabrParts* s; FILE** out; long long* end; std::string* err; } ctx{this, out, end, &err};
+    const double secs = atof(bt_video_field(v, "length_seconds"));
+    if (err.empty()) {
+      const int rc = bt_sabr_fetch(c, v, video, audio, 0, (int)(secs / 5) + 50, [](void* u, const bt_format* f, long long at, const unsigned char* d, size_t n) -> int {
+        Ctx* x = (Ctx*)u;
+        const int k = f == x->s->audio ? 0 : 1;
+        if (!x->out[k]) return *x->s->cancel ? 1 : 0;
+        if (at > x->end[k]) { *x->err = "SABR left a gap in itag " + std::to_string(f->itag); return 1; }
+        if (seekFile(x->out[k], at) || fwrite(d, 1, n, x->out[k]) != n) { *x->err = "cannot write " + x->s->part[k]->path; return 1; }
+        if (at + (long long)n > x->end[k]) x->end[k] = at + (long long)n;
+        x->s->part[k]->done = x->end[k];
+        return *x->s->cancel ? 1 : 0;
+      }, &ctx);
+      if (rc && err.empty() && !*cancel) err = bt_last_error(c);
+    }
+    for (int k = 0; k < 2; k++) if (out[k] && fclose(out[k]) != 0 && err.empty()) err = "cannot write " + part[k]->path;
+    for (int k = 0; k < 2 && err.empty() && !*cancel; k++) if (part[k] && end[k] != part[k]->f->content_length) err = "the download stopped early";
+    for (Part* p : part) if (p) p->err = err;   // every part ends with the session
   }
 };
 
@@ -255,8 +291,19 @@ extern "C" int bt_download(bt_core* c, const bt_video* v, const bt_format* video
   if (audio) parts.push_back(new Part{c, v, audio, target + ".a.part", {0}, &cancel, {}});
   long long total = 0;
   for (Part* p : parts) total += p->f->content_length;
+  // Over SABR when the formats have no addresses of their own (or the switch says so); the session needs an audio
+  // track, so a video alone takes the smallest separate audio format along (its bytes are dropped).
+  const bt_format* sessionAudio = audio;
+  for (int i = 0; !audio && video && i < bt_video_format_count(v); i++) {
+    const bt_format* f = bt_video_format(v, i);
+    if (has(f->mime, "audio") && bt_use_sabr(v, nullptr, f, 1) && (!sessionAudio || f->content_length < sessionAudio->content_length)) sessionAudio = f;
+  }
+  SabrParts sabr{c, v, video, sessionAudio, {nullptr, nullptr}, &cancel};
+  const bool overSabr = sessionAudio && bt_use_sabr(v, video, sessionAudio, bt_sabr_forced(c));
+  if (overSabr) { for (Part* p : parts) sabr.part[p->f == video ? 1 : 0] = p; }
   std::vector<std::thread> threads;
-  for (Part* p : parts) threads.emplace_back([p] { p->run(); });
+  if (overSabr) threads.emplace_back([&sabr] { sabr.run(); });
+  else for (Part* p : parts) threads.emplace_back([p] { p->run(); });
   // Progress from this thread while the parts download; a non-zero answer cancels.
   for (bool running = true; running;) {
     running = false;

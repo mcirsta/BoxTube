@@ -160,3 +160,24 @@ The app with SABR forced (a separate test profile, `BOXTUBE_DATA`), dQw4w9WgXcQ 
 - btcli checks of step 2 repeated after the change: identical.
 
 Not checked by me: seeks during playback and quality changes in the app (keys and clicks need the window in front).
+
+### Step 3, 2026-12-13 [live]
+
+`bt_download` goes over SABR when `bt_use_sabr` says so (formats without addresses, or `bt_force_sabr`: btcli
+`--sabr`, in the app the Playback setting, read when a download starts). One thread runs one session for both tracks
+(`bt_sabr_fetch`), each byte into its part file at its offset; a gap or a short track is an error; then the same
+join or MP3 encoding as before. A video alone takes the smallest separate audio format along (the session needs an
+audio track; its bytes are dropped). Cancel stops the session at the next packet.
+
+btcli, dQw4w9WgXcQ, each kind by address and over SABR:
+- 136 + 140 to MP4: identical files (29,968,847 bytes); 2.1 s over SABR, 1.5 s by address.
+- 140 alone to M4A: identical.
+- 247 + 251 to MKV: same size, 60 bytes differ, all in the header (Matroska's random segment UID).
+- 251 alone to Opus (Ogg): same size; differs like two downloads by address differ from each other (1,724 against
+  1,726 bytes: Ogg's random stream serial in every page, and the page checksums).
+- 140 to MP3 over SABR: saved (5.1 MB).
+- In the app with the Playback setting on: a video saved to MP4 (11.5 MB); not opened in a player here. Downloads now log
+  "SABR: fetching itag A and V" so the log shows which way they went.
+
+Also: a narrow player no longer pushes the control-bar buttons out of view when the stream details are on (the line
+shortens with "…"); reads stopped by a cancel say "cancelled".

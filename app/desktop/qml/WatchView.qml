@@ -328,6 +328,11 @@ Item {
                             Item { Layout.fillWidth: true }
                             Label {   // the formats playing, when "Stream details" is on in the settings menu
                                 visible: settings.details
+                                // gives way to the buttons when the window is narrow: shortened with "…"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.maximumWidth: implicitWidth
+                                elide: Text.ElideRight
                                 text: player.streamInfo
                                 color: "#ccffffff"
                                 font.pixelSize: 12
