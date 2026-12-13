@@ -231,6 +231,8 @@ int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size);
 typedef void (*bt_image_cb)(void* user, int failed, const unsigned char* data, size_t size, const char* error);
 unsigned long long bt_image_start(bt_core* c, const char* url, int width, bt_image_cb cb, void* user);
 void bt_image_cancel(bt_core* c, unsigned long long handle);
+/* Opens the connections to the picture sites now (an app at its start), so the first pictures need no handshake. */
+void bt_preconnect(bt_core* c);
 void bt_free(void* p);
 
 /* Signing in to a YouTube account (opt-in; logged out is the default). The TV app's way: show the code and the

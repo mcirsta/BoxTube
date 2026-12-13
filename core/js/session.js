@@ -66,7 +66,7 @@
     var r = http(method, url, h, body);
     for (i = 0; i < r.cookies.length; i++) {
       m = /^([^=]+)=([^;]*)/.exec(r.cookies[i]);
-      if (m && m[2] && m[2] !== "EXPIRED" && webAuth.jar[m[1]] !== m[2]) { webAuth.jar[m[1]] = m[2]; webAuth.changed = true; }
+      if (m && m[2] && m[2] !== "EXPIRED" && webAuth.jar[m[1]] !== m[2]) { webAuth.jar[m[1]] = m[2]; webAuth.changed = true; (webAuth.touched = webAuth.touched || {})[m[1]] = m[2]; }
     }
     return { status: r.status, cookies: [], body: r.body };
   }

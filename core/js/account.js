@@ -89,10 +89,23 @@
     return "ok";
   };
   // The session to save again when YouTube changed a cookie (its rotating ones), else "".
-  g.bt_web_account_state = function () {
+  // The state to save, if this call changed it. savedJson: the file as it is now (other calls may have saved since
+  // this one began): kept, with only this call's own cookie changes on top, and the later renewal time.
+  g.bt_web_account_state = function (savedJson) {
     var w = g.__bt.webAuth();
-    return w && w.changed ? JSON.stringify({ ua: w.ua, jar: w.jar, rotatedAt: w.rotatedAt || 0 }) : "";
+    if (!w || !w.changed) return "";
+    var out = { ua: w.ua, jar: w.jar, rotatedAt: w.rotatedAt || 0 }, cur = savedJson ? JSON.parse(savedJson) : null, k;
+    if (cur && cur.jar) {
+      out.jar = {};
+      for (k in cur.jar) out.jar[k] = cur.jar[k];
+      for (k in w.touched || {}) out.jar[k] = w.touched[k];
+      out.ua = cur.ua || w.ua;
+      out.rotatedAt = Math.max(cur.rotatedAt || 0, w.rotatedAt || 0);
+    }
+    return JSON.stringify(out);
   };
+  // "1" when the daily renewal of the web session's cookies is due (the core then renews once, for every call)
+  g.bt_web_renew_due = function () { var w = g.__bt.webAuth(); return w && Date.now() - (w.rotatedAt || 0) > 24 * 3600 * 1000 ? "1" : ""; };
 
   // Renews the web session's cookies now (btcli webrenew); "" when renewed, else why not.
   g.bt_web_renew = function () { return g.__bt.rotateWeb(); };

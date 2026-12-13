@@ -10,7 +10,7 @@ set(BT_TP "${BT_ROOT}/build/third_party")
 set(BT_QJS_LIB "${BT_ROOT}/build/quickjs-ng/x64-clang/qjs.lib" CACHE FILEPATH "QuickJS-NG static library")
 
 add_library(boxtube_core STATIC
-  src/bt_core.cpp src/bt_http.cpp src/bt_secret.cpp src/bt_chrome.cpp src/bt_images.cpp
+  src/bt_core.cpp src/bt_http.cpp src/bt_secret.cpp src/bt_chrome.cpp src/bt_net.cpp
   ${BT_ROOT}/harness/native/adapter_quickjs.cpp ${BT_ROOT}/harness/native/platform_win.cpp)
 target_include_directories(boxtube_core PUBLIC include PRIVATE ${BT_ROOT}/engines/quickjs-ng ${BT_ROOT}/harness/native ${BT_TP}/curl-x64/include)
 # mbedTLS is built with threading (core/mbedtls/threading_alt.h); every user of its headers needs the same defines.

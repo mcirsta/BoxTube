@@ -50,6 +50,7 @@ int main(int argc, char* argv[]) {
   cfg.root_dir = rootU.constData(); cfg.data_dir = dataU.constData(); cfg.log = coreLog;
   g_btCore = bt_open(&cfg);
   if (!g_btCore) qFatal("cannot open the BoxTube core");
+  bt_preconnect(g_btCore);   // the picture sites, while the first lists load
 
   QQmlApplicationEngine engine;
   engine.addImageProvider("bt", new ThumbnailProvider);

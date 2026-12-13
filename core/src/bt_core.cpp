@@ -5,7 +5,7 @@
 #include "bt_http.h"
 #include "bt_secret.h"
 #include "bt_chrome.h"
-#include "bt_images.h"
+#include "bt_net.h"
 #include "../../harness/native/engine.h"
 #include "../../harness/native/platform.h"
 #include "../../harness/native/slicer.h"
@@ -33,14 +33,14 @@ namespace fs = std::filesystem;
 // ---------------------------------------------------------------- host services for the engine adapter
 struct bt_core {
   std::string root, data;
-  std::recursive_mutex mu;   // one engine job at a time (resolve, token): engine, watchdog and c->http are shared
+  std::recursive_mutex mu;   // video resolving and its tokens, one at a time (player files, PO token state, c->http)
+  std::mutex stateMu;        // reading and writing the account and session files
+  std::mutex renewMu;        // the web session's daily cookie renewal, once for every call
+  std::unique_ptr<Net> net;  // every API request and picture (bt_net.h)
   bt_config cfg{};
   Http http;
-  std::string httpBody;
   std::string accName, accHandle, accPhoto;   // bt_account_info
   int accChannel = 0;
-  std::mutex imagesMu;
-  std::unique_ptr<ImageFetcher> images;   // bt_image_start: made on first use
   void log(const std::string& s) { if (cfg.log) cfg.log(cfg.log_user, s.c_str()); }
 };
 static bt_core* g_core = nullptr;
@@ -65,18 +65,19 @@ bool host_write(const std::string& path, const std::string& text) {
   bool ok = fwrite(text.data(), 1, text.size(), f) == text.size();
   return fclose(f) == 0 && ok;
 }
+static thread_local std::string t_httpBody;   // the last answer's body, for the engine on this thread
 bool host_http(const std::string& method, const std::string& url, const std::string& headers, const std::string& body, std::string& meta, std::string& err) {
   if (!g_core) { err = "no core"; return false; }
   HttpRequest rq; rq.method = method; rq.url = url; rq.body = body;
   for (size_t i = 0; i < headers.size();) { size_t j = headers.find('\n', i); if (j == std::string::npos) j = headers.size(); if (j > i) rq.headers.push_back(headers.substr(i, j - i)); i = j + 1; }
   HttpResponse rs;
-  if (!g_core->http.perform(rq, rs)) { err = rs.err; return false; }
-  g_core->httpBody.swap(rs.body);
+  if (!g_core->net->perform(rq, rs)) { err = rs.err; return false; }
+  t_httpBody.swap(rs.body);
   meta = std::to_string(rs.status);
   for (const std::string& c : rs.setCookies) meta += "\n" + c;
   return true;
 }
-const std::string& host_http_body() { static const std::string e; return g_core ? g_core->httpBody : e; }
+const std::string& host_http_body() { return t_httpBody; }
 void harness_hang_abort() {   // watchdog: the engine ignored an interrupt for 4 s
   fputs("boxtube: script engine did not stop after an interrupt; terminating\n", stderr);
   plat_exit_now(3);
@@ -97,6 +98,31 @@ struct Runtime {
   Engine* e = nullptr;
   std::string err;
   ~Runtime() { destroy(); }
+  // Stops scripts that run too long: any number of engines, each with its own deadline (engines run on several threads).
+  // An engine that ignores the interrupt for 4 s ends the process, as nothing else can stop it.
+  class Watchdog {
+    struct Armed { Engine* e; double deadline; bool interrupted; };
+    std::mutex mu; std::condition_variable cv; std::map<uint64_t, Armed> armed; uint64_t next = 1;
+    void loop() {
+      std::unique_lock<std::mutex> l(mu);
+      for (;;) {
+        double now = plat_now_ms(), soonest = now + 60000;
+        for (auto& a : armed) {
+          if (a.second.deadline <= now) {
+            if (a.second.interrupted) harness_hang_abort();
+            a.second.e->requestInterrupt(); a.second.interrupted = true; a.second.deadline = now + 4000;
+          }
+          if (a.second.deadline < soonest) soonest = a.second.deadline;
+        }
+        cv.wait_for(l, std::chrono::milliseconds((long long)(soonest - now) + 1));
+      }
+    }
+   public:
+    Watchdog() { std::thread([this] { loop(); }).detach(); }
+    uint64_t arm(Engine* e, double ms) { std::lock_guard<std::mutex> l(mu); armed[next] = {e, plat_now_ms() + ms, false}; cv.notify_all(); return next++; }
+    void disarm(uint64_t id) { std::lock_guard<std::mutex> l(mu); armed.erase(id); }
+  };
+  static Watchdog& watchdog() { static Watchdog* w = new Watchdog; return *w; }   // never destroyed: its thread runs to the end
   bool boot(const std::vector<std::string>& scripts) {
     destroy();
     e = createEngine();
@@ -113,7 +139,7 @@ struct Runtime {
     if (!e) { err = "no engine"; return false; }
     std::string out;
     double t0 = plat_now_ms();
-    plat_watchdog_arm(e, timeoutMs);
+    const uint64_t dog = watchdog().arm(e, timeoutMs);
     bool ok = e->eval("__run(function(){ return " + expr + "; })", "task", out, err);
     while (ok) {
       e->pumpJobs();
@@ -128,7 +154,7 @@ struct Runtime {
       double s = w < 0 ? 2 : (w > 20 ? 20 : w);
       if (s > 0) plat_sleep_ms(s);
     }
-    plat_watchdog_disarm();
+    watchdog().disarm(dog);
     if (!ok && e->supportsInterrupt()) e->clearInterrupt();
     return ok;
   }
@@ -137,6 +163,7 @@ struct Runtime {
 static bool useAccount(bt_core* c, Runtime& rt);   // the signed-in account, if any (below)
 static bool useWebAccount(bt_core* c, Runtime& rt);
 static void saveWebAccount(bt_core* c, Runtime& rt);
+static void renewWebIfDue(bt_core* c, Runtime& rt);
 extern "C" int bt_web_signed_in(bt_core* c);
 static std::string accountFile(bt_core* c);
 static std::string jsonField(const std::string& json, const std::string& key);
@@ -411,6 +438,7 @@ bt_core* bt_open(const bt_config* cfg) {
   Http::globalInit();
   plat_init();
   std::error_code ec; fs::create_directories(c->data + "/players", ec);
+  c->net.reset(new Net(c->http.getCaFile()));
   g_core = c;
   return c;
 }
@@ -428,7 +456,7 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
   const bool signedIn = useAccount(c, rt);
   const std::string clientKey = client && *client ? client : signedIn ? "tv_samsung" : "tv_simply";
   const std::string sessFile = c->data + "/session-" + clientKey + ".json";
-  std::string saved; host_read(sessFile, saved);
+  std::string saved; { std::lock_guard<std::mutex> l(c->stateMu); host_read(sessFile, saved); }
   if (!rt.run("bt_boot(" + jstr(clientKey) + "," + jstr(video_id) + "," + jstr(saved) + ")", v)) { t_err = rt.err; return 1; }
   const std::vector<std::string> b = split(v, '\n');
   if (b.size() < 4) { t_err = "unexpected bootstrap answer"; return 1; }
@@ -466,7 +494,7 @@ int bt_resolve(bt_core* c, const char* video_id, const char* client, bt_video** 
       vid->fields.push_back({"player_used", pu.key});
       vid->fields.push_back({"pot", potState});
       vid->fields.push_back({"pot_integrity_bytes", std::to_string(potBytes)});
-      std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
+      std::string st; if (rt.run("bt_state()", st)) { std::lock_guard<std::mutex> l(c->stateMu); host_write(sessFile, st); }
       vid->resolvedAtMs = plat_now_ms();
       vid->clientKey = clientKey; vid->visitor = visitor; vid->pot = pot;
       if (signedIn && clientKey == "tv_samsung") {
@@ -869,27 +897,28 @@ static void parseLines(const std::string& text, bt_list& l, bt_page* page) {
 static std::string accountFile(bt_core* c) { return c->data + "/account.bin"; }
 static bool useAccount(bt_core* c, Runtime& rt) {
   std::string acc, now;
-  if (!secret_load(accountFile(c), acc)) return false;
+  { std::lock_guard<std::mutex> l(c->stateMu); if (!secret_load(accountFile(c), acc)) return false; }
   if (!rt.run("bt_use_account(" + jstr(acc) + ")", now)) { c->log("account: " + rt.err.substr(0, rt.err.find('\n')) + "; continuing logged out"); return false; }
+  std::lock_guard<std::mutex> l(c->stateMu);
   if (now != acc && !secret_save(accountFile(c), now)) c->log("account: could not save the refreshed token");
   return true;
 }
 
+// Lists and pages run side by side, each in its own engine: only the account and session files are shared.
 static bool runPage(bt_core* c, const std::string& expr, std::string& out) {
-  std::lock_guard<std::recursive_mutex> lock(c->mu);
   Runtime rt;
   if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return false; }
   useAccount(c, rt);
-  useWebAccount(c, rt);
+  if (useWebAccount(c, rt)) renewWebIfDue(c, rt);
   const std::string sessFile = c->data + "/session-tv_simply.json";
-  std::string saved; host_read(sessFile, saved);
+  std::string saved; { std::lock_guard<std::mutex> l(c->stateMu); host_read(sessFile, saved); }
   std::string call = expr;
   const size_t at = call.find("$SAVED");
   if (at != std::string::npos) call.replace(at, 6, jstr(saved));
   const bool ok = rt.run(call, out);
   saveWebAccount(c, rt);   // YouTube rotates some of its cookies on any answer, refused ones included
   if (!ok) { t_err = rt.err.substr(0, rt.err.find('\n')); return false; }
-  std::string st; if (rt.run("bt_state()", st)) host_write(sessFile, st);
+  std::string st; if (rt.run("bt_state()", st)) { std::lock_guard<std::mutex> l(c->stateMu); host_write(sessFile, st); }
   return true;
 }
 
@@ -1121,19 +1150,10 @@ unsigned long long bt_image_start(bt_core* c, const char* url, int width, bt_ima
   if (!imageHost(url)) { t_err = "not a YouTube picture address"; return 0; }
   std::vector<std::string> urls = webpFor(url, width);
   urls.push_back(url);
-  ImageFetcher* f;
-  {
-    std::lock_guard<std::mutex> l(c->imagesMu);
-    if (!c->images) c->images.reset(new ImageFetcher(c->http.getCaFile()));
-    f = c->images.get();
-  }
-  return f->start(std::move(urls), cb, user);
+  return c->net->picture(std::move(urls), cb, user);
 }
-void bt_image_cancel(bt_core* c, unsigned long long handle) {
-  if (!c || !handle) return;
-  std::lock_guard<std::mutex> l(c->imagesMu);
-  if (c->images) c->images->cancel(handle);
-}
+void bt_image_cancel(bt_core* c, unsigned long long handle) { if (c && handle) c->net->cancel(handle); }
+void bt_preconnect(bt_core* c) { if (c) c->net->preconnect({"https://i.ytimg.com/", "https://yt3.ggpht.com/"}); }
 int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size) {
   if (!c || !url || !data || !size) return 1;
   *data = nullptr; *size = 0; t_err.clear();
@@ -1225,13 +1245,29 @@ void bt_signin_free(bt_signin* s) { delete s; }
 static std::string webAccountFile(bt_core* c) { return c->data + "/web-account.bin"; }
 static bool useWebAccount(bt_core* c, Runtime& rt) {
   std::string acc, v;
-  if (!secret_load(webAccountFile(c), acc)) return false;
+  { std::lock_guard<std::mutex> l(c->stateMu); if (!secret_load(webAccountFile(c), acc)) return false; }
   if (!rt.run("bt_use_web_account(" + jstr(acc) + ")", v)) { c->log("web account: " + rt.err.substr(0, rt.err.find('\n')) + "; continuing without it"); return false; }
   return true;
 }
+// Saves what this call changed in the web session onto the file as it is now (other calls may have saved meanwhile);
+// nothing if the session was removed meanwhile (signed out).
 static void saveWebAccount(bt_core* c, Runtime& rt) {
-  std::string now;
-  if (rt.run("bt_web_account_state()", now) && !now.empty() && !secret_save(webAccountFile(c), now)) c->log("web account: could not save the renewed cookies");
+  std::lock_guard<std::mutex> l(c->stateMu);
+  std::string cur, now;
+  if (!secret_load(webAccountFile(c), cur)) return;
+  if (rt.run("bt_web_account_state(" + jstr(cur) + ")", now) && !now.empty() && !secret_save(webAccountFile(c), now)) c->log("web account: could not save the renewed cookies");
+}
+// The daily renewal of the web session's cookies, before a call uses them: once for all the calls starting together
+// (the first renews; the others wait, then take its cookies).
+static void renewWebIfDue(bt_core* c, Runtime& rt) {
+  std::string due;
+  if (!rt.run("bt_web_renew_due()", due) || due != "1") return;
+  std::lock_guard<std::mutex> l(c->renewMu);
+  if (!useWebAccount(c, rt) || !rt.run("bt_web_renew_due()", due) || due != "1") return;   // renewed meanwhile
+  std::string why;
+  if (!rt.run("bt_web_renew()", why)) why = rt.err.substr(0, rt.err.find('\n'));
+  if (!why.empty()) c->log("web account: renewal: " + why);
+  saveWebAccount(c, rt);
 }
 int bt_web_signin(bt_core* c) {
   if (!c) return 1;
@@ -1252,7 +1288,7 @@ int bt_web_signin(bt_core* c) {
 int bt_web_renew(bt_core* c) {
   if (!c) return 1;
   t_err.clear();
-  std::lock_guard<std::recursive_mutex> lock(c->mu);
+  std::lock_guard<std::mutex> lock(c->renewMu);
   Runtime rt; std::string v;
   if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
   if (!useWebAccount(c, rt)) { t_err = "not signed in on the web"; return 1; }
@@ -1275,10 +1311,10 @@ int bt_signed_in(bt_core* c) { std::string a; return c && secret_load(accountFil
 int bt_account_info(bt_core* c, const char** name, const char** handle, const char** photo) {
   if (!c) return 1;
   t_err.clear();
-  std::lock_guard<std::recursive_mutex> lock(c->mu);
   Runtime rt; std::string v;
   if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
   const bool tv = useAccount(c, rt), web = useWebAccount(c, rt);
+  if (web) renewWebIfDue(c, rt);
   if (!tv && !web) { t_err = "not signed in"; return 1; }
   const bool ok = rt.run("bt_account_info()", v);
   if (web) saveWebAccount(c, rt);
