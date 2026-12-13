@@ -100,6 +100,7 @@ Item {
                 Rectangle { width: parent.width; height: 1; color: Theme.border }
                 Item { width: 1; height: 8 }
                 AppearanceEntry { width: parent.width; onClicked: menu.page = 1 }
+                AudioOnlyChoice { width: parent.width; onChosen: menu.close() }
                 DownloadChoices { width: parent.width; onChosen: menu.close() }
                 StreamingChoices { width: parent.width; onChosen: menu.close() }
                 Item { width: 1; height: 8 }

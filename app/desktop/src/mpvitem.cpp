@@ -183,15 +183,20 @@ void MpvItem::open(const QString& linkOrId) {
       p->own.reset(v, bt_video_free); p->video = v;
       p->live = !strcmp(bt_video_field(v, "live"), "1") && *bt_video_field(v, "hls");
       self->m_audioLang.clear();   // each video starts in its original language
-      self->m_wantAudioOnly = false;   // and with its video
+      // and with its video, unless the setting "playback/audioOnly" (AudioOnlyChoice.qml) says audio only
+      const bool audioOnly = QSettings().value("playback/audioOnly", false).toBool();
       if (!p->live) {
         Rung r[32];
         p->ladder.assign(r, r + buildLadder(v, self->m_caps, r, 32));
         p->audioIndex = chooseAudio(v, "");
-        p->rung = self->pickRung(*p);
-        if (p->rung >= 0) p->videoIndex = p->ladder[p->rung].index;
+        p->audioOnly = audioOnly && p->audioIndex >= 0;
+        if (!p->audioOnly) {
+          p->rung = self->pickRung(*p);
+          if (p->rung >= 0) p->videoIndex = p->ladder[p->rung].index;
+        }
       }
-      if (!p->live && p->videoIndex < 0) { self->setStatus(tr("No playable video format")); return; }
+      self->m_wantAudioOnly = p->audioOnly;   // the Quality menu shows what plays
+      if (!p->live && !p->audioOnly && p->videoIndex < 0) { self->setStatus(tr("No playable video format")); return; }
       self->play(p, start);
     }, Qt::QueuedConnection);
   }).detach();

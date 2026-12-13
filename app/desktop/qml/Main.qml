@@ -281,6 +281,7 @@ ApplicationWindow {
                         Column {
                             visible: moreMenu.page === 0
                             AppearanceEntry { width: 300; onClicked: moreMenu.page = 1 }
+                            AudioOnlyChoice { width: 300; onChosen: moreMenu.close() }
                             DownloadChoices { width: 300; onChosen: moreMenu.close() }
                             StreamingChoices { width: 300; onChosen: moreMenu.close() }
                         }
