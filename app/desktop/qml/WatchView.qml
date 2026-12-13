@@ -326,6 +326,23 @@ Item {
                                 to: 100
                                 value: player.muted ? 0 : player.volume
                                 onMoved: { player.muted = false; player.volume = value }
+                                background: Rectangle {   // thin, like the seek bar
+                                    x: volume.leftPadding
+                                    y: volume.topPadding + volume.availableHeight / 2 - height / 2
+                                    width: volume.availableWidth
+                                    height: 3
+                                    radius: 1.5
+                                    color: "#66ffffff"
+                                    Rectangle { width: volume.visualPosition * parent.width; height: parent.height; radius: 1.5; color: "white" }
+                                }
+                                handle: Rectangle {
+                                    x: volume.leftPadding + volume.visualPosition * (volume.availableWidth - width)
+                                    y: volume.topPadding + volume.availableHeight / 2 - height / 2
+                                    width: 12
+                                    height: 12
+                                    radius: 6
+                                    color: "white"
+                                }
                             }
                             Label {
                                 text: player.live ? qsTr("LIVE") : root.clock(player.position) + " / " + root.clock(player.duration)
