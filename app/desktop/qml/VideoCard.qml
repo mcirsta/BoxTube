@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // Home page card: thumbnail, then avatar beside title, channel, views and age. A Mix (mix) has its picture on a stack.

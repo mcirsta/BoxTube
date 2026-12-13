@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import BoxTube
 
 // The side menu, as on the website: Home; signed in, Subscriptions and the account's lists (History, Playlists, Watch

@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // One comment: avatar; author and age, the text (four lines, the rest on "Read more"), likes and the creator's heart.

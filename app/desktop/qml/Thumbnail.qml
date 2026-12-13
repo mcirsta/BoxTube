@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 
 // Video thumbnail with the duration (or LIVE / Upcoming) badge in the corner.
 RoundedImage {

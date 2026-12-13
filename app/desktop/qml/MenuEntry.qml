@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import BoxTube
 
 // One line of a popup menu: an icon (or the space for one) and its text, highlighted under the mouse.

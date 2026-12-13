@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // Search result: large thumbnail on the left; title, views and age, channel, description excerpt on the right.

@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import BoxTube
 
 // The player's settings menu, opened from the gear in the control bar: a list of settings with their values, each

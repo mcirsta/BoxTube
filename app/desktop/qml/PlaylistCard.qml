@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 
 // A playlist: its picture on a stack, with the number of videos; title, owner, "View full playlist".

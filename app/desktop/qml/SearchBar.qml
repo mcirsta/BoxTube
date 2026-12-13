@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 
 // The pill-shaped search box with its button, as in youtube.com's top bar.
 Item {

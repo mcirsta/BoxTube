@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import BoxTube
 
 // A line icon from Windows' own icon font (Segoe MDL2 Assets, on Windows 10 and 11); `code` is its character, e.g. ""

@@ -1,5 +1,5 @@
 import QtQuick
-import QtQuick.Controls
+import QtQuick.Controls.Basic
 import BoxTube
 
 // The appearance choices (device, dark, light), for the menus.
