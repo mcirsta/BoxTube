@@ -1039,14 +1039,25 @@ bt_stream* bt_sabr_stream_open(bt_core* c, const bt_video* v, const bt_format* v
     if (!s) return nullptr;
     F = std::make_shared<SabrFeed>();
     F->c = c; F->v = v; F->f[0] = audio; F->f[1] = video; F->tracks = video ? 2 : 1; F->s = std::move(s);
+    // The read-ahead is a span of time, the same for both tracks: an answer carries both, so a track asking far
+    // ahead (4 MB of audio is minutes) would bring video bytes the video track does not keep. The span is what the
+    // read-ahead in bytes gives the heavier track, at least 10 s (one answer).
     const double secs = atof(bt_video_field(v, "length_seconds"));
+    const long long bytes = readahead > 0 ? (std::max<long long>)(readahead, 1 << 20) : 4 << 20;
+    long long perSec[2] = {1, 1}, aheadSec = 0;
+    for (int i = 0; i < F->tracks; i++) {
+      F->t[i].size = F->f[i]->content_length;
+      perSec[i] = (std::max<long long>)(1, secs > 0 ? (long long)(F->t[i].size / secs) : F->t[i].size / 600);
+      const long long s = bytes / perSec[i];
+      if (i == 0 || s < aheadSec) aheadSec = s;
+    }
+    if (aheadSec < 10) aheadSec = 10;
     for (int i = 0; i < F->tracks; i++) {
       SabrFeed::Track& T = F->t[i];
-      T.size = F->f[i]->content_length;
-      if (readahead > 0) T.ahead = (std::max<long long>)(readahead, 1 << 20);
-      const long long perSec = secs > 0 ? (long long)(T.size / secs) : T.size / 600;   // one answer is ~10 s; keep 30 s of slack
-      T.limit = T.ahead + (std::max<long long>)(30 * perSec, 4 << 20);
+      T.ahead = (std::max<long long>)(aheadSec * perSec[i], 64 << 10);
+      T.limit = T.ahead + (std::max<long long>)(30 * perSec[i], 1 << 20);   // one answer is ~10 s; keep 30 s of slack
     }
+    c->log("SABR: read-ahead " + std::to_string(aheadSec) + " s (" + std::to_string(F->t[0].ahead >> 10) + " KB audio" + (F->tracks > 1 ? ", " + std::to_string(F->t[1].ahead >> 10) + " KB video" : std::string()) + ")");
     F->t[k].open = true;
     SabrFeed* raw = F.get();
     F->worker = std::thread([raw] { raw->run(); });

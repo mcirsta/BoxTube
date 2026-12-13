@@ -201,3 +201,58 @@ through the test's seeks.
 
 Not seen: "required" (the server stops sending). Without a token the TV client stays "pending" and keeps sending
 for at least a minute (yt-pot-debug skill), so the token goes out long before.
+
+### Step 6, 2026-12-13 [live]
+
+Downloads, the last kind: 399 (AV1) + 251 (Opus): both tracks identical to the address download (`sabr --compare`);
+to MKV over SABR the same size as by address, 60 bytes different, all in the first 641 (the header's random UID).
+With step 3 that covers H.264, VP9, AV1, AAC and Opus.
+
+Start in the app (test profile, 720p, dQw4w9WgXcQ, three runs each, alternating; timestamps by
+`QT_MESSAGE_PATTERN`): from "playing" to the decoder starting, over SABR 0.61, 0.46, 0.47 s; by address 0.49,
+0.51, 0.45 s; playback moving by the first one-second log tick in every run. No difference.
+
+A long video to the end in the app (test profile, aqz-KE-bpKQ, 10:34, token enforced, 720p60 H.264 + Opus, SABR
+forced; the app build of step 4, before the token renewal of step 5): a token minted on "pending", then played to
+634.5 s, the end, in 700 one-second ticks with no stall; the buffer never under 15 s until the last seconds (mpv's
+cache reading ahead). The video stream took 160.9 MB for a 160.0 MB file (the first seconds twice, as in step 4).
+Frames dropped: 72 of 38,073 (0.2 %), 15 at the start and a few every 17 s or so, a rhythm that is not SABR's (one
+request per 10 s, and the cache was far ahead); not compared with the address path.
+
+Seeks in the app (test profile, aqz-KE-bpKQ, 720p60, SABR forced, the app with step 5), by messages posted to
+the window: clicks on the seek bar to 10 %, 90 % and 30 % (twice each), from a paused player. Each one answered
+at once (the position the nearest keyframe: 59.9, 574.6, 188.7 s); outside what was held, a SABR jump to there,
+and mpv's cache back to 60-240 s ahead within 1-2 s; back inside what was held, no request. Playing on from a
+seek moved at once. 214 one-second ticks, no stall, no read error.
+Not covered this way: seeking while playing (posted moves give no hover, so the bar is hidden and the first click
+pauses) and keys (posted key presses do not reach the player); left to a hand test, with quality changes and a
+playlist download.
+
+Hand test in the app (your profile, SABR forced): 1080p H.264, then a change to 2160p AV1 at 8 s, seeks back and
+forth around 5:50; 379 one-second ticks, no stall, no read error (the old streams' reads end "cancelled" on the
+quality change, as they should).
+
+Found in that log: at 2160p the requests alternated between the playing time and times far ahead (90, 130 ... 710
+s). Two causes, both fixed:
+- The feed's read-ahead was 4 MB per track: 3 s of 4K video, but 4 minutes of Opus. It is now a span of time, the
+  same for both tracks (what the read-ahead in bytes gives the heavier track, 10 s at least); logged as
+  "SABR: read-ahead N s (A KB audio, V KB video)".
+- mpv read the separate audio file 64 MB ahead (all of it), far past the video. For SABR playback the app now sets
+  mpv's cache-secs to 60 (the default otherwise), so both tracks are read about as far.
+Each far request carried ~10 s of 4K video the video track does not keep: bytes thrown away.
+
+Measured, test profile, aqz-KE-bpKQ, 95 s from the start, pos + mpv's buffer reached at the end:
+| run | requests (jumps) | network | played + buffered |
+|---|---|---|---|
+| 2160p AV1, by address | - | 170.9 MB | 159.6 s |
+| 2160p AV1, SABR, before | 13 | 180.9 MB | 159.2 s |
+| 2160p AV1, SABR, both fixes | 1 (the start) | 178.2 MB | 152.7 s (60 s cap) |
+| 1080p H.264, by address | - | 109.1 MB | 258.3 s |
+| 1080p H.264, SABR, both fixes | 1 (the start) | 71.9 MB | 152.9 s |
+The 1080p SABR run is what the file's average rate gives for that span (445 KB/s, plus audio): nothing twice
+but the start. At 4K the start sent twice is ~10 MB: the first answer arrives before mpv opens the audio (mpv
+opens it only after reading the video's start, so waiting for it does not work: tried, 2 s later start).
+`sabrplay` again (399+140 and 247+251 with seeks, 134+140 to the end): all bytes identical; network now 3-14 %
+over the file sizes there, as its two readers run unpaced and drift apart in time (a player keeps them together).
+
+Still to do by hand: a playlist download over SABR.

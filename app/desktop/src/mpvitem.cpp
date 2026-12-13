@@ -256,6 +256,10 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
   const QByteArray base = "bt://" + QByteArray::number(p->seq);
   if (af) mpv_set_option_string(m_mpv, "audio-files", (base + "/a").constData());
   else { const char* clr[] = {"change-list", "audio-files", "clr", "", nullptr}; mpv_command_async(m_mpv, 0, clr); }   // "" would be one empty file
+  // Over SABR, read ahead 60 s at most: one answer carries both tracks, and mpv would otherwise read the small audio
+  // file far ahead of the video (64 MB of it), each request for it bringing video the feed does not keep.
+  static const QByteArray cacheSecs = [this] { char* s = mpv_get_property_string(m_mpv, "cache-secs"); const QByteArray r = s ? s : "3600"; mpv_free(s); return r; }();
+  mpv_set_option_string(m_mpv, "cache-secs", p->sabr ? "60" : cacheSecs.constData());
   mpv_set_option_string(m_mpv, "start", start > 0 && !p->live ? QByteArray::number(start, 'f', 3).constData() : "none");
   const QByteArray url = base + (p->live ? "/live" : "/v");
   const char* cmd[] = {"loadfile", url.constData(), "replace", nullptr};
