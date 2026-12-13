@@ -415,10 +415,11 @@ static bool mintPot(bt_core* c, const std::string& binding, PotInfo& best, std::
   return true;
 }
 // The token for this session: the saved one while it is fresh, else a new one.
-static std::string sessionPot(bt_core* c, const std::string& clientKey, const std::string& visitor, std::string& state, int& itBytes, bool mayMint = true) {
+// fresh: mint a new one even if the saved one is fresh (the server did not take it).
+static std::string sessionPot(bt_core* c, const std::string& clientKey, const std::string& visitor, std::string& state, int& itBytes, bool mayMint = true, bool fresh = false) {
   const std::string file = c->data + "/pot-" + clientKey + ".txt";
   PotInfo p;
-  if (loadPot(file, p) && p.visitor == visitor) {
+  if (!fresh && loadPot(file, p) && p.visitor == visitor) {
     const long long age = (long long)time(nullptr) - p.at, limit = p.ttl > 0 && p.ttl / 2 < 6 * 3600 ? p.ttl / 2 : 6 * 3600;
     if (age >= 0 && age < limit) { state = "cached"; itBytes = p.itBytes; return p.pot; }
   }
@@ -628,18 +629,42 @@ static std::unique_ptr<sabr::Session> sabrSession(bt_core* c, const bt_video* v,
   const std::vector<std::string> ci = split(bt_video_field(v, "sabr_client"), ',');
   if (ci.size() >= 6) { cl.id = atoi(ci[0].c_str()); cl.version = ci[1]; cl.osName = ci[2]; cl.osVersion = ci[3]; cl.deviceMake = ci[4]; cl.deviceModel = ci[5]; }
   cl.userAgent = bt_video_field(v, "user_agent");
-  std::string pot; { std::lock_guard<std::recursive_mutex> lock(c->mu); pot = v->pot; }
-  return std::unique_ptr<sabr::Session>(new sabr::Session(url, sabr::base64Decode(bt_video_field(v, "sabr_config")), cl, sabr::base64Decode(pot), tracks, c->http.getCaFile()));
+  std::string pot; { std::lock_guard<std::recursive_mutex> lock(c->mu); pot = sabr::base64Decode(v->pot); }
+  // Test hook: BT_TEST_SABR_BAD_POT starts the session with a token the server cannot take (plan-sabr.md, step 5).
+  if (getenv("BT_TEST_SABR_BAD_POT")) { if (pot.empty()) pot.assign(80, 'x'); for (size_t i = 8; i < pot.size(); i += 3) pot[i] ^= 0x5a; }
+  return std::unique_ptr<sabr::Session>(new sabr::Session(url, sabr::base64Decode(bt_video_field(v, "sabr_config")), cl, pot, tracks, c->http.getCaFile()));
 }
 
-// No token, or one the server does not take (2 pending, 3 required): make one for the session, once (as bt_fetch).
-static void sabrToken(bt_core* c, const bt_video* v, const sabr::Answer& a, sabr::Session& s, bool& minted) {
-  if ((a.protection != 2 && a.protection != 3) || minted || c->cfg.pot_mode == 1 || v->visitor.empty()) return;
-  minted = true;
-  std::lock_guard<std::recursive_mutex> lock(c->mu);
-  if (v->pot.empty()) { std::string st; int bytes = 0; const std::string p = sessionPot(c, v->clientKey, v->visitor, st, bytes); if (!p.empty()) const_cast<bt_video*>(v)->pot = p; }
-  if (!v->pot.empty()) { c->log("SABR: attestation " + std::string(a.protection == 2 ? "pending" : "required") + "; sending the session's PO token"); s.setPoToken(sabr::base64Decode(v->pot)); }
-}
+// The PO token of a SABR session (plan-sabr.md, step 5), after every answer. StreamProtectionStatus 2 (pending: the
+// server still sends, for a while) or 3 (required: it stops) asks for one. Without a token: the session's (saved, or
+// minted). With one the server has seen already: a new one, minted afresh (a token graded badly, or expired in a
+// long session); twice at most until the server says OK again. Returns false when the server stops sending and
+// there is nothing left to try.
+struct SabrPot {
+  bool sent = false;   // a token goes with the requests
+  int seen = 0;        // answers to requests that carried it
+  int renewals = 0, last = 0;
+  bool after(bt_core* c, const bt_video* v, const sabr::Answer& a, sabr::Session& s) {
+    if (sent) seen++;
+    if (a.protection && a.protection != last) {
+      c->log(std::string("SABR: attestation ") + (a.protection == 1 ? "OK" : a.protection == 2 ? "pending" : a.protection == 3 ? "required" : "status " + std::to_string(a.protection)));
+      last = a.protection;
+    }
+    if (a.protection == 1) { renewals = 0; return true; }
+    if (a.protection != 2 && a.protection != 3) return true;
+    if (c->cfg.pot_mode == 1 || v->visitor.empty()) return a.protection != 3;
+    if (sent && seen < 1) return true;            // the token goes with the next request
+    if (sent && renewals >= 2) return a.protection != 3;
+    const bool fresh = sent;                       // the server has seen this one and does not take it
+    std::string p, st; int bytes = 0;
+    { std::lock_guard<std::recursive_mutex> lock(c->mu); p = sessionPot(c, v->clientKey, v->visitor, st, bytes, true, fresh); if (!p.empty()) const_cast<bt_video*>(v)->pot = p; }
+    if (p.empty()) return a.protection != 3;
+    if (fresh) renewals++;
+    c->log(std::string("SABR: sending ") + (fresh ? "a new PO token" : "the session's PO token") + " (" + st + ")");
+    s.setPoToken(sabr::base64Decode(p)); sent = true; seen = 0;
+    return true;
+  }
+};
 
 extern "C" {
 
@@ -658,7 +683,8 @@ int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const b
   } out;
   out.f[0] = audio; out.f[1] = video; out.cb = cb; out.user = user;
   long long t = start_ms;
-  int idle = 0; bool minted = false;
+  int idle = 0;
+  SabrPot pot; pot.sent = s.hasPoToken();
   for (int i = 0; i < max_requests; i++) {
     const sabr::Answer a = s.request(t, out);
     if (a.stopped) return 0;
@@ -666,10 +692,10 @@ int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const b
     if (a.foreignBytes) c->log("SABR: skipped " + std::to_string(a.foreignBytes) + " bytes of formats not asked for");
     if (a.redirected) continue;
     if (s.finished()) return 0;
-    sabrToken(c, v, a, s, minted);
+    const bool goOn = pot.after(c, v, a, s);
     const long long next = s.bufferedEndMs();
     if (!a.mediaBytes && next <= t) {
-      if (a.protection == 3) { t_err = "SABR: the server wants a PO token it accepts (attestation required)"; return 1; }
+      if (!goOn) { t_err = "SABR: the server wants a PO token it accepts (attestation required)"; return 1; }
       if (++idle >= 3) { t_err = "SABR: the server sends nothing more"; return 1; }
     } else idle = 0;
     if (next > t) t = next;
@@ -928,7 +954,8 @@ struct SabrFeed {
   void run() {
     Sink sink; sink.F = this;
     std::unique_lock<std::mutex> lk(m);
-    int failures = 0, idle = 0, stuck = 0; bool minted = false;
+    int failures = 0, idle = 0, stuck = 0;
+    SabrPot pot; pot.sent = s->hasPoToken();
     long long lastHeld[2] = {-1, -1}, lastPos[2] = {-1, -1};
     while (!closing) {
       // The time to ask for: the earliest byte a reader will want and the track does not have, unless all have enough.
@@ -962,7 +989,7 @@ struct SabrFeed {
       const double t0 = plat_now_ms();
       const sabr::Answer a = s->request(want, sink);
       netMs += (long long)(plat_now_ms() - t0);
-      sabrToken(c, v, a, *s, minted);
+      const bool goOn = pot.after(c, v, a, *s);
       lk.lock();
       reqMs = -1;
       if (closing) break;
@@ -976,7 +1003,7 @@ struct SabrFeed {
       failures = 0;
       if (a.foreignBytes) c->log("SABR: skipped " + std::to_string(a.foreignBytes) + " bytes of formats not asked for");
       if (!a.mediaBytes && !a.redirected) {
-        if (a.protection == 3 && minted) { fatal = "SABR: the server wants a PO token it accepts (attestation required)"; cv.notify_all(); continue; }
+        if (!goOn) { fatal = "SABR: the server wants a PO token it accepts (attestation required)"; cv.notify_all(); continue; }
         if (++idle >= 5) { fatal = "SABR: the server sends nothing more at " + std::to_string(want) + " ms"; cv.notify_all(); continue; }
       } else idle = 0;
       const long long wait = a.backoffMs > 0 ? (std::min<long long>)(a.backoffMs, 30000) : idle ? 300LL * idle : 0;

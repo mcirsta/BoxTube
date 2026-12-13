@@ -181,3 +181,23 @@ btcli, dQw4w9WgXcQ, each kind by address and over SABR:
 
 Also: a narrow player no longer pushes the control-bar buttons out of view when the stream details are on (the line
 shortens with "…"); reads stopped by a cancel say "cancelled".
+
+### Step 5, 2026-12-13 [live]
+
+`SabrPot` in `bt_core.cpp`, after every answer, for playback and downloads alike: StreamProtectionStatus 2 (pending)
+or 3 (required) without a token sends the session's (saved, or minted); with a token the server has already seen,
+it mints a new one, skipping the saved one (`sessionPot(..., fresh)`: a badly graded token, or one expired in a
+long session), twice at most until the server says OK again. Status changes are logged ("SABR: attestation
+pending/OK"). With nothing left to try, "required" without media ends the stream or download with the error.
+Test hook: `BT_TEST_SABR_BAD_POT` starts a session with a corrupted token.
+
+aqz-KE-bpKQ (token enforced), itag 140 to M4A over SABR:
+- the saved token: OK from the first answer;
+- corrupted token: pending, a new token minted (integrity 60 bytes, 0.4 s), OK;
+- an empty profile (no token): pending, the session's token minted and sent, OK;
+- the three files identical.
+Streams (`--stream-test --sabr`, 134, corrupted token): pending, new token, OK; all bytes checked identical
+through the test's seeks.
+
+Not seen: "required" (the server stops sending). Without a token the TV client stays "pending" and keeps sending
+for at least a minute (yt-pot-debug skill), so the token goes out long before.

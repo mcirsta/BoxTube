@@ -76,6 +76,7 @@ class Session {
   bool finished() const;        // every track has its last segment (the end of the video)
   const std::vector<Format>& tracks() const { return tracks_; }
   void setPoToken(std::string t) { pot_ = std::move(t); }
+  bool hasPoToken() const { return !pot_.empty(); }
 
  private:
   struct Range { bool any = false; long long startMs = 0, durationMs = 0; int startSeq = 0, endSeq = 0, lastSeq = -1; bool initialized = false; };
