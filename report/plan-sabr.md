@@ -114,3 +114,49 @@ All identical to the plain download, whole files, TVHTML5_SIMPLY, dQw4w9WgXcQ:
 - `--start 100000`: from 1:40 to the end, 1.0 s;
 - aqz-KE-bpKQ (token enforced), 140: "attestation pending", token minted (integrity 60 bytes) and sent, the whole
   10.3 MB track identical.
+
+### Step 2, 2026-12-13 [live]
+
+Code: `bt_sabr_stream_open` (`boxtube.h`): the two streams of a playback, opened one call each with the same formats,
+join one feed (`SabrFeed` in `bt_core.cpp`) with one session and one worker thread. Each track keeps the segments
+around its reader, keyed by file offset, filled as they arrive; a segment that comes again (after a seek) adds only
+bytes not held. Behind the reader 1 MB is kept, ahead the read-ahead plus about 30 s of the format's bytes (one
+answer is 10 s of both tracks and cannot be asked smaller). A read where nothing is held becomes a request at the time
+of that byte: the start of its segment in the track's index, read from the init segment (`sabr::readIndex`: MP4
+sidx, WebM Cues). Requests go on where the session's run of each track ends; anywhere else is a jump (buffered
+ranges cleared, init segments again if the init bytes are wanted). A seek far from the answer in flight stops it.
+Errors retry three times; RELOAD_PLAYER_RESPONSE, a refused token or five empty answers end the stream with the error.
+
+Test: `btcli sabrplay <id> --itag N [--aitag N] --ref BASE [--plan "pct:MB,..."]` reads both tracks on two threads
+as a player does, seeking to shares of the files (byte positions inside segments), and checks every byte against
+files `sabr --compare` showed identical to the plain download.
+- 399 (AV1) + 140, seeks to 0, 50, 10 and 90 %: all identical; first bytes after a jump 0.07-1.0 s.
+- 247 (VP9 WebM) + 251 (Opus WebM), the same seeks: all identical (the Cues reader).
+- 247 + 251 from start to end: identical, and bytes over the network equal to the file sizes (nothing twice), 1.4 s.
+- aqz-KE-bpKQ (token enforced), 134 + 140 to the end: identical, network bytes equal to the file sizes, 2.6 s;
+  btcli's peak working set 17.5 MB for the whole run.
+
+Not checked yet: the app (mpv's own way of reading, cancel on stop, quality changes). It needs the switch of step 4.
+
+### Step 4, 2026-12-13 [live]
+
+Choosing SABR: `bt_use_sabr(v, video, audio, force)`: the video has a SABR address, neither format is muxed, and one
+of them has no address of its own, or force. `session.js` now keeps formats without an address when the answer has a
+SABR address (not muxed ones); `bt_fetch` refuses them with "this format has no address (SABR only)" until step 3.
+Switches: in the app, Playback > "Always stream over SABR" in both menus (`StreamingChoices.qml`, setting
+`playback/sabr`, read when a video starts; the stream line then ends in "SABR"); in btcli, `--sabr` on
+`--stream-test`, and the format list marks formats that are SABR only.
+
+The app with SABR forced (a separate test profile, `BOXTUBE_DATA`), dQw4w9WgXcQ at 1080p H.264 + Opus:
+- First run: playback stuck at 0 while the video stream downloaded about 20 MB/s. mpv opens the external audio a
+  moment after the video; the first answer's audio, init segment included, came while no audio reader was open and
+  was dropped, but the server counts it as sent and did not send it again. Fixed: a track without its init segment
+  asks for it again (a jump with the init segments). Also added: answers that do not move any reader on (four in a
+  row) end the stream with an error instead of going on.
+- After the fix: plays from the start without stalls (1 frame dropped at the start); mpv's cache reads about 160 s
+  ahead as it does on the plain path; the video stream took 82.3 MB for an 80.9 MB file (the first seconds twice,
+  from the init jump). A link with t=120 starts at 120.0 s without a stall. Closing the window while streaming: the
+  app exits in 0.7 s.
+- btcli checks of step 2 repeated after the change: identical.
+
+Not checked by me: seeks during playback and quality changes in the app (keys and clicks need the window in front).

@@ -277,6 +277,62 @@ int main(int argc, char** argv) {
     bt_video_free(dv); bt_close(core);
     return rc || bad;
   }
+  if (!strcmp(argv[1], "sabrplay")) {   // sabrplay <videoId> --itag N [--aitag N] --ref BASE [--plan "0:2,50:3,10:3,90:-1"]
+    // Reads both tracks through the SABR streams as a player does, each on its own thread: per step, a seek to a share
+    // of the file (percent) and that many MB read (-1: to the end). Every byte is checked against BASE.<itag> (files
+    // already known identical to the plain download, from "sabr --compare").
+    const char* ref = arg(argc, argv, "--ref", nullptr);
+    if (argc < 3 || !ref) { fputs("sabrplay <videoId> --itag N [--aitag N] --ref BASE [--plan \"0:2,50:3,10:3,90:-1\"]\n", stderr); bt_close(core); return 2; }
+    bt_video* dv = nullptr;
+    if (bt_resolve(core, argv[2], nullptr, &dv)) { fprintf(stderr, "resolve failed: %s\n", bt_last_error(core)); bt_close(core); return 1; }
+    const int vi = atoi(arg(argc, argv, "--itag", "0")), ai = atoi(arg(argc, argv, "--aitag", "140"));
+    const bt_format *fv = nullptr, *fa = nullptr;
+    for (int i = 0; i < bt_video_format_count(dv); i++) { const bt_format* f = bt_video_format(dv, i); if (vi && f->itag == vi) fv = f; if (f->itag == ai) fa = f; }
+    if (!fa || (vi && !fv)) { fputs("no such formats\n", stderr); bt_video_free(dv); bt_close(core); return 1; }
+    struct Step { int pct; long long mb; };
+    std::vector<Step> plan;
+    for (const char* p = arg(argc, argv, "--plan", "0:2,50:3,10:3,90:-1"); *p;) { Step st{atoi(p), 0}; const char* c = strchr(p, ':'); st.mb = c ? atoll(c + 1) : 1; plan.push_back(st); p = strchr(p, ','); if (!p) break; p++; }
+    struct Run { const bt_format* f; bt_stream* s; FILE* ref; long long read = 0, bad = -1; std::string err; double ms = 0; };
+    Run runs[2] = {{fa, bt_sabr_stream_open(core, dv, fv, fa, 1, 4 << 20), nullptr}, {fv, fv ? bt_sabr_stream_open(core, dv, fv, fa, 0, 4 << 20) : nullptr, nullptr}};
+    if (!runs[0].s || (fv && !runs[1].s)) { fprintf(stderr, "sabr stream: %s\n", bt_last_error(core)); bt_video_free(dv); bt_close(core); return 1; }
+    const double d0 = nowMs();
+    std::vector<std::thread> th;
+    for (Run& r : runs) if (r.s) th.emplace_back([&r, &plan, ref, d0, core] {
+      r.ref = fopen((std::string(ref) + "." + std::to_string(r.f->itag)).c_str(), "rb");
+      if (!r.ref) { r.err = "no reference file"; return; }
+      std::vector<unsigned char> buf(256 << 10), want(256 << 10);
+      const long long size = bt_stream_size(r.s);
+      for (const Step& st : plan) {
+        const long long at = size * st.pct / 100;
+        if (bt_stream_seek(r.s, at) != at) { r.err = "seek failed"; return; }
+        _fseeki64(r.ref, at, SEEK_SET);
+        long long left = st.mb < 0 ? size - at : (st.mb << 20), pos = at;
+        const double t0 = nowMs(); double first = -1;
+        while (left > 0) {
+          const long long n = bt_stream_read(r.s, buf.data(), left < (long long)buf.size() ? left : (long long)buf.size());
+          if (n < 0) { r.err = bt_last_error(core); return; }
+          if (n == 0) break;
+          if (first < 0) first = nowMs() - t0;
+          if (fread(want.data(), 1, (size_t)n, r.ref) != (size_t)n || memcmp(want.data(), buf.data(), (size_t)n)) { r.bad = pos; return; }
+          pos += n; left -= n; r.read += n;
+        }
+        printf("itag %d: %3d%% (byte %lld): first bytes in %.0f ms, %lld MB in %.0f ms\n", r.f->itag, st.pct, at, first, (pos - at) >> 20, nowMs() - t0);
+      }
+      r.ms = nowMs() - d0;
+    });
+    for (std::thread& t : th) t.join();
+    int rc = 0;
+    for (Run& r : runs) if (r.s) {
+      long long net = 0, busy = 0; bt_stream_stats(r.s, &net, &busy);
+      if (r.bad >= 0) { printf("itag %d: DIFFERENT at byte %lld\n", r.f->itag, r.bad); rc = 1; }
+      else if (!r.err.empty()) { printf("itag %d: failed: %s\n", r.f->itag, r.err.c_str()); rc = 1; }
+      else printf("itag %d: all %lld bytes read identical; %lld bytes over the network; %.0f ms\n", r.f->itag, r.read, net, r.ms);
+      if (r.ref) fclose(r.ref);
+    }
+    for (Run& r : runs) if (r.s) bt_stream_close(r.s);
+    bt_video_free(dv); bt_close(core);
+    return rc;
+  }
   bt_video* v = nullptr;
   if (flag(argc, argv, "--prepare")) {   // as an app does when idle: read the player version ahead
     const double p0 = nowMs();
@@ -297,10 +353,11 @@ int main(int argc, char** argv) {
     if (bt_caption_fetch(core, v, 0, &d, &sz)) printf("subtitle fetch failed: %s\n", bt_last_error(core));
     else { printf("subtitle %zu bytes:\n%.300s\n", sz, d); bt_free(d); }
   }
+  printf("sabr     %s\n", *bt_video_field(v, "sabr_url") ? "address given" : "none");
   printf("formats  %d\n", n);
   for (int i = 0; i < n; i++) {
     const bt_format* f = bt_video_format(v, i);
-    printf("  %4d  %-11s %-16s %-8s %9lld bps %11lld bytes\n", f->itag, f->mime, f->codecs, f->height ? f->quality : "audio", f->bitrate, f->content_length);
+    printf("  %4d  %-11s %-16s %-8s %9lld bps %11lld bytes%s\n", f->itag, f->mime, f->codecs, f->height ? f->quality : "audio", f->bitrate, f->content_length, *f->url ? "" : "  (SABR only)");
     if (f->audio_track) printf("        track %s %s (%s)\n", f->audio_track == 1 ? "original" : f->audio_track == 2 ? "default " : "dub     ", f->audio_language, f->audio_track_name);
     if (wantItag ? f->itag == wantItag : (!strncmp(f->codecs, "avc1", 4) && f->height <= 720 && f->content_length > 0 && (!pick || f->content_length > pick->content_length))) pick = f;
   }
@@ -332,7 +389,15 @@ int main(int argc, char** argv) {
     auto app = [](void* u, const unsigned char* p, size_t n) -> int { ((std::string*)u)->append((const char*)p, n); return 0; };
     for (long long off = 0; off < want && !rc;) { long long len = want - off < 1048576 ? want - off : 1048576, got = 0; int st = 0; if (bt_fetch(core, v, pick, off, len, app, &ref, &got, &st) || got != len) rc = 1; off += len; }
     if (rc) { fprintf(stderr, "reference fetch failed: %s\n", bt_last_error(core)); bt_video_free(v); bt_close(core); return 1; }
-    bt_stream* s = bt_stream_open(core, v, pick, 4 << 20);
+    bt_stream* s = nullptr;
+    if (flag(argc, argv, "--sabr")) {   // over SABR; a video track goes with the AAC audio, as the player pairs them
+      const bool audio = strstr(pick->mime, "audio") != nullptr;
+      const bt_format* fa = audio ? pick : nullptr;
+      for (int i = 0; !fa && i < bt_video_format_count(v); i++) if (bt_video_format(v, i)->itag == 140) fa = bt_video_format(v, i);
+      s = bt_use_sabr(v, audio ? nullptr : pick, fa, 1) ? bt_sabr_stream_open(core, v, audio ? nullptr : pick, fa, audio, 4 << 20) : nullptr;
+      if (!s) { fprintf(stderr, "no SABR for this format: %s\n", bt_last_error(core)); bt_video_free(v); bt_close(core); return 1; }
+      printf("stream   over SABR\n");
+    } else s = bt_stream_open(core, v, pick, 4 << 20);
     const long long plan[][2] = {{0, 300000}, {want / 2, 400000}, {want / 2 - 200000, 100000}, {1500000, 700000}, {want - 500000, 500000}, {100000, 1200000}};
     long long checked = 0, bad = 0; static char buf[1 << 16];
     double t1 = nowMs();

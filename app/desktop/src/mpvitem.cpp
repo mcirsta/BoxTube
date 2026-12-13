@@ -11,6 +11,7 @@
 #include <QRunnable>
 #include <QSGSimpleTextureNode>
 #include <QScreen>
+#include <QSettings>
 #include <QLocale>
 #include <cstdlib>
 #include <algorithm>
@@ -29,6 +30,7 @@ struct Playing {
   bt_video* video = nullptr;
   int videoIndex = -1, audioIndex = -1, seq = 0;
   bool live = false;   // bt://<seq>/live: the core joins the broadcast's HLS segments (bt_live_open)
+  bool sabr = false;   // both streams over one SABR session (bt_sabr_stream_open): formats without addresses, or the setting
   std::vector<Rung> ladder;   // the video's qualities, lowest first (formats.h)
   int rung = -1;              // the one playing (videoIndex is its format)
 };
@@ -210,6 +212,12 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
           bt_video_format(p->video, p->videoIndex)->codecs, p->ladder[p->rung].hardware ? "hardware" : "software",
           width() * dpr, height() * dpr, cap >= 0 ? p->ladder[cap].label : "-", m_abr.estimate() / 1e6);
   }
+  if (!p->live) {   // the setting "playback/sabr" (StreamingChoices.qml) forces SABR, for testing it
+    const bt_format* f = bt_video_format(p->video, p->videoIndex);
+    const bt_format* a = p->audioIndex >= 0 ? bt_video_format(p->video, p->audioIndex) : nullptr;
+    p->sabr = bt_use_sabr(p->video, f, a, QSettings().value("playback/sabr", false).toBool()) != 0;
+    if (p->sabr) qInfo("streaming over SABR");
+  }
   p->seq = ++m_seq;
   { std::lock_guard<std::mutex> lk(m_lock); m_current = p; }
   const QString title = QString::fromUtf8(bt_video_field(p->video, "title"));
@@ -240,6 +248,7 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
     m_streamBase = p->live ? QStringLiteral("Live (HLS), up to %1p").arg(m_caps.maxHeight)
                            : QString::fromUtf8(vf->quality) + dot + codec(vf->codecs) + dot + rate(vf);
     if (af) m_streamBase += QStringLiteral("    Audio: ") + codec(af->codecs) + dot + rate(af);
+    if (p->sabr) m_streamBase += QStringLiteral("    SABR");
     m_decoder.clear();
     updateStreamInfo();
   }
@@ -494,12 +503,12 @@ int MpvItem::openStream(void* user, char* uri, mpv_stream_cb_info* info) {
     info->read_fn = readFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;
     return 0;
   }
-  const int idx = u.endsWith("/a") ? p->audioIndex : p->videoIndex;
-  const bt_format* f = bt_video_format(p->video, idx);
-  if (!f) return MPV_ERROR_LOADING_FAILED;
-  bt_stream* s = bt_stream_open(core(), p->video, f, 4 << 20);
-  if (!s) return MPV_ERROR_LOADING_FAILED;
   const bool video = !u.endsWith("/a");
+  const bt_format* f = bt_video_format(p->video, video ? p->videoIndex : p->audioIndex);
+  if (!f) return MPV_ERROR_LOADING_FAILED;
+  bt_stream* s = p->sabr ? bt_sabr_stream_open(core(), p->video, bt_video_format(p->video, p->videoIndex), bt_video_format(p->video, p->audioIndex), video ? 0 : 1, 4 << 20)
+                         : bt_stream_open(core(), p->video, f, 4 << 20);
+  if (!s) { qWarning("media stream: %s", bt_last_error(core())); return MPV_ERROR_LOADING_FAILED; }
   if (video) self->m_net->add(s);
   info->cookie = new Cookie{p, s, video ? self->m_net : nullptr};
   info->read_fn = readFn; info->seek_fn = seekFn; info->size_fn = sizeFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;

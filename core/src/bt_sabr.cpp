@@ -62,7 +62,13 @@ Session::Session(std::string url, std::string config, Client client, std::string
 
 int Session::trackOf(int itag) const { for (size_t i = 0; i < tracks_.size(); i++) if (tracks_[i].itag == itag) return (int)i; return -1; }
 
-void Session::seek() { for (Range& r : ranges_) r.any = false; }
+void Session::seek(bool init) { for (Range& r : ranges_) { r.any = false; if (init) r.initialized = false; } }
+
+bool Session::rangeEnd(int track, long long& endMs) const {
+  if (track < 0 || track >= (int)ranges_.size() || !ranges_[track].any) return false;
+  endMs = ranges_[track].startMs + ranges_[track].durationMs;
+  return true;
+}
 
 long long Session::bufferedEndMs() const {
   long long e = -1;
@@ -301,6 +307,98 @@ Answer Session::request(long long t, Sink& sink) {
   for (Open& o : open) if (o.take) sink.end(o.seg, false);   // segments the answer did not finish
   if (!redirect.empty()) { url_ = redirect; a.redirected = true; }
   return a;
+}
+
+// ---------------------------------------------------------------- index
+static uint64_t be(const unsigned char* p, int n) { uint64_t v = 0; for (int i = 0; i < n; i++) v = v << 8 | p[i]; return v; }
+
+// MP4: the sidx box among the top-level boxes. Segments follow the box, one per reference.
+static bool sidx(const unsigned char* p, size_t n, std::vector<Cue>& out) {
+  for (size_t at = 0; at + 8 <= n;) {
+    uint64_t size = be(p + at, 4); size_t hdr = 8;
+    if (size == 1) { if (at + 16 > n) return false; size = be(p + at + 8, 8); hdr = 16; }
+    if (size < hdr) return false;
+    if (memcmp(p + at + 4, "sidx", 4) != 0) { at += (size_t)size; continue; }
+    if (at + size > n) return false;
+    const unsigned char* b = p + at + hdr; const unsigned char* e = p + at + size;
+    if (e - b < 12) return false;
+    const int version = b[0];
+    const uint64_t timescale = be(b + 8, 4);
+    b += 12;
+    if (e - b < (version ? 20 : 12)) return false;
+    uint64_t t = version ? be(b, 8) : be(b, 4);
+    uint64_t off = at + size + (version ? be(b + 8, 8) : be(b + 4, 4));
+    b += version ? 16 : 8;
+    const int count = (int)be(b + 2, 2); b += 4;
+    if (!timescale || e - b < 12LL * count) return false;
+    out.clear();
+    for (int i = 0; i < count; i++, b += 12) {
+      out.push_back({(long long)off, (long long)(t * 1000 / timescale)});
+      off += be(b, 4) & 0x7fffffff; t += be(b + 4, 4);
+    }
+    return !out.empty();
+  }
+  return false;
+}
+
+// WebM: EBML. Cues (CuePoint: CueTime, CueTrackPositions: CueClusterPosition) inside the Segment; positions count
+// from the Segment's data, times in the Segment's timecode scale (Info), 1 ms unless it says otherwise.
+static bool ebml(const unsigned char*& p, const unsigned char* e, uint32_t& id, uint64_t& size) {
+  if (p >= e) return false;
+  int n = 1; while (n <= 4 && !(p[0] & (0x80 >> (n - 1)))) n++;
+  if (n > 4 || e - p < n) return false;
+  id = (uint32_t)be(p, n); p += n;
+  if (p >= e) return false;
+  int m = 1; while (m <= 8 && !(p[0] & (0x80 >> (m - 1)))) m++;
+  if (m > 8 || e - p < m) return false;
+  size = p[0] & (0xff >> m); bool all = size == (uint64_t)(0xff >> m);
+  for (int i = 1; i < m; i++) { size = size << 8 | p[i]; if (p[i] != 0xff) all = false; }
+  p += m;
+  if (all) size = ~0ull;   // unknown size
+  return true;
+}
+static bool cues(const unsigned char* p, size_t n, std::vector<Cue>& out) {
+  const unsigned char* b = p; const unsigned char* e = p + n;
+  uint32_t id; uint64_t size;
+  while (ebml(b, e, id, size)) {   // the EBML header, then the Segment
+    if (id == 0x18538067) break;
+    if (size > (uint64_t)(e - b)) return false;
+    b += size;
+  }
+  if (id != 0x18538067) return false;
+  const unsigned char* seg = b;
+  uint64_t scale = 1000000;
+  while (ebml(b, e, id, size)) {
+    if (id == 0x1F43B675) return false;   // a Cluster: the Cues come after the media, not in the init segment
+    if (size > (uint64_t)(e - b)) return false;
+    const unsigned char* ce = b + size;
+    if (id == 0x1549A966) {   // Info: TimecodeScale
+      uint32_t i1; uint64_t s1;
+      for (const unsigned char* q = b; ebml(q, ce, i1, s1) && s1 <= (uint64_t)(ce - q); q += s1)
+        if (i1 == 0x2AD7B1) scale = be(q, (int)s1);
+    } else if (id == 0x1C53BB6B) {   // Cues
+      out.clear();
+      uint32_t i1, i2, i3; uint64_t s1, s2, s3;
+      for (const unsigned char* q = b; ebml(q, ce, i1, s1) && s1 <= (uint64_t)(ce - q); q += s1) {
+        if (i1 != 0xBB) continue;   // CuePoint
+        long long t = -1, pos = -1;
+        for (const unsigned char* r = q; ebml(r, q + s1, i2, s2) && s2 <= (uint64_t)(q + s1 - r); r += s2) {
+          if (i2 == 0xB3) t = (long long)be(r, (int)s2);
+          else if (i2 == 0xB7)
+            for (const unsigned char* x = r; ebml(x, r + s2, i3, s3) && s3 <= (uint64_t)(r + s2 - x); x += s3)
+              if (i3 == 0xF1 && pos < 0) pos = (long long)be(x, (int)s3);
+        }
+        if (t >= 0 && pos >= 0) out.push_back({(long long)(seg - p) + pos, (long long)((uint64_t)t * scale / 1000000)});
+      }
+      return !out.empty();
+    }
+    b = ce;
+  }
+  return false;
+}
+
+bool readIndex(const unsigned char* p, size_t n, std::vector<Cue>& out) {
+  return n >= 8 && (memcmp(p + 4, "ftyp", 4) == 0 ? sidx(p, n, out) : cues(p, n, out));
 }
 
 }  // namespace sabr

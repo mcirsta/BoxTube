@@ -570,6 +570,7 @@ const bt_caption* bt_video_caption(const bt_video* v, int i) { return v && i >= 
 int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset, long long length, bt_data_cb cb, void* user, long long* got, int* http_status) {
   if (!c || !v || !f || !cb || offset < 0 || length <= 0) return 1;
   t_err.clear();
+  if (!*f->url) { t_err = "this format has no address (SABR only)"; return 1; }
   long long n = 0; int status = 0;
   // A format URL used within a few seconds of the player response was answered 403 (report/notes-player-slicing.md,
   // "the timing finding"): retry an early refusal on the same URL instead of failing.
@@ -610,15 +611,16 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
   return t_err.empty() ? 0 : 1;
 }
 
-// SABR (report/plan-sabr.md): both tracks over the streaming protocol, every byte to cb with its offset in its file.
-int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio, long long start_ms, int max_requests, bt_sabr_cb cb, void* user) {
-  if (!c || !v || !audio || !cb) return 1;
-  t_err.clear();
+}  // extern "C"
+
+// SABR session over a video's audio track and, if not NULL, its video track; nullptr (t_err says why) if the video
+// has no SABR address or the formats are not its own.
+static std::unique_ptr<sabr::Session> sabrSession(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio) {
   const std::string url = bt_video_field(v, "sabr_url");
-  if (url.empty()) { t_err = "no SABR address for this video"; return 1; }
+  if (url.empty()) { t_err = "no SABR address for this video"; return nullptr; }
   const FormatRec* recs[2] = {nullptr, nullptr};
   for (const FormatRec& r : v->formats) { if (&r.f == audio) recs[0] = &r; if (video && &r.f == video) recs[1] = &r; }
-  if (!recs[0] || (video && !recs[1])) { t_err = "format not of this video"; return 1; }
+  if (!recs[0] || (video && !recs[1]) || recs[0]->muxed || (recs[1] && recs[1]->muxed)) { t_err = "format not of this video, or muxed"; return nullptr; }
   std::vector<sabr::Format> tracks;
   for (const FormatRec* r : recs) if (r) { sabr::Format f; f.itag = r->f.itag; f.lmt = r->lmt; f.xtags = r->xtags; f.size = r->f.content_length; f.height = r->f.height; tracks.push_back(f); }
   sabr::Client cl;
@@ -626,7 +628,27 @@ int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const b
   if (ci.size() >= 6) { cl.id = atoi(ci[0].c_str()); cl.version = ci[1]; cl.osName = ci[2]; cl.osVersion = ci[3]; cl.deviceMake = ci[4]; cl.deviceModel = ci[5]; }
   cl.userAgent = bt_video_field(v, "user_agent");
   std::string pot; { std::lock_guard<std::recursive_mutex> lock(c->mu); pot = v->pot; }
-  sabr::Session s(url, sabr::base64Decode(bt_video_field(v, "sabr_config")), cl, sabr::base64Decode(pot), tracks, c->http.getCaFile());
+  return std::unique_ptr<sabr::Session>(new sabr::Session(url, sabr::base64Decode(bt_video_field(v, "sabr_config")), cl, sabr::base64Decode(pot), tracks, c->http.getCaFile()));
+}
+
+// No token, or one the server does not take (2 pending, 3 required): make one for the session, once (as bt_fetch).
+static void sabrToken(bt_core* c, const bt_video* v, const sabr::Answer& a, sabr::Session& s, bool& minted) {
+  if ((a.protection != 2 && a.protection != 3) || minted || c->cfg.pot_mode == 1 || v->visitor.empty()) return;
+  minted = true;
+  std::lock_guard<std::recursive_mutex> lock(c->mu);
+  if (v->pot.empty()) { std::string st; int bytes = 0; const std::string p = sessionPot(c, v->clientKey, v->visitor, st, bytes); if (!p.empty()) const_cast<bt_video*>(v)->pot = p; }
+  if (!v->pot.empty()) { c->log("SABR: attestation " + std::string(a.protection == 2 ? "pending" : "required") + "; sending the session's PO token"); s.setPoToken(sabr::base64Decode(v->pot)); }
+}
+
+extern "C" {
+
+// SABR (report/plan-sabr.md): both tracks over the streaming protocol, every byte to cb with its offset in its file.
+int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio, long long start_ms, int max_requests, bt_sabr_cb cb, void* user) {
+  if (!c || !v || !audio || !cb) return 1;
+  t_err.clear();
+  std::unique_ptr<sabr::Session> sp = sabrSession(c, v, video, audio);
+  if (!sp) return 1;
+  sabr::Session& s = *sp;
 
   struct Out : sabr::Sink {
     const bt_format* f[2]; bt_sabr_cb cb; void* user;
@@ -642,13 +664,7 @@ int bt_sabr_fetch(bt_core* c, const bt_video* v, const bt_format* video, const b
     if (a.foreignBytes) c->log("SABR: skipped " + std::to_string(a.foreignBytes) + " bytes of formats not asked for");
     if (a.redirected) continue;
     if (s.finished()) return 0;
-    // No token, or one the server does not take (2 pending, 3 required): make one for the session, once (as bt_fetch).
-    if ((a.protection == 2 || a.protection == 3) && !minted && c->cfg.pot_mode != 1 && !v->visitor.empty()) {
-      minted = true;
-      std::lock_guard<std::recursive_mutex> lock(c->mu);
-      if (v->pot.empty()) { std::string st; int bytes = 0; const std::string p = sessionPot(c, v->clientKey, v->visitor, st, bytes); if (!p.empty()) const_cast<bt_video*>(v)->pot = p; }
-      if (!v->pot.empty()) { c->log("SABR: attestation " + std::string(a.protection == 2 ? "pending" : "required") + "; sending the session's PO token"); s.setPoToken(sabr::base64Decode(v->pot)); }
-    }
+    sabrToken(c, v, a, s, minted);
     const long long next = s.bufferedEndMs();
     if (!a.mediaBytes && next <= t) {
       if (a.protection == 3) { t_err = "SABR: the server wants a PO token it accepts (attestation required)"; return 1; }
@@ -704,8 +720,10 @@ static void testThrottle(size_t n) {   // sleeps so that the bytes taken so far 
   if (wait > 1) plat_sleep_ms((int)wait);
 }
 
+struct SabrFeed;
 struct bt_stream {
   bt_core* c; const bt_video* v; const bt_format* f;
+  std::shared_ptr<SabrFeed> feed; int track = -1;   // SABR (bt_sabr_stream_open): the feed and which of its tracks
   // Live (bt_live_open): segments in order, oldest first; read drains the front. ended = the broadcast stopped.
   bool live = false, ended = false;
   std::string hls, ua; int maxHeight = 1080;
@@ -826,6 +844,243 @@ struct bt_stream {
   }
 };
 
+// ---------------------------------------------------------------- SABR read-ahead (report/plan-sabr.md, step 2)
+// One SABR session feeds the two streams of a playback (the audio and the video track). Each track keeps the segments
+// around its reader's position, as they arrive, keyed by their offset in the file; what lies behind is dropped. A read
+// where nothing is held becomes a request at the time of that byte, from the track's index (sidx or Cues, in the init
+// segment). Requests go on while a track has less than its read-ahead; one answer is about 10 s of both tracks.
+struct SabrFeed {
+  bt_core* c = nullptr; const bt_video* v = nullptr;
+  const bt_format* f[2] = {nullptr, nullptr};   // the session's tracks: 0 audio, 1 video (or none)
+  std::unique_ptr<sabr::Session> s;
+  std::mutex m; std::condition_variable cv;
+  struct Track {
+    bool open = false;
+    long long size = 0, pos = 0, ahead = 4 << 20, limit = 0;   // limit: farther ahead than this is not kept
+    std::map<long long, std::string> have;   // offset in the file -> a segment's bytes (growing while it arrives)
+    std::vector<sabr::Cue> index;
+    std::atomic<long long> netBytes{0};
+  } t[2];
+  int tracks = 1;
+  bool closing = false, abort = false;
+  long long reqMs = -1;   // the time of the request in flight
+  std::string fatal;
+  std::atomic<long long> netMs{0};
+  std::thread worker;
+  static const long long kBehind = 1 << 20;   // kept behind the reader: mpv steps back a little now and then
+
+  long long timeOf(int k, long long byte) const {   // the start of the segment holding byte (0 before the index)
+    const std::vector<sabr::Cue>& ix = t[k].index;
+    long long ms = 0;
+    for (size_t lo = 0, hi = ix.size(); lo < hi;) { size_t mid = (lo + hi) / 2; if (ix[mid].offset <= byte) { ms = ix[mid].ms; lo = mid + 1; } else hi = mid; }
+    return ms;
+  }
+  long long heldEnd(int k) const {   // the end of the bytes held from the reader's position on, without a gap
+    const Track& T = t[k];
+    long long e = T.pos;
+    auto it = T.have.upper_bound(e);
+    if (it != T.have.begin()) --it;
+    for (; it != T.have.end() && it->first <= e; ++it) e = (std::max)(e, it->first + (long long)it->second.size());
+    return e;
+  }
+  void prune(int k) {
+    Track& T = t[k];
+    for (auto it = T.have.begin(); it != T.have.end();) {
+      const long long end = it->first + (long long)it->second.size();
+      if (end < T.pos - kBehind || it->first > T.pos + T.limit) it = T.have.erase(it); else ++it;
+    }
+  }
+
+  struct Sink : sabr::Sink {
+    SabrFeed* F;
+    bool begin(const sabr::Segment& sg) override {
+      std::lock_guard<std::mutex> lk(F->m);
+      const Track& T = F->t[sg.track];
+      return T.open && sg.offset + sg.length >= T.pos - kBehind && sg.offset <= T.pos + T.limit;   // else not wanted: skipped
+    }
+    bool data(const sabr::Segment& sg, long long at, const unsigned char* p, size_t n) override {
+      std::lock_guard<std::mutex> lk(F->m);
+      if (F->closing || F->abort) return false;
+      Track& T = F->t[sg.track];
+      T.netBytes += (long long)n;
+      std::string& b = T.have[sg.offset];   // a segment comes again after a seek: only bytes not held yet are added
+      const long long in = at - sg.offset, held = (long long)b.size();
+      if (in + (long long)n <= held) return true;
+      if (in > held) return true;   // a gap (should not happen): this piece stops here
+      if (b.empty() && sg.length > 0) b.reserve((size_t)sg.length);
+      b.append((const char*)p + (held - in), (size_t)(in + (long long)n - held));
+      F->cv.notify_all();
+      return true;
+    }
+    void end(const sabr::Segment& sg, bool complete) override {
+      if (!sg.init || !complete) return;
+      std::lock_guard<std::mutex> lk(F->m);
+      Track& T = F->t[sg.track];
+      auto it = T.have.find(sg.offset);
+      if (!T.index.empty() || it == T.have.end()) return;
+      if (!sabr::readIndex((const unsigned char*)it->second.data(), it->second.size(), T.index)) F->fatal = "SABR: no index in the init segment of itag " + std::to_string(F->f[sg.track]->itag);
+      F->cv.notify_all();
+    }
+  };
+
+  void run() {
+    Sink sink; sink.F = this;
+    std::unique_lock<std::mutex> lk(m);
+    int failures = 0, idle = 0, stuck = 0; bool minted = false;
+    long long lastHeld[2] = {-1, -1}, lastPos[2] = {-1, -1};
+    while (!closing) {
+      // The time to ask for: the earliest byte a reader will want and the track does not have, unless all have enough.
+      long long want = -1; bool jump = false, init = false;
+      for (int k = 0; k < tracks; k++) {
+        const Track& T = t[k];
+        if (!T.open) continue;
+        const long long e = heldEnd(k);
+        if (e >= T.size || e - T.pos >= T.ahead) continue;
+        if (T.index.empty() && !T.have.empty() && T.have.begin()->first == 0) continue;   // the init segment is arriving
+        const long long ms = timeOf(k, e);
+        // The init segment again: wanted, or never kept (it came before this track's reader opened; the server counts
+        // it as sent).
+        if (T.index.empty() || e < T.index[0].offset) init = jump = true;
+        long long end = 0;   // asked for just where the session's run of this track ends: go on; else a jump
+        if (!s->rangeEnd(k, end) || ms < end - 1000 || ms > end + 1000) jump = true;
+        if (want < 0 || ms < want) want = ms;
+      }
+      if (want < 0 || !fatal.empty()) { cv.wait(lk); continue; }
+      bool fresh = true;
+      for (int k = 0; k < tracks; k++) { long long e; if (s->rangeEnd(k, e)) fresh = false; }
+      if (jump && !fresh) s->seek(init);
+      // Answers that do not move any reader's track on (the bytes it waits for never come): an error, not a loop.
+      bool moved = false;
+      for (int k = 0; k < tracks; k++) { const long long h = heldEnd(k); if (h != lastHeld[k] || t[k].pos != lastPos[k]) moved = true; lastHeld[k] = h; lastPos[k] = t[k].pos; }
+      if (moved) stuck = 0;
+      else if (++stuck >= 4) { fatal = "SABR: the answers do not bring the bytes the player waits for (at " + std::to_string(want) + " ms)"; cv.notify_all(); continue; }
+      if (jump && !fresh) c->log("SABR: jump to " + std::to_string(want) + " ms" + (init ? ", init segments again" : ""));
+      reqMs = want; abort = false;
+      lk.unlock();
+      const double t0 = plat_now_ms();
+      const sabr::Answer a = s->request(want, sink);
+      netMs += (long long)(plat_now_ms() - t0);
+      sabrToken(c, v, a, *s, minted);
+      lk.lock();
+      reqMs = -1;
+      if (closing) break;
+      if (a.stopped) continue;   // a seek elsewhere: ask again from there
+      if (!a.error.empty()) {
+        c->log("SABR request at " + std::to_string(want) + " ms: " + a.error + "; try " + std::to_string(failures + 1));
+        if (a.reload || ++failures >= 4) { fatal = a.error; cv.notify_all(); continue; }
+        cv.wait_for(lk, std::chrono::milliseconds(500 * failures), [this] { return closing; });
+        continue;
+      }
+      failures = 0;
+      if (a.foreignBytes) c->log("SABR: skipped " + std::to_string(a.foreignBytes) + " bytes of formats not asked for");
+      if (!a.mediaBytes && !a.redirected) {
+        if (a.protection == 3 && minted) { fatal = "SABR: the server wants a PO token it accepts (attestation required)"; cv.notify_all(); continue; }
+        if (++idle >= 5) { fatal = "SABR: the server sends nothing more at " + std::to_string(want) + " ms"; cv.notify_all(); continue; }
+      } else idle = 0;
+      const long long wait = a.backoffMs > 0 ? (std::min<long long>)(a.backoffMs, 30000) : idle ? 300LL * idle : 0;
+      if (wait) cv.wait_for(lk, std::chrono::milliseconds(wait), [this] { return closing; });
+    }
+  }
+};
+
+static std::mutex g_feedsMu;
+static std::vector<std::weak_ptr<SabrFeed>> g_feeds;   // open feeds, for the second stream of a playback to join
+
+extern "C" {
+
+bt_stream* bt_sabr_stream_open(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio, int want_audio, long long readahead) {
+  if (!c || !v || !audio || (!want_audio && !video)) return nullptr;
+  t_err.clear();
+  const int k = want_audio ? 0 : 1;
+  std::shared_ptr<SabrFeed> F;
+  {
+    std::lock_guard<std::mutex> g(g_feedsMu);
+    for (size_t i = 0; i < g_feeds.size();) {
+      std::shared_ptr<SabrFeed> x = g_feeds[i].lock();
+      if (!x) { g_feeds.erase(g_feeds.begin() + (long)i); continue; }
+      if (!F && x->c == c && x->v == v && x->f[0] == audio && x->f[1] == video) {
+        std::lock_guard<std::mutex> lk(x->m);
+        if (!x->t[k].open && !x->closing) { x->t[k].open = true; F = x; }
+      }
+      i++;
+    }
+  }
+  if (!F) {
+    std::unique_ptr<sabr::Session> s = sabrSession(c, v, video, audio);
+    if (!s) return nullptr;
+    F = std::make_shared<SabrFeed>();
+    F->c = c; F->v = v; F->f[0] = audio; F->f[1] = video; F->tracks = video ? 2 : 1; F->s = std::move(s);
+    const double secs = atof(bt_video_field(v, "length_seconds"));
+    for (int i = 0; i < F->tracks; i++) {
+      SabrFeed::Track& T = F->t[i];
+      T.size = F->f[i]->content_length;
+      if (readahead > 0) T.ahead = (std::max<long long>)(readahead, 1 << 20);
+      const long long perSec = secs > 0 ? (long long)(T.size / secs) : T.size / 600;   // one answer is ~10 s; keep 30 s of slack
+      T.limit = T.ahead + (std::max<long long>)(30 * perSec, 4 << 20);
+    }
+    F->t[k].open = true;
+    SabrFeed* raw = F.get();
+    F->worker = std::thread([raw] { raw->run(); });
+    std::lock_guard<std::mutex> g(g_feedsMu);
+    g_feeds.push_back(F);
+  }
+  bt_stream* st = new bt_stream();
+  st->c = c; st->v = v; st->f = F->f[k]; st->size = F->t[k].size; st->feed = F; st->track = k;
+  return st;
+}
+
+int bt_use_sabr(const bt_video* v, const bt_format* video, const bt_format* audio, int force) {
+  if (!v || (!video && !audio) || !*bt_video_field(v, "sabr_url")) return 0;
+  for (const FormatRec& r : v->formats) if (r.muxed && (&r.f == video || &r.f == audio)) return 0;
+  return force || (video && !*video->url) || (audio && !*audio->url) ? 1 : 0;
+}
+
+}  // extern "C"
+
+static long long sabrRead(bt_stream* st, void* buf, long long n) {
+  SabrFeed& F = *st->feed; SabrFeed::Track& T = F.t[st->track];
+  std::unique_lock<std::mutex> lk(F.m);
+  for (;;) {
+    if (st->cancelled || F.closing) return -1;
+    if (T.pos >= T.size || n == 0) return 0;
+    auto it = T.have.upper_bound(T.pos);
+    if (it != T.have.begin()) {
+      --it;
+      const long long in = T.pos - it->first, avail = (long long)it->second.size() - in;
+      if (avail > 0) {
+        const long long k = n < avail ? n : avail;
+        memcpy(buf, it->second.data() + in, (size_t)k);
+        T.pos += k;
+        if (in + k == (long long)it->second.size()) F.prune(st->track);
+        F.cv.notify_all();
+        return k;
+      }
+    }
+    if (!F.fatal.empty()) { t_err = F.fatal; return -1; }
+    F.cv.notify_all();
+    F.cv.wait(lk);
+  }
+}
+static long long sabrSeek(bt_stream* st, long long p) {
+  SabrFeed& F = *st->feed; SabrFeed::Track& T = F.t[st->track];
+  std::lock_guard<std::mutex> lk(F.m);
+  T.pos = p;
+  F.prune(st->track);
+  // The answer in flight is of no use if the new place is far from its time: stop it and ask again from there.
+  if (F.reqMs >= 0 && F.heldEnd(st->track) == p && !T.index.empty()) {
+    const long long ms = F.timeOf(st->track, p);
+    if (ms < F.reqMs - 1000 || ms > F.reqMs + 20000) F.abort = true;
+  }
+  F.cv.notify_all();
+  return p;
+}
+static void sabrClose(bt_stream* st) {
+  std::shared_ptr<SabrFeed> F = std::move(st->feed);
+  bool last;
+  { std::lock_guard<std::mutex> lk(F->m); F->t[st->track].open = false; F->t[st->track].have.clear(); last = !F->t[0].open && !F->t[1].open; if (last) F->closing = true; F->cv.notify_all(); }
+  if (last && F->worker.joinable()) F->worker.join();
+}
+
 extern "C" {
 
 bt_stream* bt_stream_open(bt_core* c, const bt_video* v, const bt_format* f, long long readahead) {
@@ -839,6 +1094,7 @@ bt_stream* bt_stream_open(bt_core* c, const bt_video* v, const bt_format* f, lon
 }
 long long bt_stream_read(bt_stream* s, void* buf, long long n) {
   if (!s || n < 0) return -1;
+  if (s->feed) return sabrRead(s, buf, n);
   std::unique_lock<std::mutex> lk(s->m);
   while (s->live) {
     if (s->cancelled || s->closing) return -1;
@@ -875,6 +1131,7 @@ long long bt_stream_read(bt_stream* s, void* buf, long long n) {
 }
 long long bt_stream_seek(bt_stream* s, long long p) {
   if (!s || s->live || p < 0 || p > s->size) return -1;
+  if (s->feed) return sabrSeek(s, p);
   std::lock_guard<std::mutex> lk(s->m);
   s->pos = p; s->fatal.clear();
   s->cv.notify_all();
@@ -883,6 +1140,7 @@ long long bt_stream_seek(bt_stream* s, long long p) {
 long long bt_stream_size(bt_stream* s) { return s && !s->live ? s->size : -1; }
 int bt_stream_stats(bt_stream* s, long long* bytes, long long* busy_ms) {
   if (!s) return -1;
+  if (s->feed) { if (bytes) *bytes = s->feed->t[s->track].netBytes.load(); if (busy_ms) *busy_ms = s->feed->netMs.load(); return 0; }
   if (bytes) *bytes = s->netBytes.load();
   if (busy_ms) *busy_ms = s->netMs.load();
   return 0;
@@ -898,9 +1156,14 @@ bt_stream* bt_live_open(bt_core* c, const bt_video* v, int max_height) {
   return s;
 }
 int bt_live_height(bt_stream* s) { if (!s) return 0; std::lock_guard<std::mutex> lk(s->m); return s->liveHeight; }
-void bt_stream_cancel(bt_stream* s) { if (!s) return; std::lock_guard<std::mutex> lk(s->m); s->cancelled = true; s->cv.notify_all(); }
+void bt_stream_cancel(bt_stream* s) {
+  if (!s) return;
+  if (s->feed) { std::lock_guard<std::mutex> lk(s->feed->m); s->cancelled = true; s->feed->cv.notify_all(); return; }
+  std::lock_guard<std::mutex> lk(s->m); s->cancelled = true; s->cv.notify_all();
+}
 void bt_stream_close(bt_stream* s) {
   if (!s) return;
+  if (s->feed) { sabrClose(s); delete s; return; }
   { std::lock_guard<std::mutex> lk(s->m); s->closing = true; s->cv.notify_all(); }
   if (s->worker.joinable()) s->worker.join();
   delete s;

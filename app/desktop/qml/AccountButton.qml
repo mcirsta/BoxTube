@@ -95,6 +95,8 @@ Item {
                 ThemeChoices { width: parent.width; onChosen: menu.close() }
                 Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: "Downloads"; color: Theme.secondary; font.pixelSize: 13 }
                 DownloadChoices { width: parent.width; onChosen: menu.close() }
+                Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: "Playback"; color: Theme.secondary; font.pixelSize: 13 }
+                StreamingChoices { width: parent.width; onChosen: menu.close() }
                 Item { width: 1; height: 8 }
             }
         }

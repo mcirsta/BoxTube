@@ -66,8 +66,11 @@ class Session {
   Session(std::string url, std::string config, Client client, std::string poToken, std::vector<Format> tracks, std::string caFile);
   // One request at the playback time; media to sink as it arrives. Follows a redirect itself (next request).
   Answer request(long long playerTimeMs, Sink& sink);
-  // A jump: the next request reports nothing buffered, so the server starts again at its time.
-  void seek();
+  // A jump: the next request reports nothing buffered, so the server starts again at its time; init: send the init
+  // segments again too.
+  void seek(bool init = false);
+  // Where a track's buffered run ends (ms); false if nothing is buffered since the last seek.
+  bool rangeEnd(int track, long long& endMs) const;
   // The end of what is buffered contiguously, over all tracks (where playback can go on to); -1 before any media.
   long long bufferedEndMs() const;
   bool finished() const;        // every track has its last segment (the end of the video)
@@ -86,6 +89,11 @@ class Session {
   std::vector<Context> contexts_;
   long long rn_ = 0;
 };
+
+// The index of a track (MP4 sidx, WebM Cues), from its init segment: where each segment starts in the file and at
+// what time. Sorted by offset; false if there is none.
+struct Cue { long long offset = 0, ms = 0; };
+bool readIndex(const unsigned char* p, size_t n, std::vector<Cue>& out);
 
 // base64 and base64url, padded or not, to bytes ("" on bad input).
 std::string base64Decode(const std::string& s);

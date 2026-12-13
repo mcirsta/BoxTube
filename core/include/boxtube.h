@@ -112,6 +112,14 @@ long long bt_stream_read(bt_stream* s, void* buf, long long n);   /* blocks; byt
 long long bt_stream_seek(bt_stream* s, long long pos);            /* new position, or -1 */
 long long bt_stream_size(bt_stream* s);
 void bt_stream_cancel(bt_stream* s);                                /* wakes a blocked read, which then returns -1 */
+/* The same over SABR (report/plan-sabr.md): the two streams of a playback, opened one call each (want_audio 1 for the
+   audio track, 0 for the video track) with the same video and audio formats, share one SABR session. video may be
+   NULL for audio alone. Read, seek, size, cancel, stats and close as above. NULL if the video has no SABR address. */
+bt_stream* bt_sabr_stream_open(bt_core* c, const bt_video* v, const bt_format* video, const bt_format* audio,
+                               int want_audio, long long readahead_bytes);
+/* Whether to read video and audio (either may be NULL) over SABR: the video has a SABR address, neither is muxed, and
+   one of them has no address of its own (url ""), or force (a test switch). */
+int bt_use_sabr(const bt_video* v, const bt_format* video, const bt_format* audio, int force);
 void bt_stream_close(bt_stream* s);
 /* What the stream has downloaded so far: bytes, and the milliseconds spent downloading them (request to last byte,
    summed over its requests; idle time while the read-ahead is full is not counted). bytes * 8000 / ms is the speed

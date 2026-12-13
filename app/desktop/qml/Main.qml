@@ -279,6 +279,8 @@ ApplicationWindow {
                         ThemeChoices { width: 240; onChosen: moreMenu.close() }
                         Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: qsTr("Downloads"); color: Theme.secondary; font.pixelSize: 13 }
                         DownloadChoices { width: 240; onChosen: moreMenu.close() }
+                        Label { leftPadding: 16; topPadding: 12; bottomPadding: 6; text: qsTr("Playback"); color: Theme.secondary; font.pixelSize: 13 }
+                        StreamingChoices { width: 240; onChosen: moreMenu.close() }
                     }
                 }
             }

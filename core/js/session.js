@@ -250,13 +250,15 @@
       if (f.drmFamilies) continue;
       if (f.url) base = f.url;
       else if (f.signatureCipher) { var q = qparse(f.signatureCipher); base = q.url; sIn = q.s; sp = q.sp || "signature"; }
-      if (!base) continue;
+      // No address: kept for SABR when the answer has a SABR address (plan-sabr.md), not for muxed formats (SABR
+      // carries separate tracks only).
+      if (!base && (!sd.serverAbrStreamingUrl || muxed.indexOf(f) >= 0)) continue;
       S.fmts.push({ f: f, base: base, sIn: sIn, sp: sp, nIn: qget(base, "n"), muxed: muxed.indexOf(f) >= 0 });
     }
     var hn = /\/n\/([^\/]+)/.exec(sd.hlsManifestUrl || "");   // a live manifest carries n in its path, solved like the formats'
     S.hlsN = hn ? hn[1] : "";
     S.sabrN = qget(sd.serverAbrStreamingUrl || "", "n") || "";   // SABR address (plan-sabr.md): n solved like the formats'
-    if (!S.fmts.length) throw new Error("no direct format URLs for this client (" + all.length + " formats listed)");
+    if (!S.fmts.length) throw new Error("no format URLs and no SABR address for this client (" + all.length + " formats listed)");
     return ps.status;
   };
 
@@ -266,6 +268,7 @@
     if (S && S.sabrN && !seen["n" + S.sabrN]) { seen["n" + S.sabrN] = 1; out.push("yt_solve('n'," + JSON.stringify(S.sabrN) + ")"); }
     for (i = 0; S && S.fmts && i < S.fmts.length; i++) {
       x = S.fmts[i];
+      if (!x.base) continue;
       if (x.nIn && !seen["n" + x.nIn]) { seen["n" + x.nIn] = 1; out.push("yt_solve('n'," + JSON.stringify(x.nIn) + ")"); }
       if (x.sIn && !seen["s" + x.sIn]) { seen["s" + x.sIn] = 1; out.push("yt_solve('sig'," + JSON.stringify(x.sIn) + ")"); }
     }
@@ -317,8 +320,8 @@
     if (pt.videostatsWatchtimeUrl) lines.push("r\twatchtime\t" + clean(pt.videostatsWatchtimeUrl.baseUrl));
     lines.push("r\tcookie\t" + clean(cookieHeader(S.jar)));
     for (i = 0; i < S.fmts.length; i++) {
-      var x = S.fmts[i], f = x.f, url = x.base;
-      if (x.nIn) {
+      var x = S.fmts[i], f = x.f, url = x.base || "";
+      if (url && x.nIn) {
         if (!(x.nIn in nDone)) nDone[x.nIn] = yt_solve("n", x.nIn);
         var n = nDone[x.nIn];
         if (typeof n !== "string" || !n || n === x.nIn) throw new Error("n was not transformed");
@@ -330,7 +333,7 @@
         if (typeof s !== "string" || !s) throw new Error("signature was not solved");
         url = qset(url, x.sp, s);
       }
-      if (pot) url = qset(url, "pot", pot);
+      if (url && pot) url = qset(url, "pot", pot);
       var mm = /^([^;]+);\s*codecs="([^"]*)"/.exec(f.mimeType || "") || [null, f.mimeType || "", ""];
       // Videos with several audio tracks (YouTube's dubs): which language, and whether it is the original or the
       // default. The URL's xtags say "acont=original" / "acont=dubbed-auto" and "lang=en-US"; audioTrack has the
