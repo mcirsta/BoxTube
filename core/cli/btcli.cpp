@@ -356,7 +356,7 @@ int main(int argc, char** argv) {
     if (bt_caption_fetch(core, v, 0, &d, &sz)) printf("subtitle fetch failed: %s\n", bt_last_error(core));
     else { printf("subtitle %zu bytes:\n%.300s\n", sz, d); bt_free(d); }
   }
-  printf("sabr     %s\n", *bt_video_field(v, "sabr_url") ? "address given" : "none");
+  printf("sabr     %s\nthumb    %s\n", *bt_video_field(v, "sabr_url") ? "address given" : "none", bt_video_field(v, "thumbnail"));
   printf("formats  %d\n", n);
   for (int i = 0; i < n; i++) {
     const bt_format* f = bt_video_format(v, i);

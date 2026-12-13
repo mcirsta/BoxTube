@@ -279,6 +279,9 @@
     var vd = S.pr.videoDetails || {}, nDone = {}, sDone = {}, lines = [], i;
     function v(k, val) { lines.push("v\t" + k + "\t" + clean(val)); }
     v("id", S.vid); v("title", vd.title); v("author", vd.author); v("length_seconds", vd.lengthSeconds || 0);
+    var th = (vd.thumbnail && vd.thumbnail.thumbnails) || [], big = null;   // the largest picture, for audio-only playback
+    for (i = 0; i < th.length; i++) if (th[i].url && (!big || (th[i].width || 0) > (big.width || 0))) big = th[i];
+    v("thumbnail", big ? big.url.split("?")[0] : "https://i.ytimg.com/vi/" + S.vid + "/hqdefault.jpg");
     // Live: no byte lengths; the HLS manifest lists muxed MPEG-TS segments (bt_live_open), the DASH one numbered segments.
     var sd = S.pr.streamingData || {};
     var hls = sd.hlsManifestUrl || "";

@@ -175,6 +175,32 @@ Item {
                         anchors.fill: parent
                         subtitleLift: controls.shown && height > 0 ? 96 / height : 0   // above the control bar while it shows
                     }
+                    // Audio only (Quality menu): the video's picture in place of the video, and a quiet mark saying so.
+                    RoundedImage {
+                        anchors.fill: parent
+                        visible: player.audioOnly
+                        url: player.audioOnly ? player.thumbnail : ""
+                        radius: video.radius
+                        placeholder: "black"
+                    }
+                    Rectangle {
+                        visible: player.audioOnly
+                        anchors.left: parent.left
+                        anchors.top: parent.top
+                        anchors.margins: 14
+                        width: audioMark.implicitWidth + 20
+                        height: 26
+                        radius: 13
+                        color: "#80000000"
+                        opacity: 0.85
+                        Row {
+                            id: audioMark
+                            anchors.centerIn: parent
+                            spacing: 6
+                            Glyph { code: "\uE7F6"; font.pixelSize: 13; color: "white"; anchors.verticalCenter: parent.verticalCenter }
+                            Label { text: qsTr("Audio only"); color: "white"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                        }
+                    }
                     BusyIndicator {
                         anchors.centerIn: parent
                         running: player.busy

@@ -30,6 +30,7 @@ struct Playing {
   bt_video* video = nullptr;
   int videoIndex = -1, audioIndex = -1, seq = 0;
   bool live = false;   // bt://<seq>/live: the core joins the broadcast's HLS segments (bt_live_open)
+  bool audioOnly = false;   // the audio stream alone (videoIndex -1, rung -1)
   bool sabr = false;   // both streams over one SABR session (bt_sabr_stream_open): formats without addresses, or the setting
   std::vector<Rung> ladder;   // the video's qualities, lowest first (formats.h)
   int rung = -1;              // the one playing (videoIndex is its format)
@@ -182,6 +183,7 @@ void MpvItem::open(const QString& linkOrId) {
       p->own.reset(v, bt_video_free); p->video = v;
       p->live = !strcmp(bt_video_field(v, "live"), "1") && *bt_video_field(v, "hls");
       self->m_audioLang.clear();   // each video starts in its original language
+      self->m_wantAudioOnly = false;   // and with its video
       if (!p->live) {
         Rung r[32];
         p->ladder.assign(r, r + buildLadder(v, self->m_caps, r, 32));
@@ -226,6 +228,9 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
   const bt_format* vf = p->live ? nullptr : bt_video_format(p->video, p->videoIndex);
   const bt_format* af = !p->live && p->audioIndex >= 0 ? bt_video_format(p->video, p->audioIndex) : nullptr;
   m_live = p->live;
+  m_audioOnly = p->audioOnly;
+  m_thumbnail = QString::fromUtf8(bt_video_field(p->video, "thumbnail"));
+  emit streamInfoChanged();
   if (QQmlEngine* e = qmlEngine(this))   // the share and download menu's video
     if (Downloads* d = e->singletonInstance<Downloads*>("BoxTube", "Downloads")) d->setVideo(p->own, af && af->audio_language ? QString::fromUtf8(af->audio_language) : QString(), p->live);
   {
@@ -245,23 +250,26 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
       return bps >= 1e6 ? QStringLiteral("%1 Mbps").arg(bps / 1e6, 0, 'f', 1) : QStringLiteral("%1 kbps").arg(qRound(bps / 1e3));
     };
     const QString dot = QStringLiteral(" \u00b7 ");
-    m_streamBase = p->live ? QStringLiteral("Live (HLS), up to %1p").arg(m_caps.maxHeight)
-                           : QString::fromUtf8(vf->quality) + dot + codec(vf->codecs) + dot + rate(vf);
-    if (af) m_streamBase += QStringLiteral("    Audio: ") + codec(af->codecs) + dot + rate(af);
+    if (p->audioOnly) m_streamBase = tr("Audio only") + dot + codec(af->codecs) + dot + rate(af);
+    else {
+      m_streamBase = p->live ? QStringLiteral("Live (HLS), up to %1p").arg(m_caps.maxHeight)
+                             : QString::fromUtf8(vf->quality) + dot + codec(vf->codecs) + dot + rate(vf);
+      if (af) m_streamBase += QStringLiteral("    Audio: ") + codec(af->codecs) + dot + rate(af);
+    }
     if (p->sabr) m_streamBase += QStringLiteral("    SABR");
     m_decoder.clear();
     updateStreamInfo();
   }
   if (af) qInfo("audio: itag %d %s %lld bps%s%s", af->itag, af->codecs, af->bitrate, af->audio_track ? ", track " : "", af->audio_track ? af->audio_track_name : "");
   const QByteArray base = "bt://" + QByteArray::number(p->seq);
-  if (af) mpv_set_option_string(m_mpv, "audio-files", (base + "/a").constData());
+  if (af && !p->audioOnly) mpv_set_option_string(m_mpv, "audio-files", (base + "/a").constData());
   else { const char* clr[] = {"change-list", "audio-files", "clr", "", nullptr}; mpv_command_async(m_mpv, 0, clr); }   // "" would be one empty file
   // Over SABR, read ahead 60 s at most: one answer carries both tracks, and mpv would otherwise read the small audio
   // file far ahead of the video (64 MB of it), each request for it bringing video the feed does not keep.
   static const QByteArray cacheSecs = [this] { char* s = mpv_get_property_string(m_mpv, "cache-secs"); const QByteArray r = s ? s : "3600"; mpv_free(s); return r; }();
   mpv_set_option_string(m_mpv, "cache-secs", p->sabr ? "60" : cacheSecs.constData());
   mpv_set_option_string(m_mpv, "start", start > 0 && !p->live ? QByteArray::number(start, 'f', 3).constData() : "none");
-  const QByteArray url = base + (p->live ? "/live" : "/v");
+  const QByteArray url = base + (p->live ? "/live" : p->audioOnly ? "/a" : "/v");
   const char* cmd[] = {"loadfile", url.constData(), "replace", nullptr};
   mpv_command_async(m_mpv, 0, cmd);
   if (!same) setString(m_mpv, "pause", "no");
@@ -334,13 +342,14 @@ void MpvItem::readTracks() {
 
 QStringList MpvItem::qualities() const {
   if (m_qualities.empty()) return {};
-  QStringList l{tr("Auto")};
+  QStringList l{tr("Auto"), tr("Audio only")};   // Audio only second: the list scrolls after a few heights
   for (auto& q : m_qualities) l << q.second;
   return l;
 }
 int MpvItem::quality() const {
+  if (m_wantAudioOnly) return 1;
   if (!m_wantHeight) return 0;
-  for (size_t i = 0; i < m_qualities.size(); i++) if (m_qualities[i].first <= m_wantHeight) return int(i) + 1;
+  for (size_t i = 0; i < m_qualities.size(); i++) if (m_qualities[i].first <= m_wantHeight) return int(i) + 2;
   return 0;
 }
 
@@ -351,17 +360,21 @@ void MpvItem::reselect() {
   auto p = std::make_shared<Playing>();
   p->own = cur->own; p->video = cur->video; p->ladder = cur->ladder;
   p->audioIndex = chooseAudio(p->video, m_audioLang.toUtf8().constData());
-  p->rung = m_wantHeight ? pickRung(*p) : cur->rung;   // Auto: from the quality playing, Abr goes on from there
-  if (p->rung < 0) return;
-  p->videoIndex = p->ladder[p->rung].index;
-  if (p->videoIndex == cur->videoIndex && p->audioIndex == cur->audioIndex) { readTracks(); return; }
+  p->audioOnly = m_wantAudioOnly && p->audioIndex >= 0;
+  if (!p->audioOnly) {
+    // Auto: from the quality playing, Abr goes on from there (from audio only: as when a video starts)
+    p->rung = m_wantHeight || cur->rung < 0 ? pickRung(*p) : cur->rung;
+    if (p->rung < 0) return;
+    p->videoIndex = p->ladder[p->rung].index;
+  }
+  if (p->audioOnly == cur->audioOnly && p->videoIndex == cur->videoIndex && p->audioIndex == cur->audioIndex) { readTracks(); return; }
   play(p, m_position, true);
 }
 
 void MpvItem::switchRung(int rung, const char* why) {
   std::shared_ptr<Playing> cur;
   { std::lock_guard<std::mutex> lk(m_lock); cur = m_current; }
-  if (!cur || cur->live || rung < 0 || rung >= int(cur->ladder.size()) || rung == cur->rung) return;
+  if (!cur || cur->live || cur->audioOnly || rung < 0 || rung >= int(cur->ladder.size()) || rung == cur->rung) return;
   auto p = std::make_shared<Playing>();
   p->own = cur->own; p->video = cur->video; p->ladder = cur->ladder;
   p->audioIndex = cur->audioIndex; p->rung = rung; p->videoIndex = p->ladder[rung].index;
@@ -411,7 +424,7 @@ void MpvItem::onAbrTick() {
   m_lastPos = m_position;
   s.frames = m_framesDue;
   m_net->totals(s.netBytes, s.netMs);
-  const bool autoQuality = m_wantHeight == 0;
+  const bool autoQuality = m_wantHeight == 0;   // (audio only has no rung: not here)
   s.playing = autoQuality && m_fileLoaded && !m_paused && !m_eof;   // chosen in the menu: measure only
   static const bool logAbr = qEnvironmentVariableIsSet("BOXTUBE_ABR_LOG");   // each second's measurements, for tuning
   if (logAbr) {
@@ -429,8 +442,9 @@ void MpvItem::onAbrTick() {
 }
 
 void MpvItem::setQuality(int index) {
-  if (index < 0 || index > int(m_qualities.size())) return;
-  m_wantHeight = index == 0 ? 0 : m_qualities[index - 1].first;
+  if (index < 0 || index > int(m_qualities.size()) + 1) return;
+  m_wantAudioOnly = index == 1;   // for this video; the quality kept for the next videos stays
+  if (!m_wantAudioOnly) m_wantHeight = index == 0 ? 0 : m_qualities[index - 2].first;
   reselect();
   emit tracksChanged();
 }
@@ -528,7 +542,7 @@ void MpvItem::stop() {
   mpv_command_async(m_mpv, 0, cmd);
   { std::lock_guard<std::mutex> lk(m_lock); m_current.reset(); }
   m_title.clear(); m_channel.clear(); emit titleChanged();
-  m_streamBase.clear(); m_decoder.clear(); m_live = false; updateStreamInfo();
+  m_streamBase.clear(); m_decoder.clear(); m_live = false; m_audioOnly = false; m_thumbnail.clear(); updateStreamInfo();
   m_subText.clear(); m_subIndex = -1; ++m_subTicket;
   readTracks();
   setStatus(QString());

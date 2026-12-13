@@ -36,7 +36,9 @@ class MpvItem : public QQuickItem {
   Q_PROPERTY(double position READ position NOTIFY positionChanged)
   Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
   Q_PROPERTY(QString streamInfo READ streamInfo NOTIFY streamInfoChanged)
-  Q_PROPERTY(bool live READ live NOTIFY streamInfoChanged)   // a live broadcast: no seeking, no duration
+  Q_PROPERTY(bool live READ live NOTIFY streamInfoChanged)
+  Q_PROPERTY(bool audioOnly READ audioOnly NOTIFY streamInfoChanged)       // the sound alone (Quality: Audio only)
+  Q_PROPERTY(QString thumbnail READ thumbnail NOTIFY streamInfoChanged)    // the video's picture, shown then   // a live broadcast: no seeking, no duration
   Q_PROPERTY(bool loop READ loop WRITE setLoop NOTIFY loopChanged)   // play the video again at its end (Shorts)
   // The settings menu. qualities: "Auto" then the heights this machine plays ("1080p60", ...); quality: the index
   // chosen (0 Auto, kept for later videos); playingQuality: what plays now. audioTracks: the languages of a video
@@ -72,6 +74,8 @@ class MpvItem : public QQuickItem {
   double volume() const { return m_volume; }
   QString streamInfo() const { return m_streamInfo; }
   bool live() const { return m_live; }
+  bool audioOnly() const { return m_audioOnly; }
+  QString thumbnail() const { return m_thumbnail; }
   bool loop() const { return m_loop; }
   void setLoop(bool on);
   void setVolume(double v);
@@ -161,13 +165,15 @@ class MpvItem : public QQuickItem {
   QString m_title, m_channel, m_status, m_streamInfo;
   QString m_streamBase, m_decoder;   // streamInfo = what plays + how it is decoded + the network
   void updateStreamInfo();
-  bool m_live = false, m_loop = false, m_eof = false;
+  bool m_live = false, m_loop = false, m_eof = false, m_audioOnly = false;
+  QString m_thumbnail;
   bool m_busy = false, m_paused = false;
   double m_duration = 0, m_position = 0, m_volume = 100;
   bool m_muted = false;
   struct Report { std::shared_ptr<Playing> p; bool started = false; double from = 0, last = 0; qint64 sentMs = 0; } m_report;
   std::vector<std::pair<int, QString>> m_qualities;     // height, label
   int m_wantHeight = 0;                                  // 0: Auto (Abr)
+  bool m_wantAudioOnly = false;                          // Audio only, chosen for this video (each video starts with video)
   std::vector<std::pair<QString, QString>> m_audio;     // language, name
   int m_audioIndex = -1;
   QString m_audioLang, m_playingQuality;
