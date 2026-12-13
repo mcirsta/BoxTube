@@ -74,6 +74,18 @@ int main(int argc, char** argv) {
     fputs(text, stdout);
     bt_free(text); bt_close(core); return 0;
   }
+  if (!strcmp(argv[1], "sponsor")) {   // sponsor <videoId> [categories, comma-separated]: its SponsorBlock stretches
+    if (argc < 3) { fputs("sponsor <videoId> [categories]\n", stderr); bt_close(core); return 2; }
+    const double t = nowMs();
+    char* text = nullptr;
+    if (bt_sponsor_segments(core, argv[2], argc > 3 && argv[3][0] != '-' ? argv[3] : "sponsor,selfpromo,interaction,intro,outro,preview,hook,filler,music_offtopic,poi_highlight,exclusive_access", &text)) {
+      fprintf(stderr, "sponsor: %s\n", bt_last_error(core)); bt_close(core); return 1;
+    }
+    int n = 0; for (const char* p = text; *p; p++) n += *p == '\n';
+    printf("%d stretches in %.0f ms\n", n, nowMs() - t);
+    fputs(text, stdout);
+    bt_free(text); bt_close(core); return 0;
+  }
   if (!strcmp(argv[1], "signout")) {
     const int rc = bt_signout(core);
     puts(rc ? bt_last_error(core) : "signed out");

@@ -2,6 +2,7 @@
 #include <QDateTime>
 #include "videorenderer.h"
 #include "downloads.h"
+#include "sponsorblock.h"
 #include <QQmlEngine>
 #include <QGuiApplication>
 #include <QMetaObject>
@@ -169,12 +170,16 @@ void MpvItem::open(const QString& linkOrId) {
   if (!parseLink(linkOrId, id, start)) { setStatus(tr("Not a YouTube link or video id")); return; }
   const int ticket = ++m_resolving;
   setBusy(true); setStatus(tr("Loading"));
+  setSponsor(QString(), 0);
   QPointer<MpvItem> self(this);
   const QByteArray idUtf8 = id.toUtf8();
-  std::thread([self, ticket, idUtf8, start] {
+  const QByteArray sponsorWanted = SponsorBlock::wanted().toUtf8();   // "" when SponsorBlock is off
+  std::thread([self, ticket, idUtf8, start, sponsorWanted] {
     bt_video* v = nullptr;
     const int rc = bt_resolve(MpvItem::core(), idUtf8.constData(), nullptr, &v);
     const QString err = rc ? QString::fromUtf8(bt_last_error(MpvItem::core())) : QString();
+    const bool live = v && !strcmp(bt_video_field(v, "live"), "1");
+    const double length = v ? atof(bt_video_field(v, "length_seconds")) : 0;
     QMetaObject::invokeMethod(qApp, [self, ticket, v, err, start] {
       if (!self || ticket != self->m_resolving) { bt_video_free(v); return; }   // window gone, or a newer request
       self->setBusy(false);
@@ -199,7 +204,77 @@ void MpvItem::open(const QString& linkOrId) {
       if (!p->live && !p->audioOnly && p->videoIndex < 0) { self->setStatus(tr("No playable video format")); return; }
       self->play(p, start);
     }, Qt::QueuedConnection);
+    // SponsorBlock, once the video plays: its marked stretches (about 0.15 s; nothing if the server is slow or down)
+    if (!v || live || sponsorWanted.isEmpty()) return;
+    char* text = nullptr;
+    if (bt_sponsor_segments(MpvItem::core(), idUtf8.constData(), sponsorWanted.constData(), &text)) {
+      qInfo("SponsorBlock: %s", bt_last_error(MpvItem::core()));
+      return;
+    }
+    const QString lines = QString::fromUtf8(text);
+    bt_free(text);
+    QMetaObject::invokeMethod(qApp, [self, ticket, lines, length] {
+      if (self && ticket == self->m_resolving) self->setSponsor(lines, length);
+    }, Qt::QueuedConnection);
   }).detach();
+}
+
+void MpvItem::setSponsor(const QString& text, double length) {
+  m_stretches.clear(); m_sponsorMarks.clear(); m_sponsorHighlight = -1; m_sponsorLabel.clear(); m_lastSkipped = -1;
+  int stale = 0;
+  for (const QString& line : text.split('\n', Qt::SkipEmptyParts)) {
+    const QStringList f = line.split('\t');
+    if (f.size() < 5) continue;
+    const double a = f[0].toDouble(), b = f[1].toDouble(), marked = f[4].toDouble();
+    const QString& cat = f[2]; const QString& action = f[3];
+    const int mode = SponsorBlock::mode(cat);
+    if (mode == SponsorBlock::Off) continue;
+    // marked on a video of another length (since cut or replaced): its times would be wrong
+    if (marked > 0 && length > 0 && std::abs(marked - length) > 2.5) { ++stale; continue; }
+    if (action == "full") { if (m_sponsorLabel.isEmpty()) m_sponsorLabel = SponsorBlock::label(cat); continue; }
+    if (action == "poi") { if (m_sponsorHighlight < 0) m_sponsorHighlight = a; }
+    else if (action != "skip" && action != "mute") continue;
+    else if (b <= a) continue;
+    else if (mode == SponsorBlock::Skip) m_stretches.push_back({a, b, cat, action == "mute"});
+    m_sponsorMarks.append(QVariantMap{{"start", a}, {"end", std::max(a, b)}, {"color", SponsorBlock::color(cat)}});
+  }
+  if (!text.isEmpty()) qInfo("SponsorBlock: %lld stretches to skip or mute, %lld marks%s%s", (long long)m_stretches.size(), (long long)m_sponsorMarks.size(),
+                             m_sponsorHighlight >= 0 ? ", a highlight" : "", stale ? qPrintable(QStringLiteral(", %1 for another length left out").arg(stale)) : "");
+  if (m_sponsorMuted) { m_sponsorMuted = false; applyMute(); }
+  emit sponsorChanged();
+}
+
+// Skips a stretch the playback runs into: the position was just before its start (or the video starts in it), not
+// a seek that landed inside it (that one plays: the person chose it). Mutes while in a mute stretch.
+void MpvItem::sponsorTick(double prev, double pos) {
+  bool mute = false;
+  for (size_t i = 0; i < m_stretches.size(); i++) {
+    Stretch& s = m_stretches[i];
+    const bool inside = pos >= s.start && pos < s.end - 0.2;
+    if (!inside) { s.skipping = false; continue; }
+    if (s.mute) { mute = mute || !s.kept; continue; }
+    if (s.skipping || s.kept) continue;
+    if (!((prev >= s.start - 1.5 && prev <= s.start + 1) || (s.start < 1 && pos < 3))) continue;
+    s.skipping = true; m_lastSkipped = int(i);
+    qInfo("SponsorBlock: skipping %s, %.1f to %.1f s", qPrintable(s.category), s.start, s.end);
+    const QByteArray to = QByteArray::number(s.end, 'f', 3);
+    const char* cmd[] = {"seek", to.constData(), "absolute", nullptr};
+    mpv_command_async(m_mpv, 0, cmd);
+    emit sponsorSkipped(SponsorBlock::label(s.category));
+  }
+  if (mute != m_sponsorMuted) { qInfo("SponsorBlock: %s at %.1f s", mute ? "muting" : "sound back", pos); m_sponsorMuted = mute; applyMute(); }
+}
+
+void MpvItem::undoSponsorSkip() {
+  if (m_lastSkipped < 0 || m_lastSkipped >= int(m_stretches.size())) return;
+  Stretch& s = m_stretches[m_lastSkipped];
+  s.kept = true;
+  seek(s.start);
+}
+
+void MpvItem::applyMute() {   // the person's mute, or a SponsorBlock mute stretch
+  int f = m_muted || m_sponsorMuted ? 1 : 0;
+  mpv_set_property_async(m_mpv, 0, "mute", MPV_FORMAT_FLAG, &f);
 }
 
 void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
@@ -549,6 +624,7 @@ void MpvItem::stop() {
   m_title.clear(); m_channel.clear(); emit titleChanged();
   m_streamBase.clear(); m_decoder.clear(); m_live = false; m_audioOnly = false; m_thumbnail.clear(); updateStreamInfo();
   m_subText.clear(); m_subIndex = -1; ++m_subTicket;
+  setSponsor(QString(), 0);
   readTracks();
   setStatus(QString());
 }
@@ -589,8 +665,8 @@ void MpvItem::setVolume(double v) {
 }
 
 void MpvItem::setMuted(bool on) {
-  int f = on ? 1 : 0;
-  mpv_set_property_async(m_mpv, 0, "mute", MPV_FORMAT_FLAG, &f);
+  if (on != m_muted) { m_muted = on; emit volumeChanged(); }
+  applyMute();
 }
 
 void MpvItem::frameStep(int direction) {
@@ -646,11 +722,15 @@ void MpvItem::onMpvEvents() {
       case MPV_EVENT_PROPERTY_CHANGE: {
         mpv_event_property* pr = (mpv_event_property*)ev->data;
         const bool has = pr->format != MPV_FORMAT_NONE && pr->data;
-        if (!strcmp(pr->name, "time-pos")) { m_position = has ? *(double*)pr->data : 0; emit positionChanged(); if (has) reportProgress(); }
+        if (!strcmp(pr->name, "time-pos")) {
+          const double prev = m_position;
+          m_position = has ? *(double*)pr->data : 0; emit positionChanged();
+          if (has) { reportProgress(); if (!m_stretches.empty()) sponsorTick(prev, m_position); }
+        }
         else if (!strcmp(pr->name, "duration")) { m_duration = has ? *(double*)pr->data : 0; emit durationChanged(); }
         else if (!strcmp(pr->name, "pause")) { m_paused = has && *(int*)pr->data; emit pausedChanged(); if (m_paused) reportStretch(true, false); }
         else if (!strcmp(pr->name, "volume")) { if (has) { m_volume = *(double*)pr->data; emit volumeChanged(); } }
-        else if (!strcmp(pr->name, "mute")) { if (has) { m_muted = *(int*)pr->data; emit volumeChanged(); } }
+        else if (!strcmp(pr->name, "mute")) { if (has && !m_sponsorMuted) { m_muted = *(int*)pr->data; emit volumeChanged(); } }   // not a SponsorBlock mute
         else if (!strcmp(pr->name, "hwdec-current") && has) {
           qInfo("decoder: %s", *(char**)pr->data);
           const QString d = QString::fromUtf8(*(char**)pr->data);

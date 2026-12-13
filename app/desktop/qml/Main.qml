@@ -273,15 +273,17 @@ ApplicationWindow {
                     padding: 0
                     topPadding: 8
                     bottomPadding: 8
-                    property int page: 0   // 0 the menu, 1 Appearance
+                    property int page: 0   // 0 the menu, 1 Appearance, 2 SponsorBlock
                     onClosed: page = 0
                     background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
                     contentItem: Column {
                         AppearancePage { width: 300; visible: moreMenu.page === 1; onBack: moreMenu.page = 0; onChosen: moreMenu.close() }
+                        SponsorBlockPage { width: 300; visible: moreMenu.page === 2; onBack: moreMenu.page = 0 }
                         Column {
                             visible: moreMenu.page === 0
                             AppearanceEntry { width: 300; onClicked: moreMenu.page = 1 }
                             AudioOnlyChoice { width: 300; onChosen: moreMenu.close() }
+                            SponsorBlockEntry { width: 300; onClicked: moreMenu.page = 2 }
                             DownloadChoices { width: 300; onChosen: moreMenu.close() }
                             StreamingChoices { width: 300; onChosen: moreMenu.close() }
                         }

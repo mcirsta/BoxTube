@@ -184,6 +184,14 @@ int bt_subscribed_channels(bt_core* c, char** text);
    "playlist_delete" (id: one of the account's own playlists, PL...). result
    (may be NULL): what the action answers, "" for most; free with bt_free. */
 int bt_account_act(bt_core* c, const char* action, const char* id, const char* extra, char** result);
+/* SponsorBlock (sponsor.ajay.app, database CC BY-NC-SA 4.0): the stretches of a video its users have marked. Looked up
+   by the first 5 hex characters of the id's SHA-256, so the server does not learn which video; no cookies.
+   categories: comma-separated names (sponsor, selfpromo, interaction, intro, outro, preview, hook, filler,
+   music_offtopic, poi_highlight, exclusive_access). text: one line per stretch, by start,
+   "start\tend\tcategory\taction\tvideoDuration" (seconds; action skip, mute, full or poi; videoDuration: the
+   video's length when the stretch was marked, 0 if unknown); "" when none are known. Free with bt_free. Blocks
+   (at most about 10 s); any thread. */
+int bt_sponsor_segments(bt_core* c, const char* video_id, const char* categories, char** text);
 int bt_list_count(const bt_list* l);
 /* The page's own message when it has no videos ("Try searching to get started\nStart watching videos ..."), else "". */
 const char* bt_list_message(const bt_list* l);

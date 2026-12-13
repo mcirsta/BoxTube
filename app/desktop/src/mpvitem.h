@@ -6,6 +6,7 @@
 #include <QTimer>
 #include <QString>
 #include <QStringList>
+#include <QVariantList>
 #include <vector>
 #include <memory>
 #include <mutex>
@@ -36,9 +37,14 @@ class MpvItem : public QQuickItem {
   Q_PROPERTY(double position READ position NOTIFY positionChanged)
   Q_PROPERTY(double volume READ volume WRITE setVolume NOTIFY volumeChanged)
   Q_PROPERTY(QString streamInfo READ streamInfo NOTIFY streamInfoChanged)
-  Q_PROPERTY(bool live READ live NOTIFY streamInfoChanged)
+  Q_PROPERTY(bool live READ live NOTIFY streamInfoChanged)                 // a live broadcast: no seeking, no duration
   Q_PROPERTY(bool audioOnly READ audioOnly NOTIFY streamInfoChanged)       // the sound alone (Quality: Audio only)
-  Q_PROPERTY(QString thumbnail READ thumbnail NOTIFY streamInfoChanged)    // the video's picture, shown then   // a live broadcast: no seeking, no duration
+  Q_PROPERTY(QString thumbnail READ thumbnail NOTIFY streamInfoChanged)    // the video's picture, shown then
+  // SponsorBlock (sponsorblock.h): the video's marked stretches shown on the seek bar ([{start, end, color}]), its
+  // highlight (seconds; -1 none), and the label of the whole video ("Sponsor", ...; "" none).
+  Q_PROPERTY(QVariantList sponsorMarks READ sponsorMarks NOTIFY sponsorChanged)
+  Q_PROPERTY(double sponsorHighlight READ sponsorHighlight NOTIFY sponsorChanged)
+  Q_PROPERTY(QString sponsorLabel READ sponsorLabel NOTIFY sponsorChanged)
   Q_PROPERTY(bool loop READ loop WRITE setLoop NOTIFY loopChanged)   // play the video again at its end (Shorts)
   // The settings menu. qualities: "Auto" then the heights this machine plays ("1080p60", ...); quality: the index
   // chosen (0 Auto, kept for later videos); playingQuality: what plays now. audioTracks: the languages of a video
@@ -108,6 +114,7 @@ class MpvItem : public QQuickItem {
   Q_INVOKABLE void open(const QString& linkOrId);
   Q_INVOKABLE void togglePause();
   Q_INVOKABLE void seek(double seconds);
+  Q_INVOKABLE void undoSponsorSkip();   // back to the start of the stretch just skipped, which then plays
   Q_INVOKABLE void stop();
   // A YouTube address with a video in it (watch?v=, youtu.be/, /shorts/, /embed/, /live/); a bare id is not one.
   Q_INVOKABLE bool isLink(const QString& text) const;
@@ -119,6 +126,8 @@ class MpvItem : public QQuickItem {
   void titleChanged(); void statusChanged(); void busyChanged(); void pausedChanged();
   void durationChanged(); void positionChanged(); void volumeChanged(); void streamInfoChanged();
   void loopChanged();
+  void sponsorChanged();
+  void sponsorSkipped(const QString& category);   // a stretch was skipped (its label); undoSponsorSkip goes back
   void tracksChanged(); void speedChanged();
   void ended();   // the video played to its end (not when looping)
 
@@ -138,6 +147,21 @@ class MpvItem : public QQuickItem {
   void addSubtitle();       // m_subText into mpv
   // Viewing reports (bt_report_*), as YouTube's player sends them: they shape the home page.
   void reportProgress();
+  void setSponsor(const QString& text, double length);   // bt_sponsor_segments's lines; "" clears
+  void sponsorTick(double prev, double pos);    // skips or mutes as the position moves
+  void applyMute();
+  QVariantList sponsorMarks() const { return m_sponsorMarks; }
+  double sponsorHighlight() const { return m_sponsorHighlight; }
+  QString sponsorLabel() const { return m_sponsorLabel; }
+  // Skip and mute stretches set to Skip, by start. skipping: just skipped, until the position is out of it;
+  // kept: Undo brought it back, so it plays.
+  struct Stretch { double start, end; QString category; bool mute; bool skipping = false, kept = false; };
+  std::vector<Stretch> m_stretches;
+  QVariantList m_sponsorMarks;
+  double m_sponsorHighlight = -1;
+  QString m_sponsorLabel;
+  int m_lastSkipped = -1;
+  bool m_sponsorMuted = false;
   void reportStretch(bool paused, bool final);
   static int openStream(void* user, char* uri, struct mpv_stream_cb_info* info);
   QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData*) override;

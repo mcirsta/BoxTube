@@ -55,11 +55,12 @@ Item {
             x: parent.width - width
             width: 300
             padding: 0
-            property int page: 0   // 0 the menu, 1 Appearance
+            property int page: 0   // 0 the menu, 1 Appearance, 2 SponsorBlock
             onClosed: page = 0
             background: Rectangle { radius: 12; color: Theme.surface; border.color: Theme.border }
             contentItem: Column {
               AppearancePage { width: parent.width; visible: menu.page === 1; topPadding: 8; bottomPadding: 8; onBack: menu.page = 0; onChosen: menu.close() }
+              SponsorBlockPage { width: parent.width; visible: menu.page === 2; topPadding: 8; bottomPadding: 8; onBack: menu.page = 0 }
               Column {
                 width: parent.width
                 visible: menu.page === 0
@@ -101,6 +102,7 @@ Item {
                 Item { width: 1; height: 8 }
                 AppearanceEntry { width: parent.width; onClicked: menu.page = 1 }
                 AudioOnlyChoice { width: parent.width; onChosen: menu.close() }
+                SponsorBlockEntry { width: parent.width; onClicked: menu.page = 2 }
                 DownloadChoices { width: parent.width; onChosen: menu.close() }
                 StreamingChoices { width: parent.width; onChosen: menu.close() }
                 Item { width: 1; height: 8 }

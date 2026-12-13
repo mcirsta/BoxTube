@@ -239,6 +239,30 @@ Item {
                     HoverHandler { id: pointer; onPointChanged: idle.restart() }
                     Timer { id: idle; interval: 2500 }
 
+                    Rectangle {   // SponsorBlock: "Skipped: Sponsor   Undo", for a few seconds after a skip
+                        id: skipNote
+                        property string what
+                        visible: skipTimer.running
+                        anchors.left: parent.left; anchors.bottom: parent.bottom
+                        anchors.leftMargin: 14; anchors.bottomMargin: controls.shown ? 100 : 14
+                        width: skipRow.implicitWidth + 28; height: 34; radius: 17
+                        color: "#cc000000"
+                        Row {
+                            id: skipRow
+                            anchors.centerIn: parent
+                            spacing: 14
+                            Label { text: qsTr("Skipped: %1").arg(skipNote.what); color: "white"; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+                            AbstractButton {
+                                anchors.verticalCenter: parent.verticalCenter
+                                onClicked: { player.undoSponsorSkip(); skipTimer.stop() }
+                                contentItem: Label { text: qsTr("Undo"); color: "white"; font.pixelSize: 13; font.weight: Font.Bold; font.underline: parent.hovered }
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
+                            }
+                        }
+                        Timer { id: skipTimer; interval: 6000 }
+                        Connections { target: player; function onSponsorSkipped(category) { skipNote.what = category; skipTimer.restart() } }
+                    }
+
                     // controls over the picture: shown while the pointer moves over it or when paused
                     Item {
                         id: controls
@@ -257,6 +281,20 @@ Item {
                                 GradientStop { position: 0.0; color: "#00000000" }
                                 GradientStop { position: 1.0; color: "#b0000000" }
                             }
+                        }
+                        AbstractButton {   // SponsorBlock: to the moment the video is really about, until it is reached
+                            visible: !player.live && player.sponsorHighlight >= 0 && player.position < player.sponsorHighlight - 1
+                            anchors.right: parent.right; anchors.bottom: seekBar.top
+                            anchors.rightMargin: 14; anchors.bottomMargin: 4
+                            leftPadding: 12; rightPadding: 12; topPadding: 6; bottomPadding: 6
+                            onClicked: player.seek(player.sponsorHighlight)
+                            background: Rectangle { radius: height / 2; color: parent.hovered ? "#e6000000" : "#b3000000" }
+                            contentItem: Row {
+                                spacing: 6
+                                Glyph { code: "\uE893"; color: "white"; font.pixelSize: 12; anchors.verticalCenter: parent.verticalCenter }
+                                Label { text: qsTr("Jump to highlight"); color: "white"; font.pixelSize: 13; anchors.verticalCenter: parent.verticalCenter }
+                            }
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
                         }
                         Slider {
                             id: seekBar
@@ -280,6 +318,16 @@ Item {
                                     width: seekBar.visualPosition * parent.width
                                     height: parent.height
                                     color: Theme.progress
+                                }
+                                Repeater {   // SponsorBlock's marked stretches, in their categories' colours
+                                    model: player.sponsorMarks
+                                    delegate: Rectangle {
+                                        required property var modelData
+                                        x: modelData.start / Math.max(player.duration, 1) * parent.width
+                                        width: Math.max(3, (modelData.end - modelData.start) / Math.max(player.duration, 1) * parent.width)
+                                        height: parent.height
+                                        color: modelData.color
+                                    }
                                 }
                             }
                             handle: Rectangle {
@@ -469,6 +517,21 @@ Item {
                     font.pixelSize: 20
                     font.weight: Font.Bold
                     wrapMode: Text.Wrap
+                }
+                Rectangle {   // SponsorBlock: the whole video is one kind ("Whole video: Sponsor")
+                    visible: player.sponsorLabel.length > 0
+                    Layout.preferredWidth: wholeLabel.implicitWidth + 12
+                    Layout.preferredHeight: wholeLabel.implicitHeight + 4
+                    radius: 4
+                    color: Theme.tint
+                    Label {
+                        id: wholeLabel
+                        anchors.centerIn: parent
+                        text: qsTr("Whole video: %1").arg(player.sponsorLabel)
+                        color: Theme.text
+                        font.pixelSize: 12
+                        font.weight: Font.Medium
+                    }
                 }
 
                 RowLayout {

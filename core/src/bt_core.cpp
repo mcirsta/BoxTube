@@ -6,6 +6,7 @@
 #include "bt_secret.h"
 #include "bt_chrome.h"
 #include "bt_net.h"
+#include "bt_sponsor.h"
 #include "bt_sabr.h"
 #include "../../harness/native/engine.h"
 #include "../../harness/native/platform.h"
@@ -1411,6 +1412,14 @@ int bt_account_act(bt_core* c, const char* action, const char* id, const char* e
                      : "bt_web_act(" + jstr(action) + "," + jstr(id) + ",$SAVED)", v)) return 1;
   if (result) *result = dupText(v);
   return 0;
+}
+int bt_sponsor_segments(bt_core* c, const char* video_id, const char* categories, char** text) {
+  if (!c || !video_id || !text) return 1;
+  *text = nullptr; t_err.clear();
+  std::string v;
+  if (!sponsorLookup(*c->net, video_id, categories ? categories : "sponsor", v, t_err)) return 1;
+  *text = dupText(v);
+  return *text ? 0 : 1;
 }
 int bt_list_count(const bt_list* l) { return l ? (int)l->items.size() : 0; }
 const bt_item* bt_list_item(const bt_list* l, int i) { return l && i >= 0 && i < (int)l->items.size() ? &l->items[i].it : nullptr; }

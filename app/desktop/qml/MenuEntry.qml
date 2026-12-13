@@ -13,11 +13,13 @@ AbstractButton {
     property bool chevron: false
     property bool ticked: false
     property int toggle: -1        // -1 none, 0 off, 1 on
+    property color swatch: "transparent"   // a coloured dot in place of the icon (SponsorBlock's categories)
     implicitHeight: Math.max(40, lines.implicitHeight + 16)
     hoverEnabled: true
     background: Rectangle { color: root.hovered ? Theme.hover : "transparent" }
     contentItem: Item {
         Glyph { id: icon; x: 16; width: 24; anchors.verticalCenter: parent.verticalCenter; code: root.glyph }
+        Rectangle { visible: root.swatch.a > 0; x: 21; width: 14; height: 14; radius: 7; color: root.swatch; anchors.verticalCenter: parent.verticalCenter }
         Column {
             id: lines
             anchors.left: icon.right; anchors.leftMargin: 16; anchors.right: trail.left; anchors.rightMargin: 12
