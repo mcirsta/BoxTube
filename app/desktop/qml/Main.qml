@@ -29,13 +29,15 @@ ApplicationWindow {
         const t = tabs[i]
         if (t === tab) return
         if (tab) tab.setShown(false)
+        behind = 0
         tab = t
         t.setShown(true)
         searchBar.text = t.query
     }
     // a new tab: after the last (Ctrl+T, +) or right after this one (opened from a page), shown at once or behind
+    property int behind: 0   // tabs opened behind the one shown since it was shown: the next goes after them
     function newTab(pending, afterCurrent, show) {
-        const at = afterCurrent ? current + 1 : tabModel.count
+        const at = afterCurrent ? Math.min(current + 1 + behind++, tabModel.count) : tabModel.count
         tabModel.insert(at, { spec: JSON.stringify(pending || { kind: "home" }) })
         if (at <= current && tab) current++
         // shown once the tab exists and has its place and size: a tab loading while it is being made gets a
@@ -232,6 +234,7 @@ ApplicationWindow {
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.BackButton
+        cursorShape: undefined   // over the whole window: its own arrow would hide every pointer beneath (the hand on cards)
         onClicked: if (window.tab) window.tab.back()
         z: 10
     }
@@ -259,6 +262,7 @@ ApplicationWindow {
             delegate: BrowserTab {
                 required property string spec
                 pending: JSON.parse(spec)
+                onNewTabWanted: s => window.newTab(s, true, false)
             }
             onItemAdded: (i, item) => {
                 const t = window.tabs.slice(); t.splice(i, 0, item); window.tabs = t

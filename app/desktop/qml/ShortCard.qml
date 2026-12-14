@@ -10,7 +10,8 @@ AbstractButton {
     required property string views
     required property string thumbnail
     signal open(string videoId)
-    onClicked: open(videoId)
+    onClicked: opener.click()
+    NewTabOpener { id: opener; title: root.title; onOpen: root.open(root.videoId) }
     hoverEnabled: true
 
     contentItem: ColumnLayout {

@@ -19,7 +19,13 @@ AbstractButton {
     property bool mix: false
     signal open(string videoId)
     signal openChannel(string channelId)
-    onClicked: open(videoId)
+    onClicked: opener.click()
+    NewTabOpener {
+        id: opener
+        title: root.title; channel: root.channel; hasChannel: root.channelId.length > 0
+        onOpen: root.open(root.videoId)
+        onOpenChannel: root.openChannel(root.channelId)
+    }
     hoverEnabled: true
 
     contentItem: ColumnLayout {
@@ -56,7 +62,7 @@ AbstractButton {
                     anchors.fill: parent
                     enabled: root.channelId.length > 0
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: root.openChannel(root.channelId)
+                    onClicked: opener.clickChannel()
                 }
             }
             ColumnLayout {
@@ -86,7 +92,7 @@ AbstractButton {
                         hoverEnabled: enabled
                         enabled: root.channelId.length > 0
                         cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onClicked: root.openChannel(root.channelId)
+                        onClicked: opener.clickChannel()
                     }
                 }
                 Label {

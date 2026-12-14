@@ -92,6 +92,20 @@ its page's name and ×, and a **+** after the last tab opens Home. Each tab has 
    resizing from the top edge and corners, the buttons' hover colours, full screen and back, the dark theme.
 3. **Open in new tab.** Middle-click, Ctrl+click and the right-click menu on cards and channel names. The new tab
    shows the card's title and thumbnail and loads when first shown. Check: each kind of card.
+
+   Built 2026-12-14 (`NewTabOpener.qml`, shared by every card):
+   - a middle-click or Ctrl+click on a card, or "Open in new tab" from its right-click menu, opens it behind the
+     current tab, after the tabs opened before it; the menu also offers the card's channel; Ctrl+click on a channel
+     name opens the channel;
+   - the new tab shows the card's title and, for a video, its thumbnail, and loads when first shown.
+
+   Checked with posted clicks: middle-click on two Home cards (order, titles, thumbnails), the menu on a Home card
+   and on a related video, a new tab loading and playing when shown. One run opened two tabs more than asked,
+   not explained and not repeated. Not checked: Ctrl+click, the channel entry, Shorts, playlist and search cards.
+   - Cards show the hand pointer (seen by the user). It was hidden by two invisible mouse areas lying over the
+     pages (the mouse "back" button's, over the whole window, and the wheel scrolling's): a MouseArea shows the
+     arrow over its whole area unless its pointer is unset. Confirmed in a small test window.
+
 4. **Reopen on start.** On closing, save each tab's "what to load" with its title and icon, and which tab was current.
    On start only the current tab loads. Check: several kinds of tabs; an account tab after signing out becomes Home.
 

@@ -169,7 +169,8 @@ ColumnLayout {
                             required property string thumbnail
                             required property string snippet
                             width: root.width
-                            onClicked: root.open(videoId, "", -1)
+                            onClicked: featOpener.click()
+                            NewTabOpener { id: featOpener; title: feat.title; onOpen: root.open(feat.videoId, "", -1) }
                             contentItem: RowLayout {
                                 spacing: 24
                                 Thumbnail {

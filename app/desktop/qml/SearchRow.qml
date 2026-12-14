@@ -18,7 +18,13 @@ AbstractButton {
     required property int live
     signal open(string videoId)
     signal openChannel(string channelId)
-    onClicked: open(videoId)
+    onClicked: opener.click()
+    NewTabOpener {
+        id: opener
+        title: root.title; channel: root.channel; hasChannel: root.channelId.length > 0
+        onOpen: root.open(root.videoId)
+        onOpenChannel: root.openChannel(root.channelId)
+    }
     implicitHeight: row.implicitHeight
 
     contentItem: RowLayout {
@@ -72,7 +78,7 @@ AbstractButton {
                     font.pixelSize: 12
                 }
                 // avatar and name: the channel's page; the name underlined on hover, like a link
-                TapHandler { enabled: root.channelId.length > 0; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: root.openChannel(root.channelId) }
+                TapHandler { enabled: root.channelId.length > 0; gesturePolicy: TapHandler.ReleaseWithinBounds; onTapped: opener.clickChannel() }
                 HoverHandler { id: channelHover; enabled: root.channelId.length > 0; cursorShape: Qt.PointingHandCursor }
             }
             Label {

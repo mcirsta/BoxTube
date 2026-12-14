@@ -16,7 +16,13 @@ AbstractButton {
     property bool wide: false
     signal openPlaylist(string playlistId)
     signal openChannel(string channelId)
-    onClicked: openPlaylist(playlistId)
+    onClicked: opener.click()
+    NewTabOpener {
+        id: opener
+        title: root.title; channel: root.channel; hasChannel: root.channelId.length > 0
+        onOpen: root.openPlaylist(root.playlistId)
+        onOpenChannel: root.openChannel(root.channelId)
+    }
     hoverEnabled: true
     implicitHeight: layout.implicitHeight
 
@@ -85,7 +91,7 @@ AbstractButton {
                     hoverEnabled: enabled
                     enabled: root.channelId.length > 0
                     cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    onClicked: root.openChannel(root.channelId)
+                    onClicked: opener.clickChannel()
                 }
             }
             Label {

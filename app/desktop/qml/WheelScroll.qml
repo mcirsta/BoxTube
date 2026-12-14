@@ -11,6 +11,9 @@ MouseArea {
     anchors.fill: view
     z: 1
     acceptedButtons: Qt.NoButton
+    // A MouseArea has the arrow pointer of its own; lying over the whole page, it hid every pointer the page sets
+    // (the hand over cards and channel names). Unset, the page's own pointers show.
+    cursorShape: undefined
     readonly property real line: 100 / 3
     property real goal: 0
     property var passOver: []   // parts that scroll by themselves (the watch page's playlist): their wheel turns go to them

@@ -647,6 +647,7 @@ QString Links::videoId(const QString& linkOrId) const {
   return parseLink(linkOrId, id, start) ? id : QString();
 }
 
+bool Links::ctrlHeld() const { return QGuiApplication::keyboardModifiers().testFlag(Qt::ControlModifier); }
 bool Links::isLink(const QString& text) const {
   QString id; double start = 0;
   const QString s = text.trimmed();

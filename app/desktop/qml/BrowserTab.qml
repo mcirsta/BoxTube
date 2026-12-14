@@ -134,15 +134,25 @@ Item {
         watchPage.load(id)
         watchView.scrollTop()
     }
+    // A card asked for a new tab (NewTabOpener.qml): Main.qml opens one behind this tab, to load when first shown.
+    signal newTabWanted(var spec)
+    function inNewTab(spec) {
+        if (!Links.takeNewTab()) return false
+        spec.title = Links.newTabTitle()
+        newTabWanted(spec)
+        return true
+    }
     function openChannel(id) {
         if (!id) return
+        if (inNewTab({ kind: "channel", id: id })) return
         show("channel")   // from one channel to another the page is replaced, as on the watch page
         channelPage.load(id)
         v.channelView.scrollTop()
     }
-    function openVideo(id) { openLink("https://www.youtube.com/watch?v=" + id) }
+    function openVideo(id) { openIn(id, "", -1) }
     function openIn(id, list, index) {   // a video of a playlist, with the playlist beside it
-        if (!list) { openVideo(id); return }
+        if (inNewTab({ kind: "watch", id: id, list: list || "", index: index, icon: "https://i.ytimg.com/vi/" + id + "/mqdefault.jpg" })) return
+        if (!list) { openLink("https://www.youtube.com/watch?v=" + id); return }
         show("watch")
         watchView.player.open(id)
         watchPage.loadIn(id, list, index)
@@ -150,12 +160,14 @@ Item {
     }
     function openPlaylist(id) {
         if (!id) return
+        if (inNewTab({ kind: "playlist", id: id })) return
         show("playlist")
         playlistPage.load(id)
         v.playlistView.scrollTop()
     }
     function openShorts(ids, at) {
         if (!ids || ids.length === 0) return
+        if (inNewTab({ kind: "shorts", ids: ids, at: at })) return
         show("shorts")
         shortsView.start(ids, at)
         shortsView.forceActiveFocus()

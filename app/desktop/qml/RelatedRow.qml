@@ -14,7 +14,8 @@ AbstractButton {
     required property string thumbnail
     required property int live
     signal open(string videoId)
-    onClicked: open(videoId)
+    onClicked: opener.click()
+    NewTabOpener { id: opener; title: root.title; onOpen: root.open(root.videoId) }
     implicitHeight: 94
 
     contentItem: RowLayout {

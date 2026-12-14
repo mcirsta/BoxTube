@@ -220,4 +220,12 @@ class Links : public QObject {
  public:
   Q_INVOKABLE bool isLink(const QString& text) const;            // a youtube.com or youtu.be link to a video
   Q_INVOKABLE QString videoId(const QString& linkOrId) const;   // "" if none
+  // A card clicked for a new tab (NewTabOpener.qml) says so here, with the tab's name; the page being opened takes it.
+  Q_INVOKABLE void askNewTab(const QString& title) { m_newTab = true; m_newTabTitle = title; }
+  Q_INVOKABLE bool takeNewTab() { const bool asked = m_newTab; m_newTab = false; return asked; }
+  Q_INVOKABLE QString newTabTitle() const { return m_newTabTitle; }
+  Q_INVOKABLE bool ctrlHeld() const;
+ private:
+  bool m_newTab = false;
+  QString m_newTabTitle;
 };
