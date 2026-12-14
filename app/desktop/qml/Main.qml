@@ -10,21 +10,49 @@ import BoxTube
 ApplicationWindow {
     id: window
     property string initialLink
-    property string page: "home"   // home | search | watch | channel | playlist | shorts | subscriptions
-    property var history: []
-    property string mineKind: "subscriptions"   // the account's list shown: subscriptions | history | playlists | playlist
-    property string mineId                      // the playlist's id (playlist)
-    property string mineTitle: "Latest"
+    // The tabs: each a BrowserTab (its page, Back history, lists, player); the header and the side menu act on the
+    // one shown. tabs: the tab objects in strip order; tab: the one shown.
+    ListModel { id: tabModel }
+    property var tabs: []
+    property int current: 0
+    property var tab: null
+    property var closedTab: null   // the last tab closed, as BrowserTab.describe() gives it (Ctrl+Shift+T)
     readonly property bool anySignedIn: Account.signedIn || Account.webSignedIn
     // the side menu: shown or not on most pages (kept between runs); on the watch and Shorts pages hidden until asked for
     Settings { id: sideSetting; category: "sidebar"; property bool open: true }
-    property bool sideOnPlayer: false
-    readonly property bool playerPage: page === "watch" || page === "shorts"
-    readonly property bool sideShown: playerPage ? sideOnPlayer : sideSetting.open
-    onPlayerPageChanged: sideOnPlayer = false
-    function toggleSide() { if (playerPage) sideOnPlayer = !sideOnPlayer; else sideSetting.open = !sideSetting.open }
-    readonly property string sideCurrent: page === "home" ? "home" : page === "channel" ? channelPage.channelId
-                                        : page === "subscriptions" ? (mineKind === "playlist" ? mineId : mineKind) : ""
+    readonly property bool sideShown: tab ? (tab.playerPage ? tab.sideOnPlayer : sideSetting.open) : false
+    function toggleSide() { if (!tab) return; if (tab.playerPage) tab.sideOnPlayer = !tab.sideOnPlayer; else sideSetting.open = !sideSetting.open }
+
+    function activate(i) {
+        if (i < 0 || i >= tabs.length) return
+        current = i
+        const t = tabs[i]
+        if (t === tab) return
+        if (tab) tab.setShown(false)
+        tab = t
+        t.setShown(true)
+        searchBar.text = t.query
+    }
+    // a new tab: after the last (Ctrl+T, +) or right after this one (opened from a page), shown at once or behind
+    function newTab(pending, afterCurrent, show) {
+        const at = afterCurrent ? current + 1 : tabModel.count
+        tabModel.insert(at, { spec: JSON.stringify(pending || { kind: "home" }) })
+        if (at <= current && tab) current++
+        // shown once the tab exists and has its place and size: a tab loading while it is being made gets a
+        // player without a size
+        if (show) Qt.callLater(() => activate(at))
+    }
+    function closeTab(i) {
+        if (i < 0 || i >= tabs.length) return
+        closedTab = tabs[i].describe()
+        if (tabs.length === 1) newTab(null, false, false)   // the last tab leaves a home tab
+        const wasShown = tabs[i] === tab
+        if (wasShown) { tab.setShown(false); tab = null }
+        tabModel.remove(i)
+        if (i < current || current >= tabs.length) current = Math.max(0, current - 1)
+        if (wasShown) activate(current)
+    }
+    function reopenClosed() { if (closedTab) { newTab(closedTab, true, true); closedTab = null } }
     width: 1400
     height: 900
     visible: true
@@ -69,135 +97,33 @@ ApplicationWindow {
     palette.placeholderText: Theme.secondary
     palette.toolTipBase: Theme.surface
     palette.toolTipText: Theme.text
-    title: page === "watch" && watchPage.title ? watchPage.title + " - BoxTube"
-         : page === "channel" && channelPage.title ? channelPage.title + " - BoxTube"
-         : page === "playlist" && playlistPage.title ? playlistPage.title + " - BoxTube"
-         : page === "subscriptions" ? (mineKind === "subscriptions" ? "Subscriptions" : mineTitle) + " - BoxTube" : "BoxTube"
-
-    function leave() {   // players stop when their page is left
-        if (page === "watch") watchView.player.stop()
-        if (page === "shorts") shortsView.stop()
-    }
-    function show(p) {
-        if (p === page) return
-        leave()
-        history.push(page)
-        page = p
-    }
-    function back() {
-        if (history.length === 0) return
-        leave()
-        if (page === "watch") watchPage.clear()
-        const to = history.pop()
-        if (to.startsWith("subscriptions:")) {   // an earlier list of the account's (Playlists before one of them)
-            const p = JSON.parse(to.slice(14))
-            page = "subscriptions"
-            loadMine(p.kind, p.id, p.title)
-            return
-        }
-        page = to
-        if (page === "watch" && watchPage.videoId) watchView.player.open(watchPage.videoId)   // the player stopped on leaving
-        if (page === "shorts") shortsView.play()
-    }
-    function openLink(link) {   // a link keeps its start time (t=)
-        const id = watchView.player.videoId(link)
-        if (!id) return
-        if (page !== "watch") { history.push(page); page = "watch" }
-        watchView.player.open(link)
-        watchPage.load(id)
-        watchView.scrollTop()
-    }
-    function openChannel(id) {
-        if (!id) return
-        show("channel")   // from one channel to another the page is replaced, as on the watch page
-        channelPage.load(id)
-        channelView.scrollTop()
-    }
-    function openVideo(id) { openLink("https://www.youtube.com/watch?v=" + id) }
-    function openIn(id, list, index) {   // a video of a playlist, with the playlist beside it
-        if (!list) { openVideo(id); return }
-        show("watch")
-        watchView.player.open(id)
-        watchPage.loadIn(id, list, index)
-        watchView.scrollTop()
-    }
-    function openPlaylist(id) {
-        if (!id) return
-        show("playlist")
-        playlistPage.load(id)
-        playlistView.scrollTop()
-    }
-    function openShorts(ids, at) {
-        if (!ids || ids.length === 0) return
-        show("shorts")
-        shortsView.start(ids, at)
-        shortsView.forceActiveFocus()
-    }
-    function submit(text) {
-        if (watchView.player.isLink(text)) { openLink(text); return }
-        if (text.trim().length === 0) return
-        show("search")
-        searchFlick.contentY = 0
-        searchList.search(text)
-    }
-    function goHome() {
-        searchBar.text = ""
-        show("home")
-        grid.contentY = 0
-        homeList.home()
-    }
-    function openSubscriptions() { openMine("subscriptions", "", "") }
-    function openMine(kind, id, title) {
-        if (!anySignedIn) return
-        if (page === "subscriptions") {
-            if (kind === mineKind && id === mineId) return
-            history.push("subscriptions:" + JSON.stringify({ kind: mineKind, id: mineId, title: mineTitle }))
-        } else show("subscriptions")
-        loadMine(kind, id, title)
-    }
-    function loadMine(kind, id, title) {
-        mineKind = kind; mineId = id || ""
-        mineTitle = kind === "subscriptions" ? "Latest" : kind === "history" ? "History" : kind === "playlists" ? "Playlists" : (title || "Playlist")
-        subsFlick.contentY = 0
-        if (kind === "history") subsList.history()
-        else if (kind === "playlists") subsList.myPlaylists()
-        else if (kind === "playlist") subsList.myPlaylist(id)
-        else subsList.subscriptions()
-    }
-    Connections {   // signed in or out: the home page becomes the account's, or the logged-out one again
-        target: Account
-        function onAccountChanged() {
-            if (!anySignedIn && (page === "subscriptions" || history.some(h => h.startsWith("subscriptions")))) { page = "home"; history = [] }
-            subsList.clear()
-            grid.contentY = 0
-            homeList.home()
-        }
-    }
+    title: tab && tab.title ? tab.title + " - BoxTube" : "BoxTube"
 
     Component.onCompleted: {
         restorePlacement()
-        homeList.home()
-        if (initialLink) openLink(initialLink)
+        newTab(initialLink ? { kind: "link", link: initialLink } : null, false, true)
     }
 
-    VideoList { id: homeList }
-    VideoList { id: searchList }
-    VideoList { id: subsList }
-    WatchPage { id: watchPage }
-    ChannelPage { id: channelPage }
-    PlaylistPage { id: playlistPage }
+    Shortcut { sequences: [StandardKey.Back, "Alt+Left"]; onActivated: if (tab) tab.back() }
+    Shortcut { sequence: "Ctrl+T"; onActivated: newTab(null, false, true) }
+    Shortcut { sequences: ["Ctrl+W", "Ctrl+F4"]; onActivated: closeTab(current) }
+    Shortcut { sequence: "Ctrl+Tab"; onActivated: activate((current + 1) % tabs.length) }
+    Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab"]; onActivated: activate((current + tabs.length - 1) % tabs.length) }
+    Shortcut { sequence: "Ctrl+Shift+T"; onActivated: reopenClosed() }
+    Shortcut { sequence: StandardKey.MoveToNextPage; onActivated: if (tab) tab.scrollPage(1) }
+    Shortcut { sequence: StandardKey.MoveToPreviousPage; onActivated: if (tab) tab.scrollPage(-1) }
 
-    Shortcut { sequences: [StandardKey.Back, "Alt+Left"]; onActivated: back() }
-    // page up / down as in a browser
-    function scrollPage(d) {
-        const f = [grid, searchFlick, watchView.flick, channelView.flick, playlistView.flick, null, subsFlick][["home", "search", "watch", "channel", "playlist", "shorts", "subscriptions"].indexOf(page)]
-        if (!f) return
-        f.contentY = Math.max(0, Math.min(f.contentHeight - f.height, f.contentY + d * f.height * 0.9))
-    }
-    Shortcut { sequence: StandardKey.MoveToNextPage; onActivated: scrollPage(1) }
-    Shortcut { sequence: StandardKey.MoveToPreviousPage; onActivated: scrollPage(-1) }
-
-    header: Rectangle {
+    header: Column {
+      TabStrip {
+        width: parent.width
+        tabs: window.tabs
+        current: window.current
+        onActivated: i => window.activate(i)
+        onClosed: i => window.closeTab(i)
+        onAdded: window.newTab(null, false, true)
+      }
+      Rectangle {
+        width: parent.width
         height: Theme.headerHeight
         color: Theme.background
         RowLayout {
@@ -217,8 +143,8 @@ ApplicationWindow {
             AbstractButton {
                 Layout.preferredWidth: 40
                 Layout.preferredHeight: 40
-                visible: window.history.length > 0 || window.page !== "home"
-                onClicked: window.history.length > 0 ? back() : goHome()
+                visible: !!window.tab && (window.tab.history.length > 0 || window.tab.page !== "home")
+                onClicked: window.tab.history.length > 0 ? window.tab.back() : window.tab.goHome()
                 background: Rectangle { radius: 20; color: parent.hovered ? Theme.hover : "transparent" }
                 contentItem: Image {   // an arrow inside a ring
                     source: Theme.dark ? "qrc:/ui/back-dark.svg" : "qrc:/ui/back-light.svg"
@@ -228,7 +154,7 @@ ApplicationWindow {
                 hoverEnabled: true
             }
             AbstractButton {   // logo and name: the home page
-                onClicked: goHome()
+                onClicked: window.tab.goHome()
                 contentItem: Row {
                     spacing: 6
                     Image {
@@ -253,7 +179,7 @@ ApplicationWindow {
             SearchBar {
                 id: searchBar
                 Layout.preferredWidth: Math.min(640, window.width * 0.5)
-                onSubmitted: text => submit(text)
+                onSubmitted: text => window.tab.submit(text)
             }
             Item { Layout.fillWidth: true }
             AbstractButton {   // the app's own settings (appearance); signed in, they are in the account's menu, as on the site
@@ -294,13 +220,14 @@ ApplicationWindow {
                 Layout.preferredWidth: Math.max(implicitWidth, 32)
             }
         }
+      }
     }
 
     // mouse "back" button, as in a browser
     MouseArea {
         anchors.fill: parent
         acceptedButtons: Qt.BackButton
-        onClicked: back()
+        onClicked: if (window.tab) window.tab.back()
         z: 10
     }
 
@@ -310,225 +237,28 @@ ApplicationWindow {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         visible: window.sideShown
-        current: window.sideCurrent
-        onOpenHome: window.goHome()
-        onOpenMine: (kind, id, title) => window.openMine(kind, id, title)
-        onOpenChannel: id => window.openChannel(id)
+        current: window.tab ? window.tab.sideCurrent : ""
+        onOpenHome: window.tab.goHome()
+        onOpenMine: (kind, id, title) => window.tab.openMine(kind, id, title)
+        onOpenChannel: id => window.tab.openChannel(id)
     }
 
-    StackLayout {
+    StackLayout {   // the tabs; one shown
         anchors.left: sidebar.visible ? sidebar.right : parent.left
         anchors.right: parent.right
         anchors.top: parent.top
         anchors.bottom: parent.bottom
-        currentIndex: ["home", "search", "watch", "channel", "playlist", "shorts", "subscriptions"].indexOf(window.page)
-
-        // ---- home: topic chips over the video grid, or the page's own message ("Try searching to get started"
-        //      until this visitor has watched something)
-        Item {
-            ListView {
-                id: chipBar
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.leftMargin: 24
-                anchors.rightMargin: 24
-                anchors.topMargin: 12
-                height: homeList.chips.length > 0 ? 32 : 0
-                visible: height > 0
-                orientation: ListView.Horizontal
-                spacing: 12
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: homeList.chips
-                delegate: AbstractButton {
-                    id: chip
-                    required property string modelData
-                    required property int index
-                    readonly property bool selected: index === homeList.selectedChip
-                    height: 32
-                    leftPadding: 12
-                    rightPadding: 12
-                    hoverEnabled: true
-                    onClicked: if (!selected) { grid.contentY = 0; homeList.openChip(index) }
-                    background: Rectangle {
-                        radius: 8
-                        color: chip.selected ? Theme.text : chip.hovered ? Theme.hover : Theme.tint
-                    }
-                    contentItem: Label {
-                        text: chip.modelData
-                        color: chip.selected ? Theme.background : Theme.text
-                        font.pixelSize: 14
-                        font.weight: Font.Medium
-                        verticalAlignment: Text.AlignVCenter
-                    }
-                }
+        currentIndex: window.current
+        Repeater {
+            model: tabModel
+            delegate: BrowserTab {
+                required property string spec
+                pending: JSON.parse(spec)
             }
-            WheelScroll { view: grid }   // browser-like wheel steps (also on the other pages)
-            Flickable {
-                id: grid
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.top: chipBar.bottom
-                anchors.topMargin: 24
-                contentWidth: width
-                contentHeight: homeSections.implicitHeight + 48
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
-                onContentYChanged: if (contentY + height > contentHeight - 800) homeList.loadMore()
-                Sections {
-                    id: homeSections
-                    x: 24
-                    width: grid.width - 48
-                    reflow: true
-                    list: homeList
-                    onOpen: (id, list, index) => window.openIn(id, list, index)
-                    onOpenChannel: id => window.openChannel(id)
-                    onOpenPlaylist: id => window.openPlaylist(id)
-                    onOpenShorts: (ids, at) => window.openShorts(ids, at)
-                }
+            onItemAdded: (i, item) => {
+                const t = window.tabs.slice(); t.splice(i, 0, item); window.tabs = t
             }
-            Column {
-                anchors.centerIn: parent
-                spacing: 8
-                visible: !homeList.busy && homeList.count === 0 && (homeList.message.length > 0 || homeList.error.length > 0)
-                Label {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: homeList.error || homeList.message.split("\n")[0]
-                    color: Theme.text
-                    font.pixelSize: 24
-                    font.weight: Font.Bold
-                }
-                Label {
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    text: homeList.error ? "" : homeList.message.split("\n").slice(1).join(" ")
-                    color: Theme.secondary
-                    font.pixelSize: 14
-                }
-            }
-            BusyIndicator { anchors.centerIn: grid; running: homeList.busy && homeList.count === 0 }
-        }
-
-        // ---- search results
-        Item {
-            WheelScroll { view: searchFlick }
-            Flickable {
-                id: searchFlick
-                anchors.fill: parent
-                contentWidth: width
-                contentHeight: searchSections.implicitHeight + 96
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
-                onContentYChanged: if (contentY + height > contentHeight - 800) searchList.loadMore()
-                Sections {   // results one per row, with Shorts shelves between them
-                    id: searchSections
-                    x: (searchFlick.width - width) / 2
-                    y: 16
-                    width: Math.min(1096, searchFlick.width - 48)
-                    rows: true
-                    list: searchList
-                    onOpen: (id, list, index) => window.openIn(id, list, index)
-                    onOpenChannel: id => window.openChannel(id)
-                    onOpenPlaylist: id => window.openPlaylist(id)
-                    onOpenShorts: (ids, at) => window.openShorts(ids, at)
-                }
-                BusyIndicator {
-                    x: (searchFlick.width - width) / 2
-                    y: searchSections.y + searchSections.implicitHeight + 8
-                    running: searchList.busy && searchList.count > 0
-                }
-            }
-            BusyIndicator { anchors.centerIn: parent; running: searchList.busy && searchList.count === 0 }
-            Label {
-                anchors.centerIn: parent
-                visible: !searchList.busy && searchList.count === 0 && searchList.error.length > 0
-                text: searchList.error
-                color: Theme.secondary
-            }
-        }
-
-        // ---- watch page
-        WatchView {
-            id: watchView
-            page: watchPage
-            onOpen: id => window.openVideo(id)
-            onOpenIn: (id, list, index) => window.openIn(id, list, index)
-            onOpenChannel: id => window.openChannel(id)
-            onOpenPlaylist: id => window.openPlaylist(id)
-        }
-
-        // ---- channel page
-        ChannelView {
-            id: channelView
-            page: channelPage
-            onOpen: (id, list, index) => window.openIn(id, list, index)
-            onOpenChannel: id => window.openChannel(id)
-            onOpenPlaylist: id => window.openPlaylist(id)
-            onOpenShorts: (ids, at) => window.openShorts(ids, at)
-        }
-
-        // ---- playlist page
-        PlaylistView {
-            id: playlistView
-            page: playlistPage
-            onOpenIn: (id, list, index) => window.openIn(id, list, index)
-            onOpenChannel: id => window.openChannel(id)
-        }
-
-        // ---- Shorts
-        ShortsView {
-            id: shortsView
-            onOpenChannel: id => window.openChannel(id)
-        }
-
-        // ---- the account's lists: its subscriptions feed (newest first), history, playlists, one playlist, as a grid
-        Item {
-            WheelScroll { view: subsFlick }
-            Flickable {
-                id: subsFlick
-                anchors.fill: parent
-                contentWidth: width
-                contentHeight: subsSections.implicitHeight + 96
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                ScrollBar.vertical: ScrollBar {}
-                onContentYChanged: if (contentY + height > contentHeight - 800) subsList.loadMore()
-                Label {
-                    x: 24
-                    y: 20
-                    text: window.mineTitle
-                    color: Theme.text
-                    font.pixelSize: 20
-                    font.weight: Font.Bold
-                }
-                Sections {
-                    id: subsSections
-                    x: 24
-                    y: 64
-                    width: subsFlick.width - 48
-                    list: subsList
-                    onOpen: (id, list, index) => window.openIn(id, list, index)
-                    onOpenChannel: id => window.openChannel(id)
-                    // the account's playlists can be private: they open here, from the TV client, not as a web page
-                    onOpenPlaylist: id => window.mineKind === "playlists" ? window.openMine("playlist", id, subsList.playlistTitle(id)) : window.openPlaylist(id)
-                    onOpenShorts: (ids, at) => window.openShorts(ids, at)
-                }
-                BusyIndicator {
-                    x: (subsFlick.width - width) / 2
-                    y: subsSections.y + subsSections.implicitHeight + 8
-                    running: subsList.busy && subsList.count > 0
-                }
-            }
-            BusyIndicator { anchors.centerIn: parent; running: subsList.busy && subsList.count === 0 }
-            Label {   // the reason, or the list's own message ("No videos in this playlist yet")
-                anchors.centerIn: parent
-                visible: !subsList.busy && subsList.count === 0 && (subsList.error.length > 0 || subsList.message.length > 0)
-                text: subsList.error || subsList.message.split("\n")[0]
-                color: Theme.secondary
-            }
+            onItemRemoved: (i, item) => { const t = window.tabs.slice(); t.splice(i, 1); window.tabs = t }
         }
     }
 }

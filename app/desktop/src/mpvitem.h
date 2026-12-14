@@ -112,13 +112,12 @@ class MpvItem : public QQuickItem {
   Q_INVOKABLE void toggleSubtitles();
 
   Q_INVOKABLE void open(const QString& linkOrId);
+  Q_INVOKABLE void openAt(const QString& videoId, double seconds, bool paused);   // a tab coming back to its video
   Q_INVOKABLE void togglePause();
   Q_INVOKABLE void seek(double seconds);
   Q_INVOKABLE void undoSponsorSkip();   // back to the start of the stretch just skipped, which then plays
   Q_INVOKABLE void stop();
   // A YouTube address with a video in it (watch?v=, youtu.be/, /shorts/, /embed/, /live/); a bare id is not one.
-  Q_INVOKABLE bool isLink(const QString& text) const;
-  Q_INVOKABLE QString videoId(const QString& linkOrId) const;   // "" if none
 
   static bt_core* core();
 
@@ -162,6 +161,8 @@ class MpvItem : public QQuickItem {
   QString m_sponsorLabel;
   int m_lastSkipped = -1;
   bool m_sponsorMuted = false;
+  bool m_openPaused = false;   // openAt: the video starts paused
+  void load(const QString& id, double start);
   void reportStretch(bool paused, bool final);
   static int openStream(void* user, char* uri, struct mpv_stream_cb_info* info);
   QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData*) override;
@@ -209,4 +210,14 @@ class MpvItem : public QQuickItem {
   QByteArray m_subText;                                 // WebVTT of the chosen track
   bool m_fileLoaded = false;
   double m_speed = 1, m_subLift = 0;
+};
+
+// YouTube links, for the search bar and the tabs (no player needed).
+class Links : public QObject {
+  Q_OBJECT
+  QML_ELEMENT
+  QML_SINGLETON
+ public:
+  Q_INVOKABLE bool isLink(const QString& text) const;            // a youtube.com or youtu.be link to a video
+  Q_INVOKABLE QString videoId(const QString& linkOrId) const;   // "" if none
 };

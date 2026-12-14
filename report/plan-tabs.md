@@ -23,18 +23,17 @@ its page's name and ×, and a **+** after the last tab opens Home. Each tab has 
 - **Load when first shown.** A tab can exist as only what to load (a video and its time, a channel, a playlist, a
   search, an account list) plus a title and icon to show meanwhile. It loads when it is first shown. Background tabs
   (step 3) and restored tabs (step 4) both use this, so it is built once, in step 1.
-- **Players.** Every `WatchView` and `ShortsView` creates a whole mpv instance as soon as it exists, playing or not.
-  So:
-  - a tab creates its watch and Shorts views only when it first needs them, and releases them when the tab is left;
-  - leaving a tab stops its player, and the tab keeps the video and its position;
-  - coming back opens the video there again, paused.
-
-  One mpv instance exists at a time, so ten tabs cost about what one does. The costs:
-  - about a second to come back;
-  - one more request to YouTube on coming back;
-  - signed in, one more playback start in the watch history.
-
-  Paused players instead would hold up to 80 MB each, and their stream addresses expire after a few hours.
+- **Players and pages stay while the tab is open** (decided 2026-12-14, after trying the opposite). A tab makes
+  its views when first shown, and its watch and Shorts views (each a whole mpv instance) when it first opens a video;
+  none of them is released until the tab closes. Leaving a tab only pauses its player; coming back is instant and
+  as it was left.
+  - Tried first: releasing a hidden tab's views and player, and reopening the video paused at its time. Ten tabs then
+    cost what one does (422 MB against 1,035 MB private), but coming back was slow and the app crashed once on a tab
+    switch (an access violation in Qt delivering a queued call; not reproduced, cause not found).
+  - Cost of keeping: about 80 MB of private memory for each open page, plus the player's buffer in a video tab.
+  - Letting only the pictures of a hidden tab go saved nothing; letting their rounded-corner masks go too saved about
+    30 MB a tab but the pictures did not come back. Not kept.
+  - Closing a video tab frees its player (no crash under a debugger).
 - **What this needs in the player:**
   - `open()` takes a start position and "paused" (today, Back to a watch page starts the video again from 0,
     playing);
@@ -51,10 +50,9 @@ its page's name and ×, and a **+** after the last tab opens Home. Each tab has 
 
 ## Steps
 
-0. **Try the title-bar flags first.** The user's machine runs Windows 10, the uncertain case. On an empty window, set
-   Qt's `ExpandedClientAreaHint` and `NoTitleBarBackgroundHint` and see whether the system's window buttons, dragging
-   and snapping survive. If not, ask the user before drawing our own buttons. The result decides the strip's design in
-   step 2.
+0. **Try the title-bar flags first.** Done, 2026-12-14. On Windows 10, Qt 6.12.1 accepts `ExpandedClientAreaHint` and
+   `NoTitleBarBackgroundHint` but ignores them: the system title bar is still drawn, and the safe area is 0 on every
+   side. The user chose native handling with our own window buttons (step 2).
 1. **Tabs working, under the title bar.**
    - Move the per-tab parts into `BrowserTab.qml`.
    - A plain tab strip with new, close, switch and the keys.
@@ -62,12 +60,15 @@ its page's name and ×, and a **+** after the last tab opens Home. Each tab has 
 
    Check:
    - Back in each tab, and closing tabs anywhere in the strip (the others must not reload);
-   - a video coming back paused at its time;
+   - a video tab left and shown again: paused, where it was;
    - the like button and download menu acting on the current tab's video;
    - RAM with ten tabs against one.
 2. **The strip in the title bar, and its look.**
-   - The flags from step 0 keep the system's own window buttons.
-   - Empty strip space drags the window (`startSystemMove`); a double-click maximises.
+   - Native handling, as Chrome does it: a small native event filter in `main.cpp` answers `WM_NCCALCSIZE` (no system
+     title bar, the frame, shadow and resize edges kept) and `WM_NCHITTEST` (empty strip space is the caption, so
+     dragging, Aero Snap and double-click to maximise are the system's own).
+   - Our own minimise, maximise/restore and close buttons at the right of the strip, in the Windows 10 style (grey on
+     hover, red for close).
    - The look:
      - the current tab joined to the toolbar, with rounded top corners;
      - the others flat on a darker tint;
@@ -75,7 +76,8 @@ its page's name and ×, and a **+** after the last tab opens Home. Each tab has 
      - × on the current and hovered tabs;
      - tabs shrink evenly down to an icon and ×.
 
-   Check: normal, maximised, full screen, snapping, both themes, a narrow window with many tabs.
+   Check: normal, maximised (nothing cut off at the screen's edges), full screen, snapping, resizing from every edge,
+   both themes, a narrow window with many tabs, a screen scaled to 150 %.
 3. **Open in new tab.** Middle-click, Ctrl+click and the right-click menu on cards and channel names. The new tab
    shows the card's title and thumbnail and loads when first shown. Check: each kind of card.
 4. **Reopen on start.** On closing, save each tab's "what to load" with its title and icon, and which tab was current.

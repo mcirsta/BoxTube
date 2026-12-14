@@ -1,0 +1,100 @@
+import QtQuick
+import QtQuick.Controls.Basic
+import BoxTube
+
+// The tabs, as in a browser: each with its picture or page icon, its title and ×, sharing the width evenly (240 px at
+// most, down to the icon and ×), and + after the last. A middle-click closes a tab.
+Rectangle {
+    id: root
+    property var tabs: []
+    property int current: 0
+    signal activated(int index)
+    signal closed(int index)
+    signal added()
+    height: 40
+    color: Theme.tint
+    readonly property real tabWidth: Math.max(56, Math.min(240, (width - 16 - 44) / Math.max(1, tabs.length)))
+
+    Row {
+        x: 8
+        anchors.bottom: parent.bottom
+        Repeater {
+            model: root.tabs
+            delegate: AbstractButton {
+                id: tabButton
+                required property var modelData
+                required property int index
+                readonly property bool selected: index === root.current
+                width: root.tabWidth
+                height: 34
+                hoverEnabled: true
+                onClicked: root.activated(index)
+                ToolTip.visible: hovered && modelData.title.length > 0
+                ToolTip.delay: 600
+                ToolTip.text: modelData.title
+                TapHandler { acceptedButtons: Qt.MiddleButton; onTapped: root.closed(tabButton.index) }
+                background: Rectangle {
+                    radius: 8
+                    color: tabButton.selected ? Theme.background : tabButton.hovered ? Theme.hover : "transparent"
+                    Rectangle {   // squares the bottom corners: the tab shown joins the toolbar below
+                        visible: tabButton.selected
+                        anchors.left: parent.left; anchors.right: parent.right; anchors.bottom: parent.bottom
+                        height: parent.radius
+                        color: parent.color
+                    }
+                }
+                contentItem: Item {
+                    RoundedImage {
+                        id: picture
+                        x: 4; width: 16; height: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: tabButton.modelData.icon.length > 0
+                        url: tabButton.modelData.icon
+                        radius: 4
+                    }
+                    Glyph {
+                        x: 4; width: 16
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: !picture.visible
+                        code: tabButton.modelData.glyph
+                        font.pixelSize: 14
+                    }
+                    Label {
+                        anchors.left: picture.right; anchors.leftMargin: 8
+                        anchors.right: close.visible ? close.left : parent.right; anchors.rightMargin: 4
+                        anchors.verticalCenter: parent.verticalCenter
+                        visible: width > 12
+                        text: tabButton.modelData.title
+                        color: Theme.text
+                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                    }
+                    AbstractButton {
+                        id: close
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 20; height: 20
+                        visible: tabButton.selected || tabButton.hovered
+                        hoverEnabled: true
+                        onClicked: root.closed(tabButton.index)
+                        background: Rectangle { radius: 10; color: close.hovered ? Theme.hover : "transparent" }
+                        contentItem: Glyph { code: ""; font.pixelSize: 10; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+                    }
+                }
+            }
+        }
+        AbstractButton {   // a new tab
+            id: plus
+            width: 36; height: 34
+            hoverEnabled: true
+            onClicked: root.added()
+            ToolTip.visible: hovered
+            ToolTip.delay: 600
+            ToolTip.text: qsTr("New tab (Ctrl+T)")
+            background: Item {
+                Rectangle { anchors.centerIn: parent; width: 28; height: 28; radius: 14; color: plus.hovered ? Theme.hover : "transparent" }
+            }
+            contentItem: Glyph { code: ""; font.pixelSize: 14; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter }
+        }
+    }
+}

@@ -96,8 +96,11 @@ static void setString(mpv_handle* h, const char* name, const char* value) { mpv_
 
 MpvItem::MpvItem(QQuickItem* parent) : QQuickItem(parent) {
   setFlag(ItemHasContents);
-  QScreen* sc = QGuiApplication::primaryScreen();
-  m_caps = probeDecodeCaps(sc ? int(sc->size().height() * sc->devicePixelRatio()) : 1080);
+  static const DecodeCaps caps = [] {   // once for the app: every tab's player makes its own MpvItem
+    QScreen* sc = QGuiApplication::primaryScreen();
+    return probeDecodeCaps(sc ? int(sc->size().height() * sc->devicePixelRatio()) : 1080);
+  }();
+  m_caps = caps;
   qInfo("hardware decoders: AV1 %s, VP9 %s; video up to %dp", m_caps.av1Hardware ? "yes" : "no", m_caps.vp9Hardware ? "yes" : "no", m_caps.maxHeight);
   m_core = std::make_shared<MpvCore>();
   m_core->handle = m_mpv = mpv_create();
@@ -168,6 +171,16 @@ void MpvItem::releaseResources() {
 void MpvItem::open(const QString& linkOrId) {
   QString id; double start = 0;
   if (!parseLink(linkOrId, id, start)) { setStatus(tr("Not a YouTube link or video id")); return; }
+  m_openPaused = false;
+  load(id, start);
+}
+
+void MpvItem::openAt(const QString& videoId, double seconds, bool paused) {
+  m_openPaused = paused;
+  load(videoId, std::max(0.0, seconds));
+}
+
+void MpvItem::load(const QString& id, double start) {
   const int ticket = ++m_resolving;
   setBusy(true); setStatus(tr("Loading"));
   setSponsor(QString(), 0);
@@ -352,7 +365,7 @@ void MpvItem::play(std::shared_ptr<Playing> p, double start, bool same) {
   const QByteArray url = base + (p->live ? "/live" : p->audioOnly ? "/a" : "/v");
   const char* cmd[] = {"loadfile", url.constData(), "replace", nullptr};
   mpv_command_async(m_mpv, 0, cmd);
-  if (!same) setString(m_mpv, "pause", "no");
+  if (!same) { setString(m_mpv, "pause", m_openPaused ? "yes" : "no"); m_openPaused = false; }
   setStatus(tr("Loading"));
   readTracks();
   if (!same && m_subOn) {   // subtitles were on: again, in the language chosen, when this video has it
@@ -629,12 +642,12 @@ void MpvItem::stop() {
   setStatus(QString());
 }
 
-QString MpvItem::videoId(const QString& linkOrId) const {
+QString Links::videoId(const QString& linkOrId) const {
   QString id; double start = 0;
   return parseLink(linkOrId, id, start) ? id : QString();
 }
 
-bool MpvItem::isLink(const QString& text) const {
+bool Links::isLink(const QString& text) const {
   QString id; double start = 0;
   const QString s = text.trimmed();
   return (s.contains(QLatin1String("youtube.com/")) || s.contains(QLatin1String("youtu.be/"))) && parseLink(s, id, start);

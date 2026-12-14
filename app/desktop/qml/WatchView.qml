@@ -14,6 +14,7 @@ Item {
     readonly property string accountVideo: Account.signedIn || Account.webSignedIn ? page.videoId : ""
     onAccountVideoChanged: Account.watch(accountVideo)
     Connections { target: Account; function onAccountChanged() { Account.watch(root.accountVideo) } }
+    Component.onCompleted: Account.watch(accountVideo)   // made again when its tab is shown: the account's state of this video
     signal open(string videoId)
     signal openIn(string videoId, string playlistId, int playlistIndex)   // a video of the playlist being played
     signal openChannel(string channelId)
