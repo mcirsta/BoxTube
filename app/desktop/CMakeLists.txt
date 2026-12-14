@@ -32,7 +32,7 @@ qt_add_qml_module(boxtube URI BoxTube VERSION 1.0 QML_FILES qml/Main.qml qml/The
 
 target_include_directories(boxtube PRIVATE src ${BT_ROOT}/third_party/mpv-0.42.0/include)
 target_link_libraries(boxtube PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::OpenGL boxtube_core
-  ${BT_ROOT}/build/third_party/mpv-x64-build/mpv-2.lib d3d11 dxgi)
+  ${BT_ROOT}/build/third_party/mpv-x64-build/mpv-2.lib d3d11 dxgi ole32)
 
 # Linux: the menu entry and the icon in the hicolor theme
 if(UNIX AND NOT APPLE)

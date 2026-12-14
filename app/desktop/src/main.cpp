@@ -54,13 +54,17 @@ int main(int argc, char* argv[]) {
   bt_preconnect(g_btCore);   // the picture sites, while the first lists load
   std::thread([] { if (bt_prepare_playback(g_btCore)) qWarning("prepare playback: %s", bt_last_error(g_btCore)); }).detach();   // the player version, before any video is chosen
 
-  QQmlApplicationEngine engine;
-  engine.addImageProvider("bt", new ThumbnailProvider);
-  const QStringList args = app.arguments();
-  engine.setInitialProperties({{"initialLink", args.size() > 1 ? args.at(1) : QString()}});
-  QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
-  engine.loadFromModule("BoxTube", "Main");
-  const int rc = app.exec();
-  bt_close(g_btCore);
+  int rc;
+  {
+    QQmlApplicationEngine engine;
+    engine.addImageProvider("bt", new ThumbnailProvider);
+    const QStringList args = app.arguments();
+    engine.setInitialProperties({{"initialLink", args.size() > 1 ? args.at(1) : QString()}});
+    QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);
+    engine.loadFromModule("BoxTube", "Main");
+    rc = app.exec();
+  }   // the pages and players end here, and with them their media streams, while the core is still there
+  // The core is not closed: threads that cannot be waited for (a list loading, the last viewing report) may still
+  // be in it, and it holds nothing to save. Closing it first, with the players still fetching, crashed on exit.
   return rc;
 }

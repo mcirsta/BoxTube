@@ -21,10 +21,25 @@
 #include <mpv/stream_cb.h>
 #include <cstring>
 #include <thread>
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <objbase.h>
+#endif
 
 bt_core* g_btCore = nullptr;   // set by main()
 bt_core* MpvItem::core() { return g_btCore; }
-MpvCore::~MpvCore() { if (handle) mpv_terminate_destroy(handle); }
+MpvCore::~MpvCore() {
+  if (!handle) return;
+#ifdef Q_OS_WIN
+  // mpv 0.42 closes an open audio output on the thread that destroys the player, and its WASAPI output then ends COM
+  // there (CoUninitialize) though it began it on a thread of mpv's own. That took away COM from this thread, which Qt
+  // uses: after two players the system unloaded libraries Qt still held, and the app crashed on closing. So COM is
+  // begun once more here for mpv to end. With no audio output open nothing ends it, which costs nothing. (Asking mpv
+  // whether one is open would wait for a player busy opening its video: 8 s on closing in the first second.)
+  if (CoInitializeEx(nullptr, COINIT_MULTITHREADED) == RPC_E_CHANGED_MODE) CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+#endif
+  mpv_terminate_destroy(handle);
+}
 
 struct Playing {
   std::shared_ptr<bt_video> own;   // shared by the Playing of another quality or audio track of the same video
