@@ -452,6 +452,21 @@
     return like + "\t" + sub;
   };
 
+  // Where the web player reports a viewing of this video for the signed-in account, so that it reaches the account's
+  // history: "playback address\twatchtime address\tcookie header\tuser agent". Only the report addresses of the
+  // answer are used; the video itself plays from the logged-out TV client.
+  g.bt_web_tracking = function (vid, cpn, savedJson) {
+    var saved = null; try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
+    if (!/^[\w-]{11}$/.test(String(vid))) throw new Error("not a video id: " + vid);
+    var W = B.webAuth();
+    if (!W) throw new Error("not signed in in the browser");
+    var j = call(webSession(saved), "player", { videoId: String(vid), cpn: String(cpn), contentCheckOk: true, racyCheckOk: true });
+    var pt = j.playbackTracking || {};
+    function addr(x) { return x && x.baseUrl ? B.clean(x.baseUrl).replace(/^https:\/\/s\.youtube\.com\//, "https://www.youtube.com/") : ""; }
+    if (!addr(pt.videostatsPlaybackUrl)) throw new Error("no report address in the web answer" + (j.playabilityStatus ? " (" + j.playabilityStatus.status + ")" : ""));
+    return [addr(pt.videostatsPlaybackUrl), addr(pt.videostatsWatchtimeUrl), B.cookieHeader(W.jar), W.ua || B.UA_WEB].join("\t");
+  };
+
   // The web sign-in's actions: like, dislike, removelike (id: a video), subscribe, unsubscribe (id: a channel, UC...).
   g.bt_web_act = function (action, id, savedJson) {
     var saved = null; try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}

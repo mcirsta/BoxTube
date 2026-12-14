@@ -350,6 +350,10 @@ struct bt_video {
   std::string pot;                  // token attached to the URLs ("" = none)
   std::string reportPlayback, reportWatchtime, cookie, cpn;   // viewing reports
   std::string auth;                 // "Bearer <token>" when resolved signed in: the reports then go to the account's history
+  // Signed in only in the browser, the video is resolved logged out: the reports go where the web player would send
+  // them for the account (bt_web_tracking), asked for once, at the first report.
+  bool webAsked = false;
+  std::string webPlayback, webWatchtime, webCookie, webUa;
   const std::string* field(const char* k) const { for (auto& p : fields) if (p.first == k) return &p.second; return nullptr; }
 };
 
@@ -1579,13 +1583,29 @@ int bt_image(bt_core* c, const char* url, unsigned char** data, size_t* size) {
 void bt_free(void* p) { free(p); }
 
 // One viewing report: GET the address YouTube's player answer named, with the parameters its player adds.
-static int report(bt_core* c, const bt_video* v, const std::string& base, const std::string& params) {
+static int report(bt_core* c, const bt_video* v, bool watchtime, const std::string& params) {
   if (!c || !v) return 1;
   t_err.clear();
   if (c->cfg.no_reports) return 0;
+  std::string base = watchtime ? v->reportWatchtime : v->reportPlayback, cookie = v->cookie, ua = bt_video_field(v, "user_agent"), more;
+  if (v->auth.empty() && bt_web_signed_in(c)) {
+    static std::mutex mu;
+    std::lock_guard<std::mutex> lk(mu);
+    bt_video* m = const_cast<bt_video*>(v);
+    if (!m->webAsked) {
+      m->webAsked = true;
+      std::string t;
+      if (runPage(c, "bt_web_tracking(" + jstr(bt_video_field(v, "id")) + "," + jstr(v->cpn) + ",$SAVED)", t)) {
+        const std::vector<std::string> p = split(t, '\t');
+        if (p.size() >= 4) { m->webPlayback = p[0]; m->webWatchtime = p[1]; m->webCookie = p[2]; m->webUa = p[3]; }
+      } else c->log("viewing report: " + t_err + "; this viewing will not reach the account's history");
+      t_err.clear();
+    }
+    if (!v->webPlayback.empty()) { base = watchtime ? v->webWatchtime : v->webPlayback; cookie = v->webCookie; ua = v->webUa; more = "&el=detailpage"; }
+  }
   if (base.empty()) { t_err = "no report address for this video"; return 1; }
-  HttpRequest rq; rq.url = base + (base.find('?') == std::string::npos ? "?" : "&") + "ver=2&cpn=" + v->cpn + params; rq.timeoutSec = 30;
-  rq.headers = {"user-agent: " + std::string(bt_video_field(v, "user_agent")), "cookie: " + v->cookie};
+  HttpRequest rq; rq.url = base + (base.find('?') == std::string::npos ? "?" : "&") + "ver=2&cpn=" + v->cpn + more + params; rq.timeoutSec = 30;
+  rq.headers = {"user-agent: " + ua, "cookie: " + cookie};
   if (!v->auth.empty()) rq.headers.push_back("authorization: " + v->auth);
   static thread_local Http http;
   if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
@@ -1746,9 +1766,9 @@ int bt_signout(bt_core* c) {
   return 0;
 }
 
-int bt_report_start(bt_core* c, const bt_video* v) { return report(c, v, v ? v->reportPlayback : "", ""); }
+int bt_report_start(bt_core* c, const bt_video* v) { return report(c, v, false, ""); }
 int bt_report_watched(bt_core* c, const bt_video* v, double from, double to, double position, int paused, int final) {
-  return report(c, v, v ? v->reportWatchtime : "", "&cmt=" + secs(position) + "&st=" + secs(from) + "&et=" + secs(to) +
+  return report(c, v, true, "&cmt=" + secs(position) + "&st=" + secs(from) + "&et=" + secs(to) +
                 "&state=" + (paused || final ? "paused" : "playing") + (final ? "&final=1" : ""));
 }
 
