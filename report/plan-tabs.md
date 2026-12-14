@@ -109,4 +109,11 @@ its page's name and ×, and a **+** after the last tab opens Home. Each tab has 
 4. **Reopen on start.** On closing, save each tab's "what to load" with its title and icon, and which tab was current.
    On start only the current tab loads. Check: several kinds of tabs; an account tab after signing out becomes Home.
 
+   Built 2026-12-14 (`saveTabs` and `restoreTabs` in `Main.qml`, the `[tabs]` settings). A video comes back
+   paused at its time; a tab's Back history is not kept; a link the app is started with opens in a tab of its own.
+
+   Checked on the test profile: three video tabs (one played, one never shown, one of a playlist) came back in
+   order with titles and icons, the first paused at 0:08; the playlist tab loaded when shown, paused at 0:06 with
+   its playlist. Not checked: channel, playlist, search, Shorts and account tabs, a start with a link, signing out.
+
 Not planned: tabs dragged out into new windows, reordering by drag, pinned tabs.

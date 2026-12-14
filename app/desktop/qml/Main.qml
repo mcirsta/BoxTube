@@ -68,6 +68,28 @@ ApplicationWindow {
         property int height: 900
         property bool maximized: false
     }
+    // The tabs of the last run: what each loads, with its title and icon (BrowserTab.describe), and which was shown.
+    Settings { id: session; category: "tabs"; property string list: "[]"; property int current: 0 }
+    function saveTabs() {
+        session.list = JSON.stringify(tabs.map(t => {
+            const d = t.describe()
+            if (d.kind === "watch") d.paused = true   // a video comes back where it was, paused
+            return d
+        }))
+        session.current = current
+    }
+    // They come back as tabs to load when first shown: only the one shown loads. A link the app was started with
+    // opens in a tab of its own, shown.
+    function restoreTabs() {
+        let saved = []
+        try { saved = JSON.parse(session.list) } catch (e) {}
+        if (!Array.isArray(saved)) saved = []
+        for (const d of saved) newTab(d, false, false)
+        if (initialLink) newTab({ kind: "link", link: initialLink }, false, false)
+        else if (saved.length === 0) newTab(null, false, false)
+        const show = initialLink ? tabModel.count - 1 : Math.max(0, Math.min(session.current, tabModel.count - 1))
+        Qt.callLater(() => activate(show))   // once the tabs exist and have their size
+    }
     function restorePlacement() {
         const on = Qt.application.screens.some(s => placement.x >= s.virtualX - 50 && placement.x < s.virtualX + s.width - 100
                                                   && placement.y >= s.virtualY - 50 && placement.y < s.virtualY + s.height - 100)
@@ -80,6 +102,7 @@ ApplicationWindow {
         if (placement.maximized) showMaximized()
     }
     onClosing: {
+        saveTabs()
         placement.maximized = visibility === Window.Maximized
         if (visibility === Window.Windowed) { placement.x = x; placement.y = y; placement.width = width; placement.height = height }
     }
@@ -108,7 +131,7 @@ ApplicationWindow {
     Component.onCompleted: {
         WindowFrame.attach(window)   // Windows: no system title bar, the tab strip is the title bar
         restorePlacement()
-        newTab(initialLink ? { kind: "link", link: initialLink } : null, false, true)
+        restoreTabs()
     }
 
     Shortcut { sequences: [StandardKey.Back, "Alt+Left"]; onActivated: if (tab) tab.back() }

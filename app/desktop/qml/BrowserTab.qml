@@ -87,7 +87,7 @@ Item {
         return d
     }
     function run(p) {
-        if (p.kind === "watch") {
+        if (p.kind === "watch" && p.id) {
             show("watch")
             watchView.player.openAt(p.id, p.t || 0, !!p.paused)
             if (p.list) watchPage.loadIn(p.id, p.list, p.index || 0); else watchPage.load(p.id)
