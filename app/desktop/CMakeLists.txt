@@ -15,7 +15,7 @@ qt_standard_project_setup(REQUIRES 6.5)
 add_subdirectory(${BT_ROOT}/core ${CMAKE_BINARY_DIR}/core)
 
 qt_add_executable(boxtube WIN32
-  src/main.cpp src/mpvitem.cpp src/mpvitem.h src/formats.cpp src/formats.h src/abr.cpp src/abr.h src/videorenderer.cpp src/videorenderer.h src/videolist.cpp src/videolist.h src/account.cpp src/account.h src/downloads.cpp src/downloads.h src/sponsorblock.cpp src/sponsorblock.h)
+  src/main.cpp src/mpvitem.cpp src/mpvitem.h src/formats.cpp src/formats.h src/abr.cpp src/abr.h src/videorenderer.cpp src/videorenderer.h src/videolist.cpp src/videolist.h src/account.cpp src/account.h src/downloads.cpp src/downloads.h src/sponsorblock.cpp src/sponsorblock.h src/windowframe.cpp src/windowframe.h)
 if(WIN32)
   target_sources(boxtube PRIVATE boxtube.rc)
 endif()

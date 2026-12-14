@@ -67,10 +67,14 @@ ApplicationWindow {
         property bool maximized: false
     }
     function restorePlacement() {
-        width = placement.width; height = placement.height
         const on = Qt.application.screens.some(s => placement.x >= s.virtualX - 50 && placement.x < s.virtualX + s.width - 100
                                                   && placement.y >= s.virtualY - 50 && placement.y < s.virtualY + s.height - 100)
-        if (placement.x !== -1 && on) { x = placement.x; y = placement.y }
+        const there = placement.x !== -1 && on
+        if (WindowFrame.active && there) WindowFrame.place(placement.x, placement.y, placement.width, placement.height)
+        else {
+            width = placement.width; height = placement.height
+            if (there) { x = placement.x; y = placement.y }
+        }
         if (placement.maximized) showMaximized()
     }
     onClosing: {
@@ -100,6 +104,7 @@ ApplicationWindow {
     title: tab && tab.title ? tab.title + " - BoxTube" : "BoxTube"
 
     Component.onCompleted: {
+        WindowFrame.attach(window)   // Windows: no system title bar, the tab strip is the title bar
         restorePlacement()
         newTab(initialLink ? { kind: "link", link: initialLink } : null, false, true)
     }
