@@ -1,7 +1,7 @@
 import QtQuick
-import QtQuick.Effects
 
-// A picture from the core with rounded corners (thumbnails, avatars).
+// A picture from the core with rounded corners (thumbnails, avatars). The corners are cut when the picture is decoded
+// (ThumbnailProvider, "r<radius>/", in thousandths of the width), at the size it is shown, so this is one plain image.
 Item {
     id: root
     property string url
@@ -12,33 +12,14 @@ Item {
         anchors.fill: parent
         radius: root.radius
         color: root.placeholder
+        visible: img.status !== Image.Ready
     }
     Image {
         id: img
         anchors.fill: parent
-        source: Theme.picture(root.url)
-        sourceSize.width: Math.ceil(root.width * Screen.devicePixelRatio)
-        fillMode: Image.PreserveAspectCrop
+        source: root.url && root.width > 0 && root.height > 0
+                ? "image://bt/r" + Math.round(1000 * root.radius / root.width) + "/" + encodeURIComponent(root.url) : ""
+        sourceSize: Qt.size(Math.ceil(root.width), Math.ceil(root.height))   // Qt asks for it in device pixels
         asynchronous: true
-        visible: false
-    }
-    MultiEffect {
-        anchors.fill: parent
-        source: img
-        visible: img.status === Image.Ready
-        maskEnabled: true
-        maskSource: mask
-        maskThresholdMin: 0.5
-        maskSpreadAtMin: 1.0
-    }
-    Item {
-        id: mask
-        anchors.fill: parent
-        layer.enabled: true
-        visible: false
-        Rectangle {
-            anchors.fill: parent
-            radius: root.radius
-        }
     }
 }

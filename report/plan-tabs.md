@@ -34,6 +34,9 @@ its page's name and ×, and a **+** after the last tab opens Home. Each tab has 
   - Letting only the pictures of a hidden tab go saved nothing; letting their rounded-corner masks go too saved about
     30 MB a tab but the pictures did not come back. Not kept.
   - Closing a video tab frees its player (no crash under a debugger).
+  - Later the same day the pictures' corners moved into the decoder (no mask or effect for each picture, and pictures
+    no longer decoded 1.5 times too large on a scaled screen): ten tabs then take 441 MB private against 349 MB for
+    one, about 10 MB a tab.
 - **What this needs in the player:**
   - `open()` takes a start position and "paused" (today, Back to a watch page starts the video again from 0,
     playing);
@@ -78,6 +81,15 @@ its page's name and ×, and a **+** after the last tab opens Home. Each tab has 
 
    Check: normal, maximised (nothing cut off at the screen's edges), full screen, snapping, resizing from every edge,
    both themes, a narrow window with many tabs, a screen scaled to 150 %.
+
+   Built 2026-12-14 (`windowframe.cpp`, `TabStrip.qml`), on a screen scaled to 150 %:
+   - the system title bar is gone, the strip is at the window's top with its own three buttons;
+   - maximised, the content is exactly the work area (3840x2100), and the button restores;
+   - the window keeps its place and size over two restarts (`WindowFrame.place`: Qt's own arithmetic still counts
+     the title bar that is gone, so placing through Qt would grow the window each run).
+
+   Checked by the user with the mouse, all passed: dragging by the strip, snapping, double-click to maximise,
+   resizing from the top edge and corners, the buttons' hover colours, full screen and back, the dark theme.
 3. **Open in new tab.** Middle-click, Ctrl+click and the right-click menu on cards and channel names. The new tab
    shows the card's title and thumbnail and loads when first shown. Check: each kind of card.
 4. **Reopen on start.** On closing, save each tab's "what to load" with its title and icon, and which tab was current.

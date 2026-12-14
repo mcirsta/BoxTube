@@ -5,6 +5,8 @@
 #include <QPointer>
 #include <QRunnable>
 #include <QThreadPool>
+#include <QPainter>
+#include <QRegularExpression>
 #include <QUrl>
 #include <QHash>
 #include <cstring>
@@ -402,6 +404,7 @@ struct Picture : std::enable_shared_from_this<Picture> {
   ThumbnailResponse* owner = nullptr;   // null once the response is destroyed
   bool sent = false;                    // finished emitted
   int width = 0;
+  int height = 0, radius = 0;           // with a height: cut to width x height, the corners' radius in thousandths of the width (RoundedImage.qml)
   void deliver(const QImage& image, const QString& error);
 };
 
@@ -409,9 +412,10 @@ struct Picture : std::enable_shared_from_this<Picture> {
 // thread decodes it. A picture scrolled out of view is cancelled.
 class ThumbnailResponse : public QQuickImageResponse {
  public:
-  ThumbnailResponse(const QString& url, QSize size) : m_p(std::make_shared<Picture>()) {
+  ThumbnailResponse(const QString& url, QSize size, int radius) : m_p(std::make_shared<Picture>()) {
     m_p->owner = this;
-    m_p->width = size.isValid() ? size.width() : 0;
+    m_p->width = size.width() > 0 ? size.width() : 0;
+    if (radius >= 0 && size.width() > 0 && size.height() > 0) { m_p->height = size.height(); m_p->radius = radius; }
     const QByteArray u = url.toUtf8();
     m_handle = bt_image_start(MpvItem::core(), u.constData(), m_p->width, &ThumbnailResponse::arrived, m_p.get());
     if (!m_handle) {
@@ -443,7 +447,24 @@ class ThumbnailResponse : public QQuickImageResponse {
       if (!err.isEmpty()) { p->deliver(QImage(), err); return; }
       QImage image = QImage::fromData(bytes);
       if (image.isNull()) { p->deliver(QImage(), QStringLiteral("picture could not be decoded")); return; }
-      if (p->width > 0 && p->width < image.width()) image = image.scaledToWidth(p->width, Qt::SmoothTransformation);
+      if (p->height > 0) {
+        // Filling width x height (cropped about the centre), with the corners cut here: the page then shows a plain
+        // image, where a mask and an effect for every picture cost about 30 MB a page.
+        const QSize box(p->width, p->height);
+        image = image.scaled(box, Qt::KeepAspectRatioByExpanding, Qt::SmoothTransformation);
+        QImage out(box, QImage::Format_ARGB32_Premultiplied);
+        out.fill(Qt::transparent);
+        QBrush brush(image);
+        brush.setTransform(QTransform::fromTranslate((box.width() - image.width()) / 2.0, (box.height() - image.height()) / 2.0));
+        QPainter painter(&out);
+        painter.setRenderHint(QPainter::Antialiasing);
+        painter.setPen(Qt::NoPen);
+        painter.setBrush(brush);
+        const qreal r = qMin(p->radius * box.width() / 1000.0, qMin(box.width(), box.height()) / 2.0);
+        painter.drawRoundedRect(QRectF(QPointF(0, 0), box), r, r);
+        painter.end();
+        image = out;
+      } else if (p->width > 0 && p->width < image.width()) image = image.scaledToWidth(p->width, Qt::SmoothTransformation);
       p->deliver(image, QString());
     });
   }
@@ -463,5 +484,10 @@ void Picture::deliver(const QImage& image, const QString& error) {
 }  // namespace
 
 QQuickImageResponse* ThumbnailProvider::requestImageResponse(const QString& id, const QSize& requestedSize) {
-  return new ThumbnailResponse(QUrl::fromPercentEncoding(id.toUtf8()), requestedSize);
+  // "r<radius>/<address>": cut to the requested size with rounded corners, the radius in thousandths of the width
+  // (Qt asks for the size in device pixels, so a radius in pixels would not match); "<address>": as it is, at most
+  // that wide
+  static const QRegularExpression rounded(QStringLiteral("^r(\\d+)/"));
+  const QRegularExpressionMatch m = rounded.match(id);
+  return new ThumbnailResponse(QUrl::fromPercentEncoding(id.mid(m.capturedLength()).toUtf8()), requestedSize, m.hasMatch() ? m.captured(1).toInt() : -1);
 }
