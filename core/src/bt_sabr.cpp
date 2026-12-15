@@ -295,6 +295,7 @@ Answer Session::request(long long t, Sink& sink) {
     return !failed;
   };
 
+  rq.stop = [&] { if (sink.stop()) { a.stopped = true; failed = true; } return a.stopped; };
   static thread_local Http http;
   if (http.getCaFile() != caFile_) http.setCaFile(caFile_);
   HttpResponse rs;

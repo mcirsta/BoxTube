@@ -589,6 +589,7 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
                   "origin: https://www.youtube.com", "referer: https://www.youtube.com/"};
     bool stop = false;
     rq.sink = [&](const unsigned char* p, size_t len) { n += (long long)len; if (cb(user, p, len)) { stop = true; return false; } return true; };
+    rq.stop = [&] { if (cb(user, nullptr, 0)) stop = true; return stop; };   // while nothing arrives: still wanted?
     HttpResponse rs;
     // Test hook: BT_TEST_POT_GATE=1 answers 403 to any request without a token, as YouTube would if it enforced one.
     const bool gate = getenv("BT_TEST_POT_GATE") && rq.url.find("&pot=") == std::string::npos;
@@ -597,6 +598,7 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
     if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
     const bool ok = gate ? (rs.status = 403, true) : http.perform(rq, rs);
     status = rs.status;
+    if (stop) break;   // the caller had enough: not an error, and nothing to try again
     if (!ok) { if (n == 0 && attempt < 2) { plat_sleep_ms(500); continue; } t_err = "media request: " + rs.err; break; }
     if (status == 403 && n == 0 && attempt < 5 && plat_now_ms() - v->resolvedAtMs < 12000) { c->log("media request refused " + std::to_string((int)(plat_now_ms() - v->resolvedAtMs)) + " ms after the player response; retrying"); plat_sleep_ms(1500); continue; }
     // Still refused after the early window: the one reason we know of is a missing PO token. Make one (mode 0), once.
@@ -718,6 +720,7 @@ static bool liveGet(bt_core* c, const std::string& url, const std::string& ua, s
   HttpRequest rq; rq.url = url; rq.timeoutSec = 30; rq.headers = {"user-agent: " + ua};
   body.clear(); err.clear(); status = 0;
   rq.sink = [&](const unsigned char* p, size_t n) { if (stop) return false; body.append((const char*)p, n); return true; };
+  rq.stop = [&] { return stop.load(); };
   static thread_local Http http;
   if (http.getCaFile() != c->http.getCaFile()) http.setCaFile(c->http.getCaFile());
   HttpResponse rs;
@@ -931,6 +934,7 @@ struct SabrFeed {
       const Track& T = F->t[sg.track];
       return T.open && sg.offset + sg.length >= T.pos - kBehind && sg.offset <= T.pos + T.limit;   // else not wanted: skipped
     }
+    bool stop() override { std::lock_guard<std::mutex> lk(F->m); return F->closing || F->abort; }
     bool data(const sabr::Segment& sg, long long at, const unsigned char* p, size_t n) override {
       std::lock_guard<std::mutex> lk(F->m);
       if (F->closing || F->abort) return false;

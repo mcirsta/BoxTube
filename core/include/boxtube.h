@@ -72,7 +72,8 @@ int bt_video_caption_count(const bt_video* v);
 const bt_caption* bt_video_caption(const bt_video* v, int index);
 int bt_caption_fetch(bt_core* c, const bt_video* v, int index, char** text, size_t* size);
 
-/* Fetch bytes [offset, offset+length) of a format. cb returns 0 to continue, non-zero to stop.
+/* Fetch bytes [offset, offset+length) of a format. cb returns 0 to continue, non-zero to stop; it is also called
+   with n = 0 a few times a second, also while nothing arrives, to ask whether to go on.
    A refusal (403) in the first seconds after bt_resolve is retried; see report/notes-player-slicing.md.
    Returns 0 on success; *got = bytes delivered, *http_status = last HTTP status. */
 typedef int (*bt_data_cb)(void* user, const unsigned char* data, size_t n);

@@ -9,6 +9,9 @@ struct HttpRequest {
   std::vector<std::string> headers;                                  // "name: value"
   std::function<bool(const unsigned char*, size_t)> sink;            // if set, the body goes here (return false to stop)
   long timeoutSec = 60;
+  // if set: asked a few times a second while the request runs, also while nothing arrives; true ends the request,
+  // as a sink's false does (a player closing, a seek elsewhere: a stalled request would hold them to its timeout)
+  std::function<bool()> stop;
 };
 struct HttpResponse {
   int status = 0;

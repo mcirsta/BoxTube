@@ -47,6 +47,7 @@ struct Sink {
   virtual ~Sink() = default;
   virtual bool begin(const Segment&) { return true; }                       // false: skip this segment's bytes
   virtual bool data(const Segment&, long long offset, const unsigned char*, size_t) = 0;   // false: stop the request
+  virtual bool stop() { return false; }                                     // asked while the request runs: true ends it
   virtual void end(const Segment&, bool complete) {}                        // complete: every byte it announced came
 };
 

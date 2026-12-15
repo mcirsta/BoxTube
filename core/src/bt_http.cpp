@@ -2,6 +2,7 @@
 #include <curl/curl.h>
 #include <cstdio>
 #include <cstring>
+#include <chrono>
 #ifdef _WIN32
 #include <windows.h>
 #include <wincrypt.h>
@@ -81,7 +82,17 @@ static const std::string& trustedRootsPem() {
 Http::Http() { globalInit(); curl = curl_easy_init(); }   // globalInit first: curl would otherwise start mbedTLS without its mutexes
 Http::~Http() { if (curl) curl_easy_cleanup((CURL*)curl); }
 
-struct Ctx { const HttpRequest* rq; HttpResponse* rs; CURL* h; };
+struct Ctx { const HttpRequest* rq; HttpResponse* rs; CURL* h; std::chrono::steady_clock::time_point asked{}; };
+// curl calls this often while data flows and about once a second while none does
+static int onProgress(void* u, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+  Ctx* c = (Ctx*)u;
+  const auto now = std::chrono::steady_clock::now();
+  if (now - c->asked < std::chrono::milliseconds(250)) return 0;
+  c->asked = now;
+  if (!c->rq->stop()) return 0;
+  c->rs->stoppedBySink = true;
+  return 1;
+}
 static size_t onBody(char* p, size_t sz, size_t n, void* u) {
   Ctx* c = (Ctx*)u; size_t len = sz * n;
   if (c->rq->sink) {
@@ -137,6 +148,11 @@ bool Http::perform(const HttpRequest& rq, HttpResponse& rs) {
   curl_easy_setopt(h, CURLOPT_WRITEDATA, &ctx);
   curl_easy_setopt(h, CURLOPT_HEADERFUNCTION, onHeader);
   curl_easy_setopt(h, CURLOPT_HEADERDATA, &ctx);
+  if (rq.stop) {
+    curl_easy_setopt(h, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(h, CURLOPT_XFERINFOFUNCTION, onProgress);
+    curl_easy_setopt(h, CURLOPT_XFERINFODATA, &ctx);
+  }
   if (!setTrust(h, caFile, rs.err)) return false;
   curl_slist* hl = nullptr;
   for (const std::string& x : rq.headers) hl = curl_slist_append(hl, x.c_str());
@@ -152,7 +168,7 @@ bool Http::perform(const HttpRequest& rq, HttpResponse& rs) {
   CURLcode rc = curl_easy_perform(h);
   curl_slist_free_all(hl);
   long code = 0; curl_easy_getinfo(h, CURLINFO_RESPONSE_CODE, &code); rs.status = (int)code;
-  if (rc != CURLE_OK && !(rc == CURLE_WRITE_ERROR && rs.stoppedBySink)) {
+  if (rc != CURLE_OK && !((rc == CURLE_WRITE_ERROR || rc == CURLE_ABORTED_BY_CALLBACK) && rs.stoppedBySink)) {
     rs.err = errbuf[0] ? errbuf : curl_easy_strerror(rc);
     return false;
   }
