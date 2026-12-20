@@ -8,6 +8,10 @@
 #include <QQuickWindow>
 #include <QSettings>
 #include <QStandardPaths>
+#ifdef Q_OS_WIN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #include <clocale>
 #include "boxtube.h"
 #include "videolist.h"
@@ -17,7 +21,8 @@ extern bt_core* g_btCore;
 static void coreLog(void*, const char* line) { qInfo("core: %s", line); }
 
 // The core reads its scripts from <root>/harness/js and <root>/core/js. Development layout: the executable sits
-// somewhere below the source tree; its data then goes to <root>/build/btdata.
+// somewhere below the source tree; its data then goes to <root>/build/btdata. Installed (packaging/windows): the
+// scripts sit beside the executable, and the data goes to the user's own folder (%LOCALAPPDATA%\BoxTube).
 static QString findRoot() {
   QDir d(QCoreApplication::applicationDirPath());
   for (int i = 0; i < 8; i++) {
@@ -31,6 +36,9 @@ int main(int argc, char* argv[]) {
   // The pages draw their own controls; the native Windows style would ignore that.
   if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
   QGuiApplication app(argc, argv);
+#ifdef Q_OS_WIN
+  CreateMutexW(nullptr, FALSE, L"BoxTube.running");   // the installer and uninstaller wait while it exists (boxtube.iss)
+#endif
   QGuiApplication::setApplicationName("BoxTube");
   QGuiApplication::setDesktopFileName("boxtube");   // Linux: matches boxtube.desktop, so the dock shows its icon
   QIcon icon;   // title bar, taskbar and Alt+Tab; each takes the size it needs
@@ -41,7 +49,10 @@ int main(int argc, char* argv[]) {
   const QString root = findRoot();
   if (root.isEmpty()) qFatal("cannot find the BoxTube scripts (core/js) above %s", qPrintable(QCoreApplication::applicationDirPath()));
   // Session, account and caches; BOXTUBE_DATA points elsewhere (a second, logged-out profile for testing).
-  const QString data = qEnvironmentVariableIsEmpty("BOXTUBE_DATA") ? root + "/build/btdata" : qEnvironmentVariable("BOXTUBE_DATA");
+  const bool installed = QDir(root) == QDir(QCoreApplication::applicationDirPath());
+  const QString data = !qEnvironmentVariableIsEmpty("BOXTUBE_DATA") ? qEnvironmentVariable("BOXTUBE_DATA")
+                     : installed ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/BoxTube" : root + "/build/btdata";
+  QDir().mkpath(data);
   // Settings kept between runs (appearance, window, player) go to <data>/BoxTube/BoxTube.ini, with the profile.
   QGuiApplication::setOrganizationName("BoxTube");
   QSettings::setDefaultFormat(QSettings::IniFormat);

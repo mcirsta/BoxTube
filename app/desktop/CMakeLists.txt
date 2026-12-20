@@ -1,6 +1,6 @@
 # BoxTube desktop (Qt 6 Quick + libmpv over the core). Windows x64 for now.
 cmake_minimum_required(VERSION 3.21)
-project(boxtube_desktop LANGUAGES CXX)
+project(boxtube_desktop VERSION 0.1.0 LANGUAGES CXX)   # the version the installer carries (scripts/package-windows.ps1)
 if(WIN32)
   enable_language(RC)   # boxtube.rc: the program icon
 endif()

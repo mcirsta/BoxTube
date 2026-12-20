@@ -7,3 +7,4 @@ harness/ref/node_modules/
 third_party/
 fixtures/
 logs/
+dist/
