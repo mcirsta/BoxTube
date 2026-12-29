@@ -98,7 +98,8 @@ QSGNode* PlayerItem::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) { retur
 
 void PlayerItem::releaseResources() {}
 
-bool PlayerItem::hdrPossible() const { return macShowsHdr(window()) && macDecodesHdr(); }
+bool PlayerItem::hdrPossible() const { return m_caps.vp9TenBitHardware || m_caps.av1Hardware; }
+double PlayerItem::screenHeadroom() const { return macHeadroom(window()); }
 
 void PlayerItem::openStreams(std::shared_ptr<Playing> p, double start, bool same) {
   NativePlayer& player = m_b->player;

@@ -42,7 +42,7 @@ DecodeCaps probeDecodeCaps(int screenPixelHeight) {
   }
 #endif
 #ifdef __APPLE__
-  c.av1Hardware = macDecodesAv1(); c.vp9Hardware = macDecodesVp9();
+  c.av1Hardware = macDecodesAv1(); c.vp9Hardware = macDecodesVp9(); c.vp9TenBitHardware = macDecodesVp9TenBit(); c.tenBit = true;
 #endif
   return c;
 }
@@ -54,15 +54,16 @@ static bool isHdr(const bt_format* f) { return f->quality && strstr(f->quality, 
 // Codec preference for a video format; 0 when this machine should not play it.
 static int videoPref(const bt_format* f, const DecodeCaps& caps, bool& hardware, bool& hdr) {
   hardware = hdr = false;
-  if (f->content_length <= 0 || strchr(f->codecs, ',') || f->height > caps.maxHeight) return 0;
+  if (f->content_length <= 0 || strchr(f->codecs, ',')) return 0;
+  const bool ten = caps.hdr || caps.tenBit;
   if (starts(f->codecs, "av01")) {   // av01.<profile>.<level><tier>.<bit depth>: profile 0, 8-bit
     const char* d = strrchr(f->codecs, '.');
-    if (caps.hdr && (caps.av1Hardware || caps.av1Software) && starts(f->codecs, "av01.0.") && isHdr(f)) { hdr = true; hardware = caps.av1Hardware; return hardware ? 8 : 1; }
+    if (ten && (caps.av1Hardware || caps.av1Software) && starts(f->codecs, "av01.0.") && isHdr(f)) { hdr = true; hardware = caps.av1Hardware; return hardware ? 8 : 1; }
     if (!starts(f->codecs, "av01.0.") || !d || atoi(d + 1) != 8) return 0;
     if (caps.av1Hardware) { hardware = true; return 6; }
     return caps.av1Software ? 3 : 0;
   }
-  if (caps.hdr && (!strcmp(f->codecs, "vp9.2") || starts(f->codecs, "vp09.02.")) && isHdr(f)) { hardware = hdr = true; return 7; }   // profile 2 (10-bit)
+  if (ten && (!strcmp(f->codecs, "vp9.2") || starts(f->codecs, "vp09.02.")) && isHdr(f)) { hdr = true; hardware = caps.vp9TenBitHardware; return hardware ? 7 : 1; }   // profile 2 (10-bit)
   if (!strcmp(f->codecs, "vp9") || starts(f->codecs, "vp09.00.")) {   // profile 0 (8-bit)
     if (caps.vp9Hardware) { hardware = true; return 5; }
     return 2;
@@ -84,7 +85,7 @@ int buildLadder(const bt_video* v, const DecodeCaps& caps, Rung* out, int max) {
     int k = 0;
     while (k < n && out[k].height != f->height) k++;
     if (k < n) {
-      if (hdr != out[k].hdr ? hdr : f->fps > out[k].fps || (f->fps == out[k].fps && pref > prefs[k])) { out[k] = r; prefs[k] = pref; }
+      if (hdr != out[k].hdr ? hdr == caps.hdr : f->fps > out[k].fps || (f->fps == out[k].fps && pref > prefs[k])) { out[k] = r; prefs[k] = pref; }
       continue;
     }
     if (n == max || n == 64) continue;
@@ -94,6 +95,14 @@ int buildLadder(const bt_video* v, const DecodeCaps& caps, Rung* out, int max) {
     for (int b = a; b > 0 && out[b].height < out[b - 1].height; b--) { Rung t = out[b]; out[b] = out[b - 1]; out[b - 1] = t; int p = prefs[b]; prefs[b] = prefs[b - 1]; prefs[b - 1] = p; }
   return n;
 }
+
+int autoTop(const Rung* r, int n, int screenRows) {
+  int top = 0;
+  for (int i = 0; i < n; i++) if (r[i].height <= screenRows * 1.02 && (r[i].width < r[i].height ? r[i].width : r[i].height) < 4320) top = i;   // (2%: a Short's 1920 rows on a screen of 1912)
+  return top;
+}
+
+bool beyond4K(const Rung& r) { return (r.width > 0 && r.width < r.height ? r.width : r.height) > 2160; }
 
 int chooseAudio(const bt_video* v, const char* audioLanguage) {
   int audioIndex = -1;

@@ -150,6 +150,7 @@ void PlayerItem::stopStreams() { const char* cmd[] = {"stop", nullptr}; mpv_comm
 void PlayerItem::measure() {}   // mpv reports as it plays (events)
 
 bool PlayerItem::hdrPossible() const { return false; }   // the picture goes through an 8-bit texture
+double PlayerItem::screenHeadroom() const { return 1; }
 
 void PlayerItem::removeSubtitle() {
   setString(m_b->mpv, "sid", "no");

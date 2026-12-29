@@ -62,7 +62,8 @@ class PlayerItem : public QQuickItem {
   Q_PROPERTY(QString subtitleLanguage READ subtitleLanguage WRITE setSubtitleLanguage NOTIFY tracksChanged)
   Q_PROPERTY(bool subtitlesWanted READ subtitlesWanted WRITE setSubtitlesWanted NOTIFY tracksChanged)
   // HDR versions of videos that have them, when wanted and possible (hdrPossible); off, or not possible: the usual ones.
-  // On unless turned off; the setting "player/hdr", for every tab and Shorts, read again when a video starts.
+  // Until chosen, on where the screen can go brighter than white (else the system fits the brightness to the screen);
+  // the setting "player/hdr", for every tab and Shorts, read again when a video starts.
   Q_PROPERTY(bool hdr READ hdr WRITE setHdr NOTIFY tracksChanged)
  public:
   explicit PlayerItem(QQuickItem* parent = nullptr);
@@ -102,9 +103,9 @@ class PlayerItem : public QQuickItem {
   void setSubtitleLanguage(const QString& l) { if (l != m_subLang) { m_subLang = l; emit tracksChanged(); } }
   bool subtitlesWanted() const { return m_subOn; }
   void setSubtitlesWanted(bool on) { if (on != m_subOn) { m_subOn = on; emit tracksChanged(); } }
-  bool hdr() const { return m_wantHdr; }
+  bool hdr() const { return m_wantHdr < 0 ? screenGlows() : m_wantHdr > 0; }
   void setHdr(bool on);
-  Q_INVOKABLE bool hdrPossible() const;   // on macOS, on the screen the window is on now
+  Q_INVOKABLE bool hdrPossible() const;   // this machine decodes HDR formats in hardware, for whatever screen
   Q_INVOKABLE void frameStep(int direction);   // one frame on (1) or back (-1); pauses
   Q_INVOKABLE void setQuality(int index);
   Q_INVOKABLE void setAudioTrack(int index);
@@ -207,9 +208,16 @@ class PlayerItem : public QQuickItem {
   double m_duration = 0, m_position = 0, m_volume = 100;
   bool m_muted = false;
   struct Report { std::shared_ptr<Playing> p; bool started = false; double from = 0, last = 0; qint64 sentMs = 0; } m_report;
-  std::vector<std::pair<int, QString>> m_qualities;     // height, label
-  bool m_wantHdr = true;                                 // the setting "player/hdr"
-  int m_wantHeight = 0;                                  // 0: Auto (Abr)
+  struct Quality { int height; QString label; bool once; };   // once: above 4K, for the video it was chosen on
+  std::vector<Quality> m_qualities;
+  int m_wantHdr = -1;                                    // the setting "player/hdr"; -1: not chosen
+  int m_wantHeight = 0;                                  // 0: Auto (Abr); kept for later videos
+  int m_onceHeight = 0;                                  // above 4K, chosen for this video: goes before m_wantHeight
+  int chosenHeight() const { return m_onceHeight ? m_onceHeight : m_wantHeight; }
+  double screenHeadroom() const;                         // the player's part: how much brighter than white the window's screen goes
+  bool screenGlows() const;
+  int screenRows() const;                                // the window's screen, in pixels
+  void logOffer(const Playing& p) const;
   bool m_wantAudioOnly = false;                          // Audio only, chosen for this video (each video starts with video)
   std::vector<std::pair<QString, QString>> m_audio;     // language, name
   int m_audioIndex = -1;

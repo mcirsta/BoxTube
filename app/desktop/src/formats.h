@@ -7,8 +7,10 @@ struct DecodeCaps {
   bool av1Hardware = false;
   bool vp9Hardware = false;
   bool av1Software = true;    // dav1d is always there (in libmpv; on macOS its own)
-  bool hdr = false;           // HDR formats too (PlayerItem::setHdr); only where the hardware decodes 10-bit VP9
-  int maxHeight = 1080;       // screen height in pixels, at least 720: nothing taller is offered
+  bool tenBit = false;        // the player shows 10-bit pictures: HDR formats can be played, if need be in software
+  bool vp9TenBitHardware = false;
+  bool hdr = false;           // HDR formats go before the others (PlayerItem::hdr)
+  int maxHeight = 1080;       // screen height in pixels, at least 720: live broadcasts come no taller, nor does Auto go higher (autoTop)
 };
 
 DecodeCaps probeDecodeCaps(int screenPixelHeight);
@@ -23,8 +25,14 @@ struct Rung {
   bool hdr = false;
 };
 // The video's qualities, lowest first. Per height: the highest frame rate, then hardware decoding (AV1, VP9, H.264),
-// then AV1 in software, then VP9 in software. 8-bit only; with caps.hdr an HDR format goes before all others of its height.
+// then AV1 in software, then VP9 in software. With caps.hdr an HDR format goes before all others of its height; else
+// (caps.tenBit) it is taken only for a height that comes in no other way, as 8K often does. Taller than the screen, or
+// too much for this machine, is offered as well: for whoever chooses it.
 int buildLadder(const bt_video* v, const DecodeCaps& caps, Rung* out, int max);
+// The highest quality Auto may pick on a screen of so many rows: none taller than it, and never 8K. At least 0 (n > 0).
+int autoTop(const Rung* r, int n, int screenRows);
+// Above 4K: chosen for one video, not kept for those after it.
+bool beyond4K(const Rung& r);
 // The audio stream: Opus, else AAC-LC, stereo, highest bitrate; of the track in that language ("" for the original,
 // else YouTube's default). -1 if none.
 int chooseAudio(const bt_video* v, const char* audioLanguage = "");

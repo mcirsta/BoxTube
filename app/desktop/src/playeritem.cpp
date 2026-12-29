@@ -39,6 +39,11 @@ bool parseLink(const QString& text, QString& id, double& start) {
   return true;
 }
 
+int hdrSetting() { const QVariant v = QSettings().value("player/hdr"); return v.isValid() ? int(v.toBool()) : -1; }
+
+// Test hook: BOXTUBE_TEST_SCREEN=1912x1.0 takes the screen as that tall (pixels) and that bright (1: no more than white).
+double testScreen(int part, double real) { static const QByteArray s = qgetenv("BOXTUBE_TEST_SCREEN"); return s.isEmpty() ? real : s.split('x').value(part).toDouble(); }
+
 }  // namespace
 
 // The part of the constructor every system shares; the constructor itself is the player's (playeritem_mpv.cpp, playeritem_mac.cpp).
@@ -49,8 +54,8 @@ void PlayerItem::init() {
     return probeDecodeCaps(sc ? int(sc->size().height() * sc->devicePixelRatio()) : 1080);
   }();
   m_caps = caps;
-  m_wantHdr = QSettings().value("player/hdr", true).toBool();
-  qInfo("hardware decoders: AV1 %s, VP9 %s; video up to %dp", m_caps.av1Hardware ? "yes" : "no", m_caps.vp9Hardware ? "yes" : "no", m_caps.maxHeight);
+  m_wantHdr = hdrSetting();
+  qInfo("hardware decoders: AV1 %s, VP9 %s, 10-bit VP9 %s", m_caps.av1Hardware ? "yes" : "no", m_caps.vp9Hardware ? "yes" : "no", m_caps.vp9TenBitHardware ? "yes" : "no");
   m_net = std::make_shared<NetStats>();
   connect(&m_abrTimer, &QTimer::timeout, this, &PlayerItem::onAbrTick);
   m_abrTimer.start(1000);
@@ -93,11 +98,12 @@ void PlayerItem::load(const QString& id, double start) {
       auto p = std::make_shared<Playing>();
       p->own.reset(v, bt_video_free); p->video = v;
       p->live = !strcmp(bt_video_field(v, "live"), "1") && *bt_video_field(v, "hls");
+      self->m_onceHeight = 0;
       self->m_audioLang.clear();   // each video starts in its original language
       // and with its video, unless the setting "playback/audioOnly" (AudioOnlyChoice.qml) says audio only
       const bool audioOnly = QSettings().value("playback/audioOnly", false).toBool();
       if (!p->live) {
-        self->m_wantHdr = QSettings().value("player/hdr", true).toBool();
+        self->m_wantHdr = hdrSetting();
         p->ladder = self->ladder(v);
         p->audioIndex = chooseAudio(v, "");
         p->audioOnly = audioOnly && p->audioIndex >= 0;
@@ -189,8 +195,9 @@ void PlayerItem::play(std::shared_ptr<Playing> p, double start, bool same) {
   if (!p->live && p->rung >= 0) {
     const double dpr = window() ? window()->effectiveDevicePixelRatio() : 1;
     const int cap = capRung(*p);
-    qInfo("quality: playing %s %s (%s); player %.0fx%.0f px, fills at %s; network %.1f Mbps", p->ladder[p->rung].label,
-          bt_video_format(p->video, p->videoIndex)->codecs, p->ladder[p->rung].hardware ? "hardware" : "software",
+    if (!same) logOffer(*p);
+    qInfo("quality: playing %s %s (%s), %s; player %.0fx%.0f px, fills at %s; network %.1f Mbps", p->ladder[p->rung].label,
+          bt_video_format(p->video, p->videoIndex)->codecs, p->ladder[p->rung].hardware ? "hardware" : "software", chosenHeight() ? "chosen" : "Auto",
           width() * dpr, height() * dpr, cap >= 0 ? p->ladder[cap].label : "-", m_abr.estimate() / 1e6);
   }
   if (!p->live) {   // the setting "playback/sabr" (StreamingChoices.qml) forces SABR, for testing it
@@ -288,7 +295,7 @@ void PlayerItem::readTracks() {
   { std::lock_guard<std::mutex> lk(m_lock); p = m_current; }
   m_qualities.clear(); m_audio.clear(); m_audioIndex = -1; m_subNames.clear(); m_playingQuality.clear();
   if (p && !p->live) {
-    for (int i = int(p->ladder.size()) - 1; i >= 0; i--) m_qualities.push_back({p->ladder[i].height, QString::fromUtf8(p->ladder[i].label)});
+    for (int i = int(p->ladder.size()) - 1; i >= 0; i--) m_qualities.push_back({p->ladder[i].height, QString::fromUtf8(p->ladder[i].label), beyond4K(p->ladder[i])});
     if (const bt_format* vf = bt_video_format(p->video, p->videoIndex)) m_playingQuality = QString::fromUtf8(vf->quality);
     const bt_format* af = bt_video_format(p->video, p->audioIndex);
     for (int i = 0; i < bt_video_format_count(p->video); i++) {
@@ -310,25 +317,41 @@ void PlayerItem::readTracks() {
 QStringList PlayerItem::qualities() const {
   if (m_qualities.empty()) return {};
   QStringList l{tr("Auto"), tr("Audio only")};   // Audio only second: the list scrolls after a few heights
-  for (auto& q : m_qualities) l << q.second;
+  for (auto& q : m_qualities) l << q.label;
   return l;
 }
 int PlayerItem::quality() const {
   if (m_wantAudioOnly) return 1;
-  if (!m_wantHeight) return 0;
-  for (size_t i = 0; i < m_qualities.size(); i++) if (m_qualities[i].first <= m_wantHeight) return int(i) + 2;
+  if (!chosenHeight()) return 0;
+  for (size_t i = 0; i < m_qualities.size(); i++) if (m_qualities[i].height <= chosenHeight() && (m_onceHeight || !m_qualities[i].once)) return int(i) + 2;
   return 0;
 }
 
 std::vector<Rung> PlayerItem::ladder(const bt_video* v) const {
   DecodeCaps caps = m_caps;
-  caps.hdr = m_wantHdr && hdrPossible();
+  caps.hdr = hdrPossible() && hdr();
   Rung r[32];
   return {r, r + buildLadder(v, caps, r, 32)};
 }
 
+bool PlayerItem::screenGlows() const { return testScreen(1, screenHeadroom()) > 1; }
+int PlayerItem::screenRows() const {
+  const QScreen* s = window() ? window()->screen() : nullptr;
+  return std::max(720, int(testScreen(0, s ? s->size().height() * s->devicePixelRatio() : m_caps.maxHeight)));
+}
+
+// For the log: what can be chosen for this video and why.
+void PlayerItem::logOffer(const Playing& p) const {
+  QByteArray l;
+  for (auto r = p.ladder.rbegin(); r != p.ladder.rend(); ++r) l += (l.isEmpty() ? "" : ", ") + QByteArray(r->label) + " " + QByteArray(bt_video_format(p.video, r->index)->codecs).split('.').value(0) + (r->hardware ? "" : " in software");
+  const QScreen* s = window() ? window()->screen() : nullptr;
+  qInfo("screen: %s, %d rows, %.1f times white; HDR %s, %s; Auto up to %s", s ? qPrintable(s->name()) : "?", screenRows(), testScreen(1, screenHeadroom()),
+        !hdrPossible() ? "not possible here" : hdr() ? "on" : "off", m_wantHdr < 0 ? "as the screen is" : "as chosen", p.ladder.empty() ? "-" : p.ladder[autoTop(p.ladder.data(), int(p.ladder.size()), screenRows())].label);
+  qInfo("qualities: %s", l.constData());
+}
+
 void PlayerItem::setHdr(bool on) {
-  if (on == m_wantHdr) return;
+  if (on == hdr()) return;
   m_wantHdr = on;
   QSettings().setValue("player/hdr", on);
   bool playing;
@@ -347,7 +370,7 @@ void PlayerItem::reselect() {
   p->audioOnly = m_wantAudioOnly && p->audioIndex >= 0;
   if (!p->audioOnly) {
     // Auto: from the quality playing, Abr goes on from there (from audio only: as when a video starts)
-    p->rung = m_wantHeight || cur->rung < 0 ? pickRung(*p) : -1;
+    p->rung = chosenHeight() || cur->rung < 0 || cur->rung > autoTop(cur->ladder.data(), int(cur->ladder.size()), screenRows()) ? pickRung(*p) : -1;
     for (int i = 0; p->rung < 0 && i < int(p->ladder.size()); i++) if (p->ladder[i].height == cur->ladder[cur->rung].height) p->rung = i;
     if (p->rung < 0) return;
     p->videoIndex = p->ladder[p->rung].index;
@@ -374,20 +397,22 @@ int PlayerItem::capRung(const Playing& p) const {
   // Test hook: BOXTUBE_TEST_PLAYER=3840x2160 takes the player as that size (a large player without going fullscreen).
   static const QByteArray fake = qgetenv("BOXTUBE_TEST_PLAYER");
   if (!fake.isEmpty()) { pw = fake.split('x').value(0).toDouble(); ph = fake.split('x').value(1).toDouble(); }
-  if (n == 0 || pw < 1 || ph < 1) return n - 1;
-  for (int i = 0; i < n; i++) {   // the picture at least as large as the player (2% for rounding): never enlarged
+  if (n == 0) return -1;
+  const int top = autoTop(p.ladder.data(), n, screenRows());
+  if (pw < 1 || ph < 1) return top;
+  for (int i = 0; i < top; i++) {   // the picture at least as large as the player (2% for rounding): never enlarged
     const Rung& r = p.ladder[i];
     if (r.width > 0 && r.height > 0 && std::min(pw / r.width, ph / r.height) <= 1.02) return i;
   }
-  return n - 1;
+  return top;
 }
 
 int PlayerItem::pickRung(const Playing& p) const {
   const int n = int(p.ladder.size());
   if (!n) return -1;
-  if (m_wantHeight) {   // chosen in the menu: that height, else the nearest below
+  if (const int want = chosenHeight()) {   // chosen in the menu: that height, else the nearest below
     int k = 0;
-    for (int i = 0; i < n; i++) if (p.ladder[i].height <= m_wantHeight) k = i;
+    for (int i = 0; i < n; i++) if (p.ladder[i].height <= want && (m_onceHeight || !beyond4K(p.ladder[i]))) k = i;
     return k;
   }
   return m_abr.initial(p.ladder.data(), n, capRung(p), double(QDateTime::currentMSecsSinceEpoch()));
@@ -410,7 +435,7 @@ void PlayerItem::onAbrTick() {
   m_lastPos = m_position;
   s.frames = m_framesDue;
   m_net->totals(s.netBytes, s.netMs);
-  const bool autoQuality = m_wantHeight == 0;   // (audio only has no rung: not here)
+  const bool autoQuality = chosenHeight() == 0;   // (audio only has no rung: not here)
   s.playing = autoQuality && m_fileLoaded && !m_paused && !m_eof;   // chosen in the menu: measure only
   static const bool logAbr = qEnvironmentVariableIsSet("BOXTUBE_ABR_LOG");   // each second's measurements, for tuning
   if (logAbr) {
@@ -430,7 +455,12 @@ void PlayerItem::onAbrTick() {
 void PlayerItem::setQuality(int index) {
   if (index < 0 || index > int(m_qualities.size()) + 1) return;
   m_wantAudioOnly = index == 1;   // for this video; the quality kept for the next videos stays
-  if (!m_wantAudioOnly) m_wantHeight = index == 0 ? 0 : m_qualities[index - 2].first;
+  if (!m_wantAudioOnly) {
+    m_onceHeight = 0;
+    if (index == 0) m_wantHeight = 0;
+    else if (const Quality& q = m_qualities[index - 2]; q.once) m_onceHeight = q.height;
+    else m_wantHeight = q.height;
+  }
   reselect();
   emit tracksChanged();
 }

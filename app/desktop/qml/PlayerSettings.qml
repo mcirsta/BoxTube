@@ -10,7 +10,7 @@ Popup {
     property string page: ""   // "" the list, else "quality" | "audio" | "subtitles" | "speed"
     property bool details: false   // show the formats playing (resolution, codecs) in the control bar
     property bool hdrPossible: false
-    onAboutToShow: hdrPossible = player.hdrPossible()   // the window may be on another screen now
+    onAboutToShow: hdrPossible = player.hdrPossible()
     readonly property var speeds: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     function speedLabel(s) { return s === 1 ? qsTr("Normal") : String(s) }
 

@@ -10,10 +10,10 @@ bool macDecodesVp9() {
   VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9);
   return VTIsHardwareDecodeSupported(kCMVideoCodecType_VP9);
 }
-bool macDecodesHdr() { static const bool yes = nativeDecodesHdr(); return yes; }
-bool macShowsHdr(QWindow* w) {
+bool macDecodesVp9TenBit() { static const bool yes = nativeDecodesHdr(); return yes; }
+double macHeadroom(QWindow* w) {
   NSScreen* s = w && w->handle() ? ((__bridge NSView*)(void*)w->winId()).window.screen : nil;
-  return (s ? s : NSScreen.mainScreen).maximumPotentialExtendedDynamicRangeColorComponentValue > 1;
+  return (s ? s : NSScreen.mainScreen).maximumPotentialExtendedDynamicRangeColorComponentValue;
 }
 bool macDecodesAv1() { return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1); }
 
@@ -21,7 +21,7 @@ bool macDecodesAv1() { return VTIsHardwareDecodeSupported(kCMVideoCodecType_AV1)
 static NSString* symbolFor(const QString& code) {
   static const QHash<QString, const char*> names = {
     {"e700", "line.3.horizontal"}, {"e706", "sun.max"}, {"e708", "moon"}, {"e70d", "chevron.down"}, {"e70e", "chevron.up"},
-    {"e710", "plus"}, {"e711", "xmark"}, {"e713", "gearshape"}, {"e714", "video"}, {"e721", "magnifyingglass"},
+    {"e710", "plus"}, {"e711", "xmark"}, {"e713", "gearshape"}, {"e9d9", "doc.text"}, {"e714", "video"}, {"e721", "magnifyingglass"},
     {"e72b", "arrow.left"}, {"e72d", "square.and.arrow.up"}, {"e73e", "checkmark"}, {"e73f", "arrow.down.right.and.arrow.up.left"},
     {"e740", "arrow.up.left.and.arrow.down.right"}, {"e74f", "speaker.slash"}, {"e768", "play.fill"}, {"e769", "pause.fill"},
     {"e76c", "chevron.right"}, {"e774", "globe"}, {"e77b", "person"}, {"e790", "paintpalette"}, {"e7e8", "power"},
