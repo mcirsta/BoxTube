@@ -12,6 +12,7 @@
 #include <cerrno>
 #include <chrono>
 #include <csignal>
+#include <dlfcn.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -78,21 +79,42 @@ std::string findBrowser(std::string& name) {
   return "";
 }
 
+// macOS holds a program responsible for what the programs it starts do: the browser changing its own files (its updates)
+// was then reported as BoxTube changing another app, and blocked. This makes the browser responsible for itself, as when
+// it is opened from the Dock. Not in Apple's headers (browsers and debuggers use it too), so it is looked up. If it
+// is missing, or the browser does not come up this way, it is started the plain way: better with macOS's warning than
+// not at all (g_plain, until BoxTube is closed).
+bool g_plain = false, g_alone = false;   // under chrome_signin's lock; g_alone: the last start was this way
+bool standAlone(posix_spawnattr_t* at) {
+  using Fn = int (*)(posix_spawnattr_t*, int);
+  static const Fn disclaim = (Fn)dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
+  return disclaim && disclaim(at, 1) == 0;
+}
+
 // Starts a program; toChild and fromChild, if given, become its file descriptors 3 and 4. Nothing else of ours is inherited.
 pid_t start(const std::vector<std::string>& args, int toChild = -1, int fromChild = -1) {
   std::vector<char*> argv;
   for (const std::string& a : args) argv.push_back(const_cast<char*>(a.c_str()));
   argv.push_back(nullptr);
-  posix_spawn_file_actions_t fa; posix_spawnattr_t at;
-  posix_spawn_file_actions_init(&fa); posix_spawnattr_init(&at);
-  posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+  posix_spawn_file_actions_t fa;
+  posix_spawn_file_actions_init(&fa);
   posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
   posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
   posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
   if (toChild >= 0) { posix_spawn_file_actions_adddup2(&fa, toChild, 3); posix_spawn_file_actions_adddup2(&fa, fromChild, 4); }
   pid_t pid = 0;
-  const int rc = posix_spawn(&pid, argv[0], &fa, &at, argv.data(), environ);
-  posix_spawn_file_actions_destroy(&fa); posix_spawnattr_destroy(&at);
+  int rc = 0;
+  for (;;) {
+    posix_spawnattr_t at;
+    posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT);
+    g_alone = !g_plain && standAlone(&at);
+    rc = posix_spawn(&pid, argv[0], &fa, &at, argv.data(), environ);
+    posix_spawnattr_destroy(&at);
+    if (rc == 0 || !g_alone) break;
+    g_plain = true;
+  }
+  posix_spawn_file_actions_destroy(&fa);
   return rc == 0 ? pid : 0;
 }
 bool ended(pid_t pid) { int st; const pid_t r = waitpid(pid, &st, WNOHANG); return r == pid || (r < 0 && errno == ECHILD); }
@@ -241,9 +263,23 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
   if (progress) progress(name + " is open: sign in to your Google account there (the window closes by itself afterwards, or close it)");
   const auto until = Clock::now() + std::chrono::minutes(20);
   bool shown = false, over = false;
+  // Not up when started as its own app (it ended, or there is no window for a while): once more, the plain way.
+  auto opened = Clock::now();
+  auto plainly = [&] {
+    g_plain = true;
+    if (progress) progress(name + " did not come up as its own app; starting it the plain way");
+    std::filesystem::remove_all(profile, ec); std::filesystem::create_directories(profile, ec); chmod(profile.c_str(), 0700);
+    opened = Clock::now();
+    pid = start(args);
+  };
   Clock::time_point seen{}, nextLook{};   // when the finished sign-in was seen in the cookie file
   for (int none = 0; !over && !stopped() && Clock::now() < until; pauseMs(300)) {
-    if (ended(pid)) { over = true; pid = 0; break; }
+    if (!shown && g_alone && Clock::now() > opened + std::chrono::seconds(20) && windowsOf(pid) == 0) { stop(pid); plainly(); }
+    else if (ended(pid)) {
+      if (shown || !g_alone) { over = true; pid = 0; break; }
+      plainly();
+    }
+    if (!pid) { removeProfile(); err = "could not start " + name; return false; }
     const auto now = Clock::now();
     if (g_readUpTo >= me) { over = true; break; }
     if (seen == Clock::time_point{} && now >= nextLook) {
@@ -260,28 +296,33 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
   if (!over) { removeProfile(); err = "the sign-in window was still open after 20 minutes"; return false; }
 
   // 2. The same profile headless, commands on its fd 3, answers on its fd 4.
-  int in[2] = {-1, -1}, out[2] = {-1, -1};
-  if (!makePipe(in) || !makePipe(out)) { for (int f : {in[0], in[1], out[0], out[1]}) if (f >= 0) ::close(f); removeProfile(); err = "no pipe for the browser"; return false; }
-  fcntl(in[1], F_SETNOSIGPIPE, 1);
   args = common;
   args.insert(args.end(), {"--headless", "--remote-debugging-pipe", "about:blank"});
-  pid = start(args, in[0], out[1]);
-  ::close(in[0]); ::close(out[1]);
   std::string version;
-  if (pid) {
-    Devtools dt; dt.to = in[1]; dt.from = out[0];
-    version = dt.call("Browser.getVersion", 30000);
-    if (!version.empty()) {
-      const size_t ua = version.find("\"userAgent\":\"");
-      if (ua != std::string::npos) userAgent = version.substr(ua + 13, version.find('"', ua + 13) - ua - 13);
-      const size_t h = userAgent.find("HeadlessChrome/");   // the windowed browser's own name
-      if (h != std::string::npos) userAgent.erase(h, 8);
-      cookiesJson = dt.call("Storage.getCookies", 10000);
-      dt.call("Browser.close", 5000);
+  for (;;) {
+    int in[2] = {-1, -1}, out[2] = {-1, -1};
+    if (!makePipe(in) || !makePipe(out)) { for (int f : {in[0], in[1], out[0], out[1]}) if (f >= 0) ::close(f); removeProfile(); err = "no pipe for the browser"; return false; }
+    fcntl(in[1], F_SETNOSIGPIPE, 1);
+    pid = start(args, in[0], out[1]);
+    ::close(in[0]); ::close(out[1]);
+    if (pid) {
+      Devtools dt; dt.to = in[1]; dt.from = out[0];
+      version = dt.call("Browser.getVersion", g_alone ? 15000 : 30000);
+      if (!version.empty()) {
+        const size_t ua = version.find("\"userAgent\":\"");
+        if (ua != std::string::npos) userAgent = version.substr(ua + 13, version.find('"', ua + 13) - ua - 13);
+        const size_t h = userAgent.find("HeadlessChrome/");   // the windowed browser's own name
+        if (h != std::string::npos) userAgent.erase(h, 8);
+        cookiesJson = dt.call("Storage.getCookies", 10000);
+        dt.call("Browser.close", 5000);
+      }
+      if (!waitEnd(pid, version.empty() ? 0 : 10000)) stop(pid);
     }
-    if (!waitEnd(pid, version.empty() ? 0 : 10000)) stop(pid);
+    ::close(in[1]); ::close(out[0]);
+    if (!version.empty() || !g_alone || stopped()) break;
+    g_plain = true;   // no answer when started as its own app: the plain way
+    if (progress) progress(name + " did not answer as its own app; starting it the plain way");
   }
-  ::close(in[1]); ::close(out[0]);
   removeProfile();
   if (!pid) { err = "could not start " + name + " to read the session"; return false; }
   if (version.empty()) { err = name + " did not answer on its DevTools pipe"; return false; }
