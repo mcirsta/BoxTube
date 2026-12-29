@@ -1,9 +1,12 @@
 #include "videodecoder.h"
+#include "decoderfreeze.h"
 #include "vp9feed.h"
 #import <Foundation/Foundation.h>
 #import <VideoToolbox/VideoToolbox.h>
 #include <dav1d/dav1d.h>
+#include <sys/sysctl.h>
 #include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <map>
 #include <thread>
@@ -13,6 +16,8 @@ extern "C" {
 }
 
 namespace {
+double clockNow() { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9; }
+
 // 10 bits a sample: VP9 says so with its profile, AV1 in its configuration (av1C, third byte).
 bool tenBit(const AVCodecParameters* p) {
   if (p->codec_id == AV_CODEC_ID_VP9) return p->profile == 2;
@@ -57,34 +62,40 @@ struct Colour {
 
 class Session {
  public:
-  Session(const AVCodecParameters* p, CMVideoCodecType type, NSString* atom, NSData* config) : m_colour(p) {
+  Session(const AVCodecParameters* p, CMVideoCodecType type, NSString* atom, NSData* config) : m_colour(p), m_config(config) {
+    char b[160]; snprintf(b, sizeof b, "%s %d %d %d %d %d %d %d", avcodec_get_name(p->codec_id), p->width, p->height, m_colour.ten, m_colour.full, m_colour.pri, m_colour.trc, m_colour.mat); m_what = b;
     NSMutableDictionary* ext = [@{(id)kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: @{atom: config}, (id)kCMFormatDescriptionExtension_FullRangeVideo: @(m_colour.full)} mutableCopy];
     m_colour.tag(^(CFStringRef k, CFTypeRef v) { ext[(__bridge id)k] = (__bridge id)v; });   // the format's keys have the same names
     if (m_colour.ten) ext[(id)kCMFormatDescriptionExtension_BitsPerComponent] = @10;
     if (type == kCMVideoCodecType_VP9) VTRegisterSupplementalVideoDecoderIfAvailable(type);
     CMVideoFormatDescriptionCreate(nullptr, type, p->width, p->height, (__bridge CFDictionaryRef)ext, &m_format);
   }
-  ~Session() { close(); if (m_format) CFRelease(m_format); }
+  ~Session() { close(); forget(); if (m_format) CFRelease(m_format); }
   bool open() {
     close();
     if (!m_format) return false;
     NSDictionary* spec = @{(id)kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: @YES};
     NSDictionary* attrs = @{(id)kCVPixelBufferIOSurfacePropertiesKey: @{}, (id)kCVPixelBufferMetalCompatibilityKey: @YES, (id)kCVPixelBufferPixelFormatTypeKey: @(m_colour.pixels())};
-    return VTDecompressionSessionCreate(nullptr, m_format, (__bridge CFDictionaryRef)spec, (__bridge CFDictionaryRef)attrs, nullptr, &m_session) == noErr;
+    const OSStatus st = VTDecompressionSessionCreate(nullptr, m_format, (__bridge CFDictionaryRef)spec, (__bridge CFDictionaryRef)attrs, nullptr, &m_session);
+    if (st) nativeSay("decoder: no session for %s (error %d)", m_what.c_str(), int(st));
+    m_opened = clockNow(); m_given = 0; m_slowest = 0;
+    return st == noErr;
   }
   static constexpr OSStatus kNoAnswer = -1;
   // One picture for one sample; the caller releases it. nullptr on failure, and when the system's decoder does not answer
   // (seen once: it said nothing for 20 s). The session is left behind then, and ends when it does answer.
-  CVPixelBufferRef decode(const uint8_t* data, size_t n, OSStatus& status) {
+  CVPixelBufferRef decode(const uint8_t* data, size_t n, bool key, OSStatus& status) {
     if (!m_session) { status = kVTInvalidSessionErr; return nullptr; }
     CMBlockBufferRef bb = nullptr; CMSampleBufferRef sb = nullptr;
     status = CMBlockBufferCreateWithMemoryBlock(nullptr, nullptr, n, nullptr, nullptr, 0, n, kCMBlockBufferAssureMemoryNowFlag, &bb);
     if (status) return nullptr;
     CMBlockBufferReplaceDataBytes(data, bb, 0, n);
     status = CMSampleBufferCreateReady(nullptr, bb, m_format, 1, 0, nullptr, 1, &n, &sb);
-    CFRelease(bb);
+    if (key) forget();
+    if (m_sinceBytes + n <= kMostKept) { m_since.push_back(bb); m_sinceBytes += n; } else { CFRelease(bb); m_whole = false; }   // (the memory is the sample's own)
     if (status) return nullptr;
     struct Answer {
+      std::atomic<bool> late{false};
       CVPixelBufferRef out = nullptr; OSStatus call = noErr, picture = noErr; dispatch_semaphore_t done = dispatch_semaphore_create(0);
       ~Answer() { if (out) CVPixelBufferRelease(out); }
     };
@@ -92,17 +103,22 @@ class Session {
     const VTDecompressionSessionRef session = m_session;   // its reference stays until the queue is through (close and abandon end it there)
     static const int hangAt = getenv("BOXTUBE_TEST_DECODER_HANGS") ? atoi(getenv("BOXTUBE_TEST_DECODER_HANGS")) : 0;   // test hook: no answer to this frame for 20 s
     const bool hang = hangAt && ++m_asked == hangAt;
+    const double asked = clockNow(); m_given++;
     dispatch_async(m_queue, ^{
       if (hang) sleep(20);
       a->call = VTDecompressionSessionDecodeFrameWithOutputHandler(session, sb, 0, nullptr, ^(OSStatus st, VTDecodeInfoFlags, CVImageBufferRef b, CMTime, CMTime) { a->picture = st; if (b && !a->out) a->out = CVPixelBufferRetain(b); });
       if (!a->call) VTDecompressionSessionWaitForAsynchronousFrames(session);
       CFRelease(sb);
+      if (a->late) nativeSay("decoder: the frozen one answered after %.1f s (call %d, picture %d, %s)", clockNow() - asked, int(a->call), int(a->picture), a->out ? "with a picture" : "without one");
       dispatch_semaphore_signal(a->done);
     });
-    if (dispatch_semaphore_wait(a->done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC))) { abandon(); status = kNoAnswer; return nullptr; }
+    if (dispatch_semaphore_wait(a->done, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC))) { a->late = true; frozen(data, n, key); abandon(); status = kNoAnswer; return nullptr; }
+    const double took = clockNow() - asked; m_slowest = std::max(m_slowest, took); m_answered = clockNow();
+    if (took > 0.5) nativeSay("decoder: slow, %.2f s for sample %d (%zu bytes) of %s", took, m_given, n, m_what.c_str());
     CVPixelBufferRef out = a->out; a->out = nullptr;
     status = a->call;
     if (!status && !out) status = a->picture ? a->picture : kVTVideoDecoderBadDataErr;
+    if (!out) nativeSay("decoder: no picture for sample %d (%zu bytes%s) of %s: call %d, picture %d", m_given, n, key ? ", key frame" : "", m_what.c_str(), int(a->call), int(a->picture));
     return out;
   }
   static bool gone(OSStatus s) { return s == kVTInvalidSessionErr || s == kVTVideoDecoderMalfunctionErr; }   // e.g. after sleep: a new session helps
@@ -111,7 +127,18 @@ class Session {
     const VTDecompressionSessionRef s = m_session; m_session = nullptr;
     dispatch_async(m_queue, ^{ VTDecompressionSessionInvalidate(s); CFRelease(s); });
     m_queue = dispatch_queue_create("boxtube.decode", DISPATCH_QUEUE_SERIAL);
-    NSLog(@"native player: the hardware decoder does not answer");
+  }
+  void forget() { for (auto b : m_since) CFRelease(b); m_since.clear(); m_sinceBytes = 0; m_whole = true; }
+  // The decoder does not answer: all that may tell why goes to the log (and decoderfreeze.h).
+  void frozen(const uint8_t* data, size_t n, bool key) {
+    char start[49] = ""; for (size_t i = 0; i < std::min<size_t>(n, 16); i++) snprintf(start + 3 * i, 4, "%02x ", data[i]);
+    timeval woke = {}; size_t w = sizeof woke; sysctlbyname("kern.waketime", &woke, &w, nullptr, 0);
+    int pressure = 0; w = sizeof pressure; sysctlbyname("kern.memorystatus_vm_pressure_level", &pressure, &w, nullptr, 0);
+    const double t = clockNow();
+    nativeSay("decoder: FROZEN, no answer for 2 s. %s (codec, width, height, 10-bit, full range, primaries, transfer, matrix); sample %d of the session, %zu bytes, %s, starts %s", m_what.c_str(), m_given, n, key ? "a key frame" : "not a key frame", start);
+    nativeSay("decoder: session open for %.1f s, slowest answer before %.3f s, last one %.1f s ago; heat %d of 3, memory pressure %d (1 normal, 2, 4); %s", t - m_opened, m_slowest, m_answered > 0 ? t - m_answered : -1, int(NSProcessInfo.processInfo.thermalState), pressure,
+              woke.tv_sec ? [NSString stringWithFormat:@"woke from sleep %.0f s ago", NSDate.date.timeIntervalSince1970 - woke.tv_sec].UTF8String : "no sleep since the start");
+    decoderFroze("BoxTube frozen decoder 1\n" + m_what + " " + std::to_string(m_since.size()) + " " + (m_whole ? "whole" : "cut") + "\n", (__bridge CFDataRef)m_config, m_since);
   }
   void close() { if (m_session) { VTDecompressionSessionInvalidate(m_session); CFRelease(m_session); m_session = nullptr; } }
   Colour m_colour;
@@ -119,6 +146,11 @@ class Session {
   VTDecompressionSessionRef m_session = nullptr;
   dispatch_queue_t m_queue = dispatch_queue_create("boxtube.decode", DISPATCH_QUEUE_SERIAL);
   int m_asked = 0;
+  // For the log, should it freeze
+  static constexpr size_t kMostKept = 64 << 20;
+  NSData* m_config; std::string m_what;
+  std::vector<CMBlockBufferRef> m_since; size_t m_sinceBytes = 0; bool m_whole = false;   // given since the last key frame
+  int m_given = 0; double m_opened = 0, m_slowest = 0, m_answered = 0;
 };
 
 // What both hardware decoders do when a frame fails: no answer, three in a row, or a lost session that cannot be opened again, is the end.
@@ -146,7 +178,7 @@ class Vp9Hardware : public VideoDecoder {
     }
     const auto frames = std::move(m_parsed.front()); m_parsed.pop_front();
     if (frames.empty()) { counts.failed++; return Failed; }
-    Result result = Ok;
+    Result result = Ok; bool key = p->flags & AV_PKT_FLAG_KEY;
     for (auto& st : m_feed.steps(frames, m_parsed)) {
       if (st.sample.empty()) {
         counts.reshown++;
@@ -156,7 +188,8 @@ class Vp9Hardware : public VideoDecoder {
       }
       for (int i = 0; i < 8; i++) if (st.forget >> i & 1) keep(i, nullptr);
       OSStatus status = noErr;
-      CVPixelBufferRef out = m_session.decode(st.sample.data(), st.sample.size(), status);
+      CVPixelBufferRef out = m_session.decode(st.sample.data(), st.sample.size(), key, status);
+      key = false;
       for (int i = 0; i < 8; i++) if (st.store >> i & 1) keep(i, out);
       if (!out) { counts.failed++; if ((result = m_trouble.failed(m_session, status)) == UseSoftware) return result; continue; }
       m_trouble.inRow = 0; counts.decoded++;
@@ -191,7 +224,7 @@ class PlainHardware : public VideoDecoder {
   bool hardware() const override { return true; }
   Result decode(const AVPacket* p, const std::deque<AVPacket*>& ahead, const Show& show) override {
     OSStatus status = noErr; Result result = Ok;
-    if (CVPixelBufferRef out = m_session.decode(p->data, size_t(p->size), status)) {
+    if (CVPixelBufferRef out = m_session.decode(p->data, size_t(p->size), p->flags & AV_PKT_FLAG_KEY, status)) {
       m_trouble.inRow = 0; counts.decoded++;
       auto at = m_held.emplace(p->pts, out); (void)at;
     } else { counts.failed++; result = m_trouble.failed(m_session, status); if (result == UseSoftware) return result; }
@@ -418,4 +451,25 @@ std::unique_ptr<VideoDecoder> makeVideoDecoder(const AVCodecParameters* p, AVRat
   else { auto d = std::make_unique<FfmpegSoftware>(p, tb); if (d->open()) return d; }
   err = std::string("video: the decoder for ") + avcodec_get_name(p->codec_id) + " does not start";
   return nullptr;
+}
+
+int replayFrozen(const char* file) {
+  NSData* d = [NSData dataWithContentsOfFile:@(file)]; const uint8_t* b = (const uint8_t*)d.bytes; size_t at = 0;
+  auto line = [&] { std::string l; while (at < d.length && b[at] != '\n') l += char(b[at++]); at++; return l; };
+  auto block = [&](const uint8_t*& x, size_t& n) { uint32_t v; if (at + 4 > d.length) return false; memcpy(&v, b + at, 4); at += 4; if (v > d.length - at) return false; x = b + at; n = v; at += v; return true; };
+  char codec[32] = "", whole[8] = ""; int w = 0, h = 0, ten = 0, full = 0, pri = 0, trc = 0, mat = 0, count = 0; const uint8_t* x = nullptr; size_t n = 0;
+  if (line() != "BoxTube frozen decoder 1" || sscanf(line().c_str(), "%31s %d %d %d %d %d %d %d %d %7s", codec, &w, &h, &ten, &full, &pri, &trc, &mat, &count, whole) != 10 || !block(x, n)) { printf("not a .frozen file\n"); return 2; }
+  const AVCodecDescriptor* k = avcodec_descriptor_get_by_name(codec); AVCodecParameters* p = avcodec_parameters_alloc();
+  p->codec_type = AVMEDIA_TYPE_VIDEO; p->codec_id = k ? k->id : AV_CODEC_ID_NONE; p->width = w; p->height = h; p->color_range = full ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
+  p->color_primaries = AVColorPrimaries(pri); p->color_trc = AVColorTransferCharacteristic(trc); p->color_space = AVColorSpace(mat); if (p->codec_id == AV_CODEC_ID_VP9 && ten) p->profile = 2;
+  p->extradata = (uint8_t*)av_mallocz(n + AV_INPUT_BUFFER_PADDING_SIZE); memcpy(p->extradata, x, n); p->extradata_size = int(n);
+  const bool vp9 = p->codec_id == AV_CODEC_ID_VP9, h264 = p->codec_id == AV_CODEC_ID_H264;
+  Session s(p, vp9 ? kCMVideoCodecType_VP9 : h264 ? kCMVideoCodecType_H264 : kCMVideoCodecType_AV1, vp9 ? @"vpcC" : h264 ? @"avcC" : @"av1C", [NSData dataWithBytes:x length:n]);
+  avcodec_parameters_free(&p);
+  printf("%s %dx%d, %d samples, %s\n", codec, w, h, count, whole);
+  int given = 0, pictures = 0; OSStatus status = noErr; const double t0 = clockNow();
+  if (!s.open()) return 2;
+  while (status != Session::kNoAnswer && block(x, n)) { CVPixelBufferRef out = s.decode(x, n, !given++, status); if (out) { pictures++; CVPixelBufferRelease(out); } }
+  printf("given %d of %d, %d pictures in %.2f s: %s\n", given, count, pictures, clockNow() - t0, status == Session::kNoAnswer ? "FROZE AGAIN at the last one given" : "no freeze");
+  return status == Session::kNoAnswer || given != count;
 }

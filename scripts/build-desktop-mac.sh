@@ -19,7 +19,7 @@ RES=$APP/Contents/Resources
 printf "[Paths]\nPlugins = PlugIns\nQmlImports = Resources/qml\n" >"$RES/qt.conf"   # in place of the build folder's, which names folders of this computer
 for f in core/js/{session,web,tv,account,pot}.js harness/js/{shim,driver,dom-data,dom-ifaces,dom}.js core/certs/cacert.pem LICENSE; do mkdir -p "$RES/$(dirname "$f")"; cp "$f" "$RES/$f"; done
 cp "$B/boxtube.icns" "$RES/"
-"$QT/bin/macdeployqt" "$APP" -qmldir=app/desktop/qml -verbose=1
+"$QT/bin/macdeployqt" "$APP" -qmldir=app/desktop/qml -verbose=1 -no-strip   # the functions keep their names, for the stack of a crash
 rm -rf "$APP/Contents/PlugIns/sqldrivers"   # databases, not used; three of them want libraries that are not there
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"

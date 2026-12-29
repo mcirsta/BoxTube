@@ -33,3 +33,5 @@ std::unique_ptr<VideoDecoder> makeVideoDecoder(const AVCodecParameters* par, AVR
 bool nativeDecodes(int codecId);   // in hardware here
 bool nativeDecodesHdr();           // 10-bit VP9 in hardware here
 bool isHdr(const AVCodecParameters* par);   // brightness as PQ or HLG
+
+int replayFrozen(const char* file);   // gives the hardware decoder a .frozen file (decoderfreeze.h); 0: it answered every sample

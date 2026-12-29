@@ -1,4 +1,5 @@
 #include "nativeplayer.h"
+#include "decoderfreeze.h"
 #include "videodecoder.h"
 #import <AVFoundation/AVFoundation.h>
 #import <AppKit/AppKit.h>
@@ -83,7 +84,7 @@ class Reader {
       const Track& o = &t == &m_t[0] ? m_t[1] : m_t[0];
       int64_t shift = t.shift - off;
       if (o.st && o.jumps > t.jumps) { const int64_t theirs = av_rescale_q(o.shift, o.st->time_base, t.st->time_base); if (std::llabs(theirs - shift) < hz) shift = theirs; }
-      NSLog(@"native player: the broadcast's times jump by %.1f s", double(off) / hz);
+      nativeSay("player: the broadcast's times jump by %.1f s", double(off) / hz);
       t.shift = shift; t.jumps++;
     }
     p->dts += t.shift; if (p->pts != AV_NOPTS_VALUE) p->pts += t.shift;
@@ -226,7 +227,7 @@ void NativePlayer::Impl::videoLoop() {
       if (gen > 0 || from > 0) vin.seek(from);
       waitKey = true; drained = false; vend = from; veof = false; vfull = vblocked = false; readyAt = CACurrentMediaTime(); vgen = gen;
     }
-    if (video.status == AVQueuedSampleBufferRenderingStatusFailed || video.requiresFlushToResumeDecoding) { NSLog(@"display: %@", video.error); [video flush]; }
+    if (video.status == AVQueuedSampleBufferRenderingStatusFailed || video.requiresFlushToResumeDecoding) { nativeSay("display: %s", video.error ? video.error.description.UTF8String : "wants to start again"); [video flush]; }
     const bool all = vin.take(q, decoder->lookahead() + 1);
     if (stale(gen)) continue;
     if (q.empty() && all) {
@@ -254,7 +255,7 @@ void NativePlayer::Impl::videoLoop() {
     if (r == VideoDecoder::UseSoftware && !stale(gen)) {
       if (!decoder->hardware()) { fail("video: cannot be decoded"); break; }
       // On in software from the picture after the last one shown, decoding again from the key frame before it.
-      NSLog(@"native player: software decoding from %.2f s on", vend.load());
+      nativeSay("player: software decoding from %.2f s on", vend.load());
       before.decoded = decoded; before.keptHidden = keptHidden; before.reshown = reshown; before.failed = failed;
       AVCodecParameters* now = avcodec_parameters_alloc(); avcodec_parameters_copy(now, par);
       if (const auto h = decoder->headers(); !h.empty()) {
@@ -325,7 +326,7 @@ void NativePlayer::Impl::audioLoop() {
       if (gen > 0 || from > 0) ain.seek(std::max(0.0, from - 0.08));    // Opus needs 80 ms to settle
       drained = false; next = -1; aend = from; aeof = false; agen = gen;
     }
-    if (audio.status == AVQueuedSampleBufferRenderingStatusFailed) { NSLog(@"sound: %@", audio.error); [audio flush]; nap(200); }
+    if (audio.status == AVQueuedSampleBufferRenderingStatusFailed) { nativeSay("sound: %s", audio.error ? audio.error.description.UTF8String : "?"); [audio flush]; nap(200); }
     const bool all = ain.take(q, 4);
     if (stale(gen)) continue;
     if (q.empty()) {
@@ -352,7 +353,8 @@ void NativePlayer::Impl::tick() {
   const bool dry = (vin && !veof && !vblocked && vend - t < 0.02) || (ain && !aeof && aend - t < 0.02);
   if (!e.empty()) { if (clock.rate != 0) clock.rate = 0; holding = true; }
   else if (holding && v && a && (!refill || refilled())) { holding = refill = false; primed = started = true; if (!paused) [clock setRate:float(rate) time:clock.currentTime]; }
-  else if (!holding && !paused && dry) { holding = true; stalls++; refill = buffering(); if (!refill) late += int64_t(kResume / frame) + 1; clock.rate = 0; }
+  else if (!holding && !paused && dry) { holding = true; stalls++; refill = buffering(); if (!refill) late += int64_t(kResume / frame) + 1; clock.rate = 0;
+    nativeSay("player: the picture stops at %.2f s, %s: pictures ready for %.2f s, sound for %.2f s", t, refill ? "more has to arrive" : "decoding is behind", vin ? vend - t : 0, ain ? aend - t : 0); }
   if (!holding && !ended && !paused && (!vin || veof) && (!ain || aeof) && t >= std::max(vin ? vend.load() : 0, ain ? aend.load() : 0) - 0.02) {
     if ((vin && vin.broken()) || (ain && ain.broken())) { fail("the connection was lost"); return; }
     if (loop && !live) { owner->seek(0); return; }

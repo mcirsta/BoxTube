@@ -1,3 +1,4 @@
+// decodecheck --replay <decoder-….frozen>: gives the hardware decoder again what it froze on (videodecoder.h).
 // decodecheck <file> <packets> [every n packets seek]: the hardware decoder of the native player against its software one, picture by picture.
 #include "videodecoder.h"
 #import <Foundation/Foundation.h>
@@ -44,6 +45,7 @@ static std::vector<Pic> run(const char* file, size_t max, int seekEvery, bool so
   d->drain(show); fps = out.size() / (CFAbsoluteTimeGetCurrent() - t0 - spent); failed = d->counts.failed; avformat_close_input(&ic); return out;
 }
 int main(int c, char** v) {
+  if (c == 3 && !strcmp(v[1], "--replay")) return replayFrozen(v[2]);
   av_log_set_level(AV_LOG_FATAL); bool h = false, s = false; double fh = 0, fs = 0; int bh = 0, bs = 0; const size_t max = size_t(atoi(v[2])); const int seek = c > 3 ? atoi(v[3]) : 0;
   const auto a = run(v[1], max, seek, false, h, fh, bh), b = run(v[1], max, seek, true, s, fs, bs);
   size_t same = 0, order = 0; for (size_t i = 0; i < std::min(a.size(), b.size()); i++) same += a[i].h == b[i].h && std::fabs(a[i].pts - b[i].pts) < 1e-6;
