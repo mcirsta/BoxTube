@@ -29,6 +29,7 @@ do_media() {   # reading the files and the software decoders of app/native-mac; 
   get https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz dav1d.tar.xz
   sha dav1d.tar.xz ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
   unpack dav1d.tar.xz third_party/dav1d-1.5.5
+  get https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/COPYING libwebp-COPYING   # inside Qt's WebP plugin; for scripts/package-mac.sh
 }
 do_quickjs() {
   [ -d engines/quickjs-ng ] || git clone -q --depth 1 --branch v0.18.0 https://github.com/quickjs-ng/quickjs engines/quickjs-ng

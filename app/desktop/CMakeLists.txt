@@ -32,7 +32,7 @@ if(APPLE)
   set(BT_NATIVE_SOURCES ${BT_NATIVE}/nativeplayer.mm ${BT_NATIVE}/nativesurface.mm ${BT_NATIVE}/videodecoder.mm)
   target_sources(boxtube PRIVATE src/macos.mm src/macos.h src/playeritem_mac.cpp ${BT_NATIVE_SOURCES} ${BT_NATIVE}/vp9feed.cpp)
   set_source_files_properties(${BT_NATIVE_SOURCES} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
-  target_include_directories(boxtube PRIVATE ${BT_NATIVE} ${BT_ROOT}/build/third_party/ffmpeg-dl ${BT_ROOT}/third_party/ffmpeg ${BT_DAV1D})
+  target_include_directories(boxtube PRIVATE ${BT_NATIVE} ${BT_ROOT}/build/third_party${BT_MAC_SUFFIX}/ffmpeg-dl ${BT_ROOT}/third_party/ffmpeg ${BT_DAV1D})
   set_target_properties(boxtube PROPERTIES MACOSX_BUNDLE TRUE OUTPUT_NAME BoxTube MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in
     BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
 else()
@@ -54,7 +54,7 @@ qt_add_qml_module(boxtube URI BoxTube VERSION 1.0 QML_FILES qml/Main.qml qml/The
 target_include_directories(boxtube PRIVATE src)
 target_link_libraries(boxtube PRIVATE Qt6::Quick Qt6::QuickControls2 boxtube_core)
 if(APPLE)
-  target_link_libraries(boxtube PRIVATE ${BT_ROOT}/build/third_party/dav1d/src/libdav1d.a
+  target_link_libraries(boxtube PRIVATE ${BT_ROOT}/build/third_party${BT_MAC_SUFFIX}/dav1d/src/libdav1d.a
     "-framework AppKit" "-framework AVFoundation" "-framework QuartzCore" "-framework CoreVideo" "-framework VideoToolbox" "-framework CoreMedia")
 else()
   target_link_libraries(boxtube PRIVATE Qt6::OpenGL ${BT_ROOT}/build/third_party/mpv-x64-build/mpv-2.lib d3d11 dxgi ole32)

@@ -9,7 +9,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 get_filename_component(BT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
-set(BT_TP "${BT_ROOT}/build/third_party")
+set(BT_TP "${BT_ROOT}/build/third_party${BT_MAC_SUFFIX}")   # BT_MAC_SUFFIX: -arm64 or -x86_64 when building for the other kind of Mac
 if(APPLE)
   # macOS: the libraries of scripts/build-deps-mac.sh
   set(CMAKE_CXX_VISIBILITY_PRESET hidden)
@@ -26,7 +26,7 @@ if(APPLE)
   set_source_files_properties(src/bt_download.cpp src/bt_sponsor.cpp PROPERTIES INCLUDE_DIRECTORIES "${BT_FFMPEG_BUILD};${BT_FFMPEG_SRC}")
   target_link_libraries(boxtube_core PUBLIC
     ${BT_FFMPEG_BUILD}/libavformat.a ${BT_FFMPEG_BUILD}/libavcodec.a ${BT_FFMPEG_BUILD}/libswresample.a ${BT_FFMPEG_BUILD}/libavutil.a
-    ${BT_ROOT}/build/quickjs-ng/mac/libqjs.a ${BT_TP}/curl/lib/libcurl.a
+    ${BT_ROOT}/build/quickjs-ng/mac${BT_MAC_SUFFIX}/libqjs.a ${BT_TP}/curl/lib/libcurl.a
     ${BT_TP}/curldeps/lib/libnghttp2.a ${BT_TP}/curldeps/lib/libbrotlidec.a ${BT_TP}/curldeps/lib/libbrotlicommon.a z
     ${BT_TP}/mbedtls/lib/libmbedtls.a ${BT_TP}/mbedtls/lib/libmbedx509.a ${BT_TP}/mbedtls/lib/libtfpsacrypto.a
     "-framework CoreFoundation" "-framework SystemConfiguration" "-framework Security" "-framework CoreServices")
