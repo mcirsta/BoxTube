@@ -91,7 +91,7 @@ Item {
                 }
                 MenuEntry {
                     width: parent.width
-                    visible: !Account.webSignedIn && Qt.platform.os === "windows"   // bt_chrome.cpp: only there so far
+                    visible: !Account.webSignedIn && (Qt.platform.os === "windows" || Qt.platform.os === "osx")   // bt_chrome.cpp, bt_chrome_mac.cpp
                     glyph: "\uE774"
                     label: "Sign in in the browser too (your home's topics, your channels in the side menu)"
                     onClicked: { menu.close(); Account.signInWeb(); panel.open() }
@@ -133,12 +133,12 @@ Item {
         property string title
         property string detail
         width: parent.width
-        height: wayText.implicitHeight + 28
+        height: wayText.implicitHeight
         hoverEnabled: true
         background: Rectangle { radius: 10; color: way.hovered ? Theme.tint : "transparent"; border.color: Theme.border }
         contentItem: Column {
             id: wayText
-            leftPadding: 16; rightPadding: 16
+            leftPadding: 16; rightPadding: 16; topPadding: 14; bottomPadding: 14
             spacing: 4
             Label { width: way.width - 32; text: way.title; color: Theme.text; font.pixelSize: 16; font.weight: Font.Medium; wrapMode: Text.Wrap }
             Label { width: way.width - 32; text: way.detail; color: Theme.secondary; font.pixelSize: 13; wrapMode: Text.Wrap }
@@ -154,20 +154,32 @@ Item {
         width: 480
         modal: true
         padding: 32
-        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        // Not by a click beside it while the browser is used (coming back to BoxTube would cancel the sign-in), nor
+        // on the storage question (it would be answered unread).
+        readonly property bool browserStep: Account.state === "browser" || Account.state === "reading"
+        closePolicy: Qt.platform.os === "osx" && (browserStep || Account.state === "storage") ? Popup.CloseOnEscape
+                                                                                             : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onClosed: if (Account.state !== "") Account.cancel()
-        Connections { target: Account; function onAccountChanged() { if (Account.state === "") panel.close() } }
+        property bool choosing: false   // the storage question is shown (macOS, after a sign-in)
+        Connections {
+            target: Account
+            function onAccountChanged() { if (Account.state === "") panel.close() }
+            function onChanged() {
+                if (Account.state === "storage") { panel.choosing = true; panel.open() }
+                else if (panel.choosing) { panel.choosing = false; if (Account.state === "") panel.close() }
+            }
+        }
         background: Rectangle { radius: 12; color: Theme.surface }
         contentItem: Column {
             spacing: 16
-            Label { text: "Sign in to your YouTube account"; color: Theme.text; font.pixelSize: 22; font.weight: Font.Bold }
+            Label { text: Account.state === "storage" ? "You're signed in" : "Sign in to your YouTube account"; color: Theme.text; font.pixelSize: 22; font.weight: Font.Bold }
             Column {   // the two ways
                 width: parent.width
                 spacing: 12
                 visible: Account.state === ""
                 Label { width: parent.width; wrapMode: Text.Wrap; color: Theme.secondary; font.pixelSize: 14; text: "Your password is entered at Google, never in BoxTube. You can use both ways." }
                 Way {
-                    visible: !Account.webSignedIn && Qt.platform.os === "windows"   // bt_chrome.cpp: only there so far
+                    visible: !Account.webSignedIn && (Qt.platform.os === "windows" || Qt.platform.os === "osx")   // bt_chrome.cpp, bt_chrome_mac.cpp
                     title: "In your browser"
                     detail: "Chrome or Edge opens on Google's sign-in page. Your home then shows the topics you know from the website."
                     onClicked: Account.signInWeb()
@@ -179,22 +191,43 @@ Item {
                     onClicked: Account.signIn()
                 }
             }
-            Column {   // the browser window is open
+            Column {   // macOS, signed in: how to keep it
+                width: parent.width
+                spacing: 12
+                visible: Account.state === "storage"
+                Label { width: parent.width; wrapMode: Text.Wrap; color: Theme.secondary; font.pixelSize: 14; text: "How should BoxTube keep your sign-in on this Mac?" }
+                Way {
+                    title: "A. In the Keychain"
+                    detail: "Encrypted. macOS may ask for your permission after a BoxTube update."
+                    onClicked: Account.chooseStorage(true)
+                }
+                Way {
+                    title: "B. In a private file"
+                    detail: "Never asks. Not encrypted: other programs you run could read it."
+                    onClicked: Account.chooseStorage(false)
+                }
+                Label { width: parent.width; visible: Account.error.length > 0; wrapMode: Text.Wrap; color: Theme.progress; font.pixelSize: 14; text: "That did not work: " + Account.error }
+            }
+            Column {   // the browser window is open, or just closed
                 width: parent.width
                 spacing: 16
-                visible: Account.state === "browser"
+                visible: panel.browserStep
                 Label {
                     width: parent.width; wrapMode: Text.Wrap; color: Theme.text; font.pixelSize: 15
-                    text: "A browser window opened on Google's sign-in page. Sign in there, choose your YouTube profile if Google asks, then close that window."
+                    visible: Account.state === "browser"
+                    text: "A browser window opened on Google's sign-in page. Sign in there, choose your YouTube profile if Google asks"
+                          + (Qt.platform.os === "osx" ? ". The window then closes by itself, within about 40 seconds. To go on at once, click \"I'm signed in\" or close it."
+                                                      : ", then close that window.")
                 }
                 Label {
+                    visible: Account.state === "browser"
                     width: parent.width; wrapMode: Text.Wrap; color: Theme.secondary; font.pixelSize: 13
                     text: "It uses a separate empty profile, deleted afterwards; your own browser profile is not touched."
                 }
                 Row {
                     spacing: 10
-                    BusyIndicator { width: 24; height: 24; running: panel.visible && Account.state === "browser" }
-                    Label { anchors.verticalCenter: parent.verticalCenter; color: Theme.secondary; font.pixelSize: 14; text: "Waiting for the browser window to close…" }
+                    BusyIndicator { width: 24; height: 24; running: panel.visible && panel.browserStep }
+                    Label { anchors.verticalCenter: parent.verticalCenter; color: Theme.secondary; font.pixelSize: 14; text: Account.state === "reading" ? "Finishing sign-in…" : Qt.platform.os === "osx" ? "Waiting for you to sign in…" : "Waiting for the browser window to close…" }
                 }
             }
             Label {
@@ -263,7 +296,8 @@ Item {
                 anchors.right: parent.right
                 spacing: 8
                 Button { text: "Back"; visible: Account.state === "error"; onClicked: Account.cancel() }
-                Button { text: "Cancel"; onClicked: panel.close() }
+                Button { text: "Cancel"; visible: Account.state !== "storage"; onClicked: panel.close() }
+                Button { text: "I'm signed in"; visible: Account.state === "browser" && Qt.platform.os === "osx"; onClicked: Account.finishWeb() }
             }
         }
     }

@@ -2,7 +2,10 @@
 #include "playeritem.h"
 #include "boxtube.h"
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QPointer>
+#include <QTimer>
+#include <QWindow>
 #include <chrono>
 #include <functional>
 #include <thread>
@@ -16,6 +19,17 @@ Account::Account(QObject* parent) : QObject(parent) {
 }
 
 Account::~Account() { if (m_cancel) *m_cancel = true; }
+
+// BoxTube in front again, after the browser's window (macOS leaves another program there).
+static void toFront() {
+#ifdef Q_OS_MACOS
+  for (QWindow* w : QGuiApplication::topLevelWindows()) {
+    if (w->type() != Qt::Window || !w->isVisible()) continue;
+    if (w->windowStates() & Qt::WindowMinimized) w->setWindowStates(w->windowStates() & ~Qt::WindowMinimized);
+    w->raise(); w->requestActivate();
+  }
+#endif
+}
 
 void Account::loadInfo() {
   QPointer<Account> self(this);
@@ -135,6 +149,28 @@ void Account::createPlaylist(const QString& title) {
   });
 }
 
+// macOS: a sign-in kept in a plain file is asked about (not one that follows another into the keychain).
+QString Account::stateAfterSignIn() const {
+#ifdef Q_OS_MACOS
+  if (bt_signin_storage(PlayerItem::core()) == 1) return QStringLiteral("storage");
+#endif
+  return {};
+}
+
+void Account::chooseStorage(bool keychain) {
+  if (m_state != QLatin1String("storage")) return;
+  QPointer<Account> self(this);
+  std::thread([self, keychain] {   // macOS may ask the person meanwhile
+    const QString err = bt_set_signin_storage(PlayerItem::core(), keychain) ? u8(bt_last_error(PlayerItem::core())) : QString();
+    QMetaObject::invokeMethod(qApp, [self, err] {
+      if (!self || self->m_state != QLatin1String("storage")) return;
+      self->m_error = err;
+      if (err.isEmpty()) self->m_state.clear();
+      emit self->changed();
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
 void Account::signIn() {
   if (m_state == QLatin1String("starting") || m_state == QLatin1String("waiting")) return;
   if (m_cancel) *m_cancel = true;
@@ -165,7 +201,7 @@ void Account::signIn() {
     bt_signin_free(s);
     if (*stop) return;
     if (rc == 0) post([](Account* a) {
-      a->m_state.clear(); a->m_code.clear(); a->m_url.clear(); a->m_signedIn = true;
+      a->m_state = a->stateAfterSignIn(); a->m_code.clear(); a->m_url.clear(); a->m_signedIn = true;
       emit a->changed(); emit a->accountChanged();
       a->loadInfo();
     });
@@ -174,21 +210,35 @@ void Account::signIn() {
 }
 
 void Account::signInWeb() {
-  if (m_state == QLatin1String("browser")) return;
+  if (m_state == QLatin1String("browser") || m_state == QLatin1String("reading")) return;
   if (m_cancel) *m_cancel = true;
   m_cancel.reset();
   m_state = QStringLiteral("browser"); m_code.clear(); m_url.clear(); m_error.clear();
   emit changed();
+  const int run = ++m_webRun;
+#ifdef Q_OS_MACOS
+  auto* look = new QTimer(this);   // for the moment the window is closed
+  connect(look, &QTimer::timeout, this, [this, look, run] {
+    if (run != m_webRun || m_state != QLatin1String("browser")) { look->deleteLater(); return; }
+    if (!bt_web_signin_reading(PlayerItem::core())) return;
+    look->deleteLater();
+    m_state = QStringLiteral("reading");
+    emit changed();
+    toFront();
+  });
+  look->start(150);
+#endif
   QPointer<Account> self(this);
-  std::thread([self] {
+  std::thread([self, run] {
     const int rc = bt_web_signin(PlayerItem::core());
     const QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
-    QMetaObject::invokeMethod(qApp, [self, rc, err] {
+    QMetaObject::invokeMethod(qApp, [self, run, rc, err] {
       if (!self) return;
-      const bool waiting = self->m_state == QLatin1String("browser");   // not cancelled meanwhile
+      const bool waiting = run == self->m_webRun && (self->m_state == QLatin1String("browser") || self->m_state == QLatin1String("reading"));   // not cancelled meanwhile
+      if (waiting) toFront();
       if (rc == 0) {
         self->m_webSignedIn = true;
-        if (waiting) self->m_state.clear();
+        if (waiting || self->m_state.isEmpty()) self->m_state = self->stateAfterSignIn();   // also with the panel closed meanwhile
         emit self->changed(); emit self->accountChanged();
         self->loadInfo();   // the name and picture (from the web client if there is no code sign-in), the channels
       } else if (waiting) { self->m_state = QStringLiteral("error"); self->m_error = err; emit self->changed(); }
@@ -196,7 +246,10 @@ void Account::signInWeb() {
   }).detach();
 }
 
+void Account::finishWeb() { if (m_state == QLatin1String("browser")) bt_web_signin_end(PlayerItem::core(), 1); }
+
 void Account::cancel() {
+  if (m_state == QLatin1String("browser") || m_state == QLatin1String("reading")) bt_web_signin_end(PlayerItem::core(), 0);
   if (m_cancel) *m_cancel = true;
   m_cancel.reset();
   m_state.clear(); m_code.clear(); m_url.clear(); m_error.clear();

@@ -22,7 +22,9 @@ class Account : public QObject {
   Q_PROPERTY(QVariantList channels READ channels NOTIFY changed)   // followed channels (web sign-in): {id, name, photo, fresh}
   Q_PROPERTY(bool hasChannel READ hasChannel NOTIFY changed)   // without a YouTube channel no playlists can be created
   // Sign-in in progress: "" none, "starting", "waiting" (code and url shown), "browser" (the browser window is open),
-  // "error"
+  // "reading" (macOS: it is closed, its session is being read),
+  // "error"; on macOS after it, "storage": how the sign-in is to be kept (chooseStorage; until then, and if the
+  // person closes the question, in a private file)
   Q_PROPERTY(QString state READ state NOTIFY changed)
   Q_PROPERTY(QString code READ code NOTIFY changed)
   Q_PROPERTY(QString url READ url NOTIFY changed)
@@ -60,8 +62,10 @@ class Account : public QObject {
   QString actionError() const { return m_actionError; }
 
   Q_INVOKABLE void signIn();    // asks for a code, then waits for the person to approve it
-  Q_INVOKABLE void signInWeb(); // opens the browser on Google's sign-in page; done when the person closes it
-  Q_INVOKABLE void cancel();    // stops waiting (an open browser window still finishes the web sign-in)
+  Q_INVOKABLE void signInWeb(); // opens the browser on Google's sign-in page; done when the person closes it, on macOS also by itself
+  Q_INVOKABLE void finishWeb(); // macOS: the person says they are signed in there: closes the window and goes on
+  Q_INVOKABLE void cancel();    // stops waiting (an open browser window still finishes the web sign-in; on macOS it is closed)
+  Q_INVOKABLE void chooseStorage(bool keychain);   // answers "storage"; if it fails, error says why and it is asked still
   Q_INVOKABLE void signOut();
   Q_INVOKABLE void watch(const QString& videoId);   // reads the like and subscription for the watch page's video
   Q_INVOKABLE void setLike(int like);               // 1 like, -1 dislike, 0 neither (the current video)
@@ -76,6 +80,7 @@ class Account : public QObject {
 
  private:
   void loadInfo();
+  QString stateAfterSignIn() const;
   void act(const QByteArray& action, const QByteArray& id, const QByteArray& extra, std::function<void(Account*)> undo,
            std::function<void(Account*, const QString&)> done = nullptr);
   void setContains(const QString& vid, const QString& playlistId, bool on);
@@ -85,5 +90,6 @@ class Account : public QObject {
   QVariantList m_playlists, m_channels;
   bool m_signedIn = false, m_webSignedIn = false, m_hasChannel = true;
   QString m_name, m_handle, m_photo, m_state, m_code, m_url, m_error;
+  int m_webRun = 0;   // counts the web sign-ins, so that a cancelled one's end is not taken for the next one's
   std::shared_ptr<std::atomic<bool>> m_cancel;   // the current sign-in's stop flag
 };

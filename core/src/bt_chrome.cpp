@@ -2,7 +2,7 @@
 // --remote-debugging-pipe: the DevTools protocol runs over two anonymous pipes handed to Chrome as its file
 // descriptors 3 and 4 (the C runtime's handle table in STARTUPINFO.lpReserved2, as Node passes stdio), so nothing
 // listens on a network port. The person signs in on Google's own page in a plain window (nothing attached: Google
-// refuses a driven browser) and closes it; the profile is then opened headless and its cookies read (Storage.getCookies). Windows for now.
+// refuses a driven browser) and closes it; the profile is then opened headless and its cookies read (Storage.getCookies). This is the Windows one.
 #include "bt_chrome.h"
 #include <chrono>
 #include <cstring>
@@ -193,9 +193,9 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
   return true;
 }
 
-#else
+#elif !defined(__APPLE__)   // macOS: bt_chrome_mac.cpp
 bool chrome_signin(const std::string&, const std::string&, const std::function<void(const std::string&)>&, std::string&, std::string&, std::string& err) {
-  err = "the web sign-in is only on Windows so far";
+  err = "the web sign-in is only on Windows and macOS so far";
   return false;
 }
 #endif

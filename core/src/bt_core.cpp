@@ -1306,6 +1306,14 @@ static void parseLines(const std::string& text, bt_list& l, bt_page* page) {
 // After a runtime boots it is handed to the scripts, which refresh its access token when needed and from then on send
 // it with every request to YouTube's API. No file: logged out. A refresh that fails leaves the call logged out.
 static std::string accountFile(bt_core* c) { return c->data + "/account.bin"; }
+static std::string webAccountFile(bt_core* c) { return c->data + "/web-account.bin"; }
+// A sign-in just made is saved the way the other one is. On macOS, if the keychain does not give its key: as a file,
+// and the person is asked about it again.
+static bool saveNewSignin(bt_core* c, const std::string& file, const std::string& text) {
+  std::lock_guard<std::mutex> l(c->stateMu);
+  const bool sealed = secret_form(accountFile(c)) == 2 || secret_form(webAccountFile(c)) == 2;
+  return (sealed && secret_save_as(file, text, true)) || secret_save_as(file, text, false);
+}
 static bool useAccount(bt_core* c, Runtime& rt) {
   std::string acc, now;
   { std::lock_guard<std::mutex> l(c->stateMu); if (!secret_load(accountFile(c), acc)) return false; }
@@ -1673,14 +1681,13 @@ int bt_signin_poll(bt_core* c, bt_signin* s) {
   const size_t a = v.find("\"account\":");
   if (state != "done" || a == std::string::npos) { t_err = "unexpected sign-in answer"; return 1; }
   std::string acc = v.substr(a + 10); acc.pop_back();   // the object after "account": up to the closing brace of the answer
-  if (!secret_save(accountFile(c), acc)) { t_err = "could not save the account"; return 1; }
+  if (!saveNewSignin(c, accountFile(c), acc)) { t_err = "could not save the account"; return 1; }
   c->accName.clear(); c->accHandle.clear(); c->accPhoto.clear(); c->accChannel = 0;
   return 0;
 }
 void bt_signin_free(bt_signin* s) { delete s; }
 
 // ---------------------------------------------------------------- web sign-in (bt_chrome.cpp, account.js)
-static std::string webAccountFile(bt_core* c) { return c->data + "/web-account.bin"; }
 static bool useWebAccount(bt_core* c, Runtime& rt) {
   std::string acc, v;
   { std::lock_guard<std::mutex> l(c->stateMu); if (!secret_load(webAccountFile(c), acc)) return false; }
@@ -1720,9 +1727,16 @@ int bt_web_signin(bt_core* c) {
   if (!rt.run("bt_use_web_account(" + jstr("{\"ua\":" + jstr(ua) + ",\"cookies\":" + cookies + "}") + ")", v) || !rt.run("bt_web_account_state()", v) || v.empty()) {
     t_err = "the browser's session was not usable: " + rt.err.substr(0, rt.err.find('\n')); return 1;
   }
-  if (!secret_save(webAccountFile(c), v)) { t_err = "could not save the web session"; return 1; }
+  if (!saveNewSignin(c, webAccountFile(c), v)) { t_err = "could not save the web session"; return 1; }
   return 0;
 }
+#ifdef __APPLE__
+void bt_web_signin_end(bt_core*, int read) { chrome_signin_end(read != 0); }
+int bt_web_signin_reading(bt_core*) { return chrome_signin_reading() ? 1 : 0; }
+#else
+void bt_web_signin_end(bt_core*, int) {}
+int bt_web_signin_reading(bt_core*) { return 0; }
+#endif
 int bt_web_renew(bt_core* c) {
   if (!c) return 1;
   t_err.clear();
@@ -1742,6 +1756,25 @@ int bt_web_signout(bt_core* c) {
   t_err.clear();
   if (!bt_web_signed_in(c)) return 0;
   if (!secret_remove(webAccountFile(c))) { t_err = "could not remove the web session file"; return 1; }
+  return 0;
+}
+
+int bt_signin_storage(bt_core* c) {
+  if (!c) return 0;
+  std::lock_guard<std::mutex> l(c->stateMu);
+  const int a = secret_form(accountFile(c)), w = secret_form(webAccountFile(c));
+  return a == 1 || w == 1 ? 1 : a > w ? a : w;
+}
+int bt_set_signin_storage(bt_core* c, int encrypted) {
+  if (!c) return 1;
+  t_err.clear();
+  std::lock_guard<std::mutex> l(c->stateMu);
+  for (const std::string& f : {accountFile(c), webAccountFile(c)}) {
+    const int form = secret_form(f);
+    std::string text;
+    if (!form || form == (encrypted ? 2 : 1)) continue;
+    if (!secret_load(f, text) || !secret_save_as(f, text, encrypted != 0)) { t_err = encrypted ? "macOS did not give BoxTube its keychain key" : "could not save the sign-in"; return 1; }
+  }
   return 0;
 }
 

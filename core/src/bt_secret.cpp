@@ -1,5 +1,6 @@
 // Small files that must stay private (the signed-in account's tokens). Windows: encrypted for the current user with
-// DPAPI (CryptProtectData), so a copy of the file is useless elsewhere. Elsewhere: a file only its owner can read.
+// DPAPI (CryptProtectData), so a copy of the file is useless elsewhere. Elsewhere: a file only its owner can read;
+// on macOS sealed as well if the person chose the keychain (bt_seal_mac.cpp).
 #include "bt_secret.h"
 #include <cstdio>
 #ifdef _WIN32
@@ -35,7 +36,33 @@ bool secret_save(const std::string& path, const std::string& text) {
   LocalFree(out.pbData);
   return writeAll(path, enc);
 #else
+  return secret_save_as(path, text, secret_form(path) == 2);
+#endif
+}
+
+bool secret_save_as(const std::string& path, const std::string& text, bool sealed) {
+#ifdef _WIN32
+  (void)sealed;
+  return secret_save(path, text);
+#elif defined(__APPLE__)
+  std::string data;
+  if (!sealed) return writeAll(path, text);
+  return seal(text, data) && writeAll(path, data);
+#else
+  (void)sealed;
   return writeAll(path, text);
+#endif
+}
+
+int secret_form(const std::string& path) {
+  std::string raw;
+  if (!readAll(path, raw) || raw.empty()) return 0;
+#ifdef _WIN32
+  return 2;
+#elif defined(__APPLE__)
+  return seal_is(raw) ? 2 : 1;
+#else
+  return 1;
 #endif
 }
 
@@ -49,6 +76,9 @@ bool secret_load(const std::string& path, std::string& text) {
   SecureZeroMemory(out.pbData, out.cbData);
   LocalFree(out.pbData);
 #else
+#ifdef __APPLE__
+  if (seal_is(raw)) return unseal(raw, text);
+#endif
   text = raw;
 #endif
   return true;

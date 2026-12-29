@@ -301,19 +301,31 @@ int bt_signed_in(bt_core* c);
 int bt_account_info(bt_core* c, const char** name, const char** handle, const char** photo);
 /* Revokes the account's token at Google and deletes the saved account; later calls are logged out again. */
 int bt_signout(bt_core* c);
+/* How the saved sign-ins (this one and the web sign-in) are kept: 0 none saved, 1 in files only their owner can read,
+   2 encrypted for the user (always so on Windows; on macOS with a key in the keychain, if chosen). A new sign-in is
+   kept like the other one; the first one on macOS as 1. */
+int bt_signin_storage(bt_core* c);
+/* macOS: changes it for both, 1 encrypted, 0 not. macOS may ask the person. 0 done, 1 failed (bt_last_error), as it was. */
+int bt_set_signin_storage(bt_core* c, int encrypted);
 /* Whether the account has a YouTube channel (known after bt_account_info): without one, YouTube refuses to create
    playlists. */
 int bt_account_has_channel(bt_core* c);
 
-/* Web sign-in (opt-in, Windows so far): opens the person's own Chromium browser (Chrome, Edge, Brave or Vivaldi; the
+/* Web sign-in (opt-in, Windows and macOS): opens the person's own Chromium browser (Chrome, Edge, Brave or Vivaldi; the
    default one when it is among them) in an empty profile of its own on Google's sign-in page, where the person signs
    in themselves. Once YouTube shows them signed in, its cookies are read over the browser's DevTools pipe (no
    network port), the browser is closed and its profile removed. The cookies are saved in the data directory
    (encrypted for the user) and the web client's lists (the home page with its chips, search, watch pages) are then
    asked for signed in, as youtube.com asks for them. Blocks until the person closes the browser window (up to 20
-   minutes); progress goes to the log.
+   minutes); progress goes to the log. On macOS the window is also closed from here, some seconds after the browser has
+   written a finished sign-in to its files (which it does about every 30 s), or on bt_web_signin_end.
    0 signed in, 1 failed (bt_last_error). */
 int bt_web_signin(bt_core* c);
+/* From another thread while bt_web_signin blocks (macOS; elsewhere it does nothing): read 1, the person says they are
+   signed in: close the window and read the session now; read 0, give up: close the window and save nothing. */
+void bt_web_signin_end(bt_core* c, int read);
+/* 1 while the window is closed and the session is being read (macOS; elsewhere always 0). */
+int bt_web_signin_reading(bt_core* c);
 /* Renews the web session's short-lived cookies now, as youtube.com does in the background (accounts.youtube.com
    RotateCookies). The lists do this by themselves once a day and when YouTube answers as if signed out; this is for
    checking it. 0 renewed, 1 failed (bt_last_error). */

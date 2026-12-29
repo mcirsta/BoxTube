@@ -16,7 +16,7 @@ if(APPLE)
   set(BT_FFMPEG_SRC "${BT_ROOT}/third_party/ffmpeg")
   set(BT_FFMPEG_BUILD "${BT_TP}/ffmpeg-dl")
   add_library(boxtube_core STATIC
-    src/bt_core.cpp src/bt_http.cpp src/bt_secret.cpp src/bt_chrome.cpp src/bt_net.cpp src/bt_download.cpp src/bt_sabr.cpp src/bt_sponsor.cpp src/bt_thread_mac.cpp
+    src/bt_core.cpp src/bt_http.cpp src/bt_secret.cpp src/bt_chrome.cpp src/bt_net.cpp src/bt_download.cpp src/bt_sabr.cpp src/bt_sponsor.cpp src/bt_thread_mac.cpp src/bt_chrome_mac.cpp src/bt_seal_mac.cpp
     ${BT_ROOT}/harness/native/adapter_quickjs.cpp ${BT_ROOT}/harness/native/platform_posix.cpp)
   target_include_directories(boxtube_core PUBLIC include PRIVATE ${BT_ROOT}/engines/quickjs-ng ${BT_ROOT}/harness/native ${BT_TP}/curl/include ${BT_TP}/mbedtls/include)
   target_compile_definitions(boxtube_core PRIVATE CURL_STATICLIB NDEBUG MBEDTLS_THREADING_C MBEDTLS_THREADING_PTHREAD)
@@ -29,7 +29,7 @@ if(APPLE)
     ${BT_ROOT}/build/quickjs-ng/mac${BT_MAC_SUFFIX}/libqjs.a ${BT_TP}/curl/lib/libcurl.a
     ${BT_TP}/curldeps/lib/libnghttp2.a ${BT_TP}/curldeps/lib/libbrotlidec.a ${BT_TP}/curldeps/lib/libbrotlicommon.a z
     ${BT_TP}/mbedtls/lib/libmbedtls.a ${BT_TP}/mbedtls/lib/libmbedx509.a ${BT_TP}/mbedtls/lib/libtfpsacrypto.a
-    "-framework CoreFoundation" "-framework SystemConfiguration" "-framework Security" "-framework CoreServices")
+    "-framework CoreFoundation" "-framework SystemConfiguration" "-framework Security" "-framework CoreServices" "-framework CoreGraphics" sqlite3)
 else()
 set(BT_QJS_LIB "${BT_ROOT}/build/quickjs-ng/x64-clang/qjs.lib" CACHE FILEPATH "QuickJS-NG static library")
 
