@@ -7,7 +7,7 @@ import BoxTube
 // keeps the header and the side menu, which act on the tab shown.
 // A tab starts as only what to load (`pending`, from Main.qml: a new tab, one reopened); it loads when first shown.
 // Once made, its views and players stay for as long as the tab is open: a tab left only pauses its player, and comes
-// back as it was. The watch and Shorts views (each a whole mpv instance) are made when the tab first needs them.
+// back as it was. The watch and Shorts views (each a whole player) are made when the tab first needs them.
 Item {
     id: tab
     property var pending: ({ kind: "home" })   // what to load when first shown (see run)
@@ -371,7 +371,7 @@ Item {
                 }
             }
 
-            // ---- watch page: made when the tab first opens a video (a player is a whole mpv instance)
+            // ---- watch page: made when the tab first opens a video (a player is costly)
             Loader {
                 id: watchLoader
                 active: tab.hadWatch

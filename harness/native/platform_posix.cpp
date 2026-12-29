@@ -1,5 +1,5 @@
-// POSIX (Linux) platform layer of the harness; counterpart of platform_win.cpp. Built for x86-64 Linux and for
-// 32-bit ARM Linux (musl, static) by scripts/arm32/build.sh.
+// POSIX (Linux, macOS) platform layer of the harness; counterpart of platform_win.cpp. Built for x86-64 Linux and for
+// 32-bit ARM Linux (musl, static) by scripts/arm32/build.sh, and into the core on macOS (core/CMakeLists.txt).
 //
 // HTTPS: a static ARM binary under an emulator has no TLS stack, so the one request the harness makes itself
 // (att/log, jnn) is handed to the host through files: with BT_HTTP_RELAY=<dir> the request is written to
@@ -21,14 +21,23 @@
 #include <sstream>
 #include "platform.h"
 #include "engine.h"
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#include <mach/mach.h>
+#endif
 
 void harness_hang_abort();
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_cond = PTHREAD_COND_INITIALIZER;
 static Engine* g_wdEngine; static double g_wdTimeout; static unsigned g_wdGen; static bool g_wdArmed;
 
+#ifdef __APPLE__
+static const clockid_t WAIT_CLOCK = CLOCK_REALTIME;   // the only clock pthread_cond_timedwait knows there
+#else
+static const clockid_t WAIT_CLOCK = CLOCK_MONOTONIC;
+#endif
 static void deadline(timespec& ts, double ms) {
-  clock_gettime(CLOCK_MONOTONIC, &ts);
+  clock_gettime(WAIT_CLOCK, &ts);
   long long ns = (long long)ts.tv_nsec + (long long)(ms * 1e6);
   ts.tv_sec += (time_t)(ns / 1000000000LL); ts.tv_nsec = (long)(ns % 1000000000LL);
 }
@@ -48,7 +57,9 @@ static void* watchdog(void*) {
   return nullptr;
 }
 void plat_init() {
-  pthread_condattr_t ca; pthread_condattr_init(&ca); pthread_condattr_setclock(&ca, CLOCK_MONOTONIC); pthread_cond_init(&g_cond, &ca);
+#ifndef __APPLE__
+  pthread_condattr_t ca; pthread_condattr_init(&ca); pthread_condattr_setclock(&ca, WAIT_CLOCK); pthread_cond_init(&g_cond, &ca);
+#endif
   pthread_t t; pthread_attr_t a; pthread_attr_init(&a); pthread_attr_setstacksize(&a, 256 * 1024);
   pthread_create(&t, &a, watchdog, nullptr); pthread_detach(t);
 }
@@ -59,7 +70,11 @@ void plat_watchdog_disarm() {
   pthread_mutex_lock(&g_lock); g_wdEngine = nullptr; g_wdArmed = false; g_wdGen++; pthread_cond_broadcast(&g_cond); pthread_mutex_unlock(&g_lock);
 }
 const char* plat_arch() {
-#if defined(__arm__)
+#if defined(__APPLE__) && defined(__aarch64__)
+  return "macos-arm64";
+#elif defined(__APPLE__)
+  return "macos-x64";
+#elif defined(__arm__)
   return "linux-armv7";
 #elif defined(__aarch64__)
   return "linux-arm64";
@@ -76,6 +91,16 @@ double plat_random() {
   if (fd >= 0) { if (read(fd, &v, sizeof v) != (ssize_t)sizeof v) v = (unsigned)rand(); close(fd); } else v = (unsigned)rand();
   return (double)v / 4294967296.0;
 }
+#ifdef __APPLE__
+PlatMem plat_mem() {   // priv: the physical footprint, the figure Activity Monitor shows
+  static long long peakPriv = 0; PlatMem m; task_vm_info_data_t i{}; mach_msg_type_number_t n = TASK_VM_INFO_COUNT;
+  if (task_info(mach_task_self(), TASK_VM_INFO, (task_info_t)&i, &n) != KERN_SUCCESS) return m;
+  m.ws = (long long)i.resident_size; m.peakWs = (long long)i.resident_size_peak; m.priv = (long long)i.phys_footprint;
+  if (m.priv > peakPriv) peakPriv = m.priv;
+  m.peakPriv = peakPriv;
+  return m;
+}
+#else
 // ws = resident set, priv = anonymous resident memory plus swap (the closest thing to Windows' private bytes that
 // is actually backed by RAM); peaks from the kernel (VmHWM) and, for priv, the largest value this function saw.
 // Under qemu-user /proc/self describes the emulator, not the guest; use the system guest for memory figures.
@@ -94,6 +119,7 @@ PlatMem plat_mem() {
   m.peakPriv = peakPriv;
   return m;
 }
+#endif
 void plat_sleep_ms(double ms) { if (ms < 1) ms = 1; timespec ts; ts.tv_sec = (time_t)(ms / 1000); ts.tv_nsec = (long)((ms - ts.tv_sec * 1000.0) * 1e6); nanosleep(&ts, nullptr); }
 void plat_mkdirs_for(const std::string& filePath) {
   for (size_t i = 1; i < filePath.size(); i++)
@@ -134,6 +160,21 @@ bool plat_http_post_json(const std::string& host, const std::string& path, const
 }
 // "standard|daylight" English long names of the zone. A device would ask its time-zone API; here the caller says
 // (BT_TZNAMES), otherwise the shim's built-in table is used.
-std::string plat_tznames() { const char* s = getenv("BT_TZNAMES"); return s ? s : ""; }
+std::string plat_tznames() {
+  const char* s = getenv("BT_TZNAMES");
+  if (s) return s;
+  std::string out;
+#ifdef __APPLE__
+  CFTimeZoneRef tz = CFTimeZoneCopySystem(); CFLocaleRef en = CFLocaleCreate(nullptr, CFSTR("en_US"));
+  for (CFTimeZoneNameStyle style : {kCFTimeZoneNameStyleStandard, kCFTimeZoneNameStyleDaylightSaving}) {
+    char buf[128] = ""; CFStringRef n = CFTimeZoneCopyLocalizedName(tz, style, en);
+    if (n) { CFStringGetCString(n, buf, sizeof buf, kCFStringEncodingUTF8); CFRelease(n); }
+    if (style == kCFTimeZoneNameStyleDaylightSaving) out += "|";
+    out += buf;
+  }
+  CFRelease(en); CFRelease(tz);
+#endif
+  return out;
+}
 void plat_exit_now(int code) { fflush(stdout); _exit(code); }
 void plat_reset_peaks() { int fd = open("/proc/self/clear_refs", O_WRONLY); if (fd >= 0) { if (write(fd, "5", 1) != 1) {} close(fd); } }

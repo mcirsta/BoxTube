@@ -12,6 +12,9 @@
 #define NOMINMAX
 #include <windows.h>
 #endif
+#ifdef Q_OS_MACOS
+#include "macos.h"
+#endif
 #include <clocale>
 #include "boxtube.h"
 #include "videolist.h"
@@ -22,9 +25,14 @@ static void coreLog(void*, const char* line) { qInfo("core: %s", line); }
 
 // The core reads its scripts from <root>/harness/js and <root>/core/js. Development layout: the executable sits
 // somewhere below the source tree; its data then goes to <root>/build/btdata. Installed (packaging/windows): the
-// scripts sit beside the executable, and the data goes to the user's own folder (%LOCALAPPDATA%\BoxTube).
+// scripts sit beside the executable (macOS: in the bundle's Resources), and the data goes to the user's own folder (%LOCALAPPDATA%\BoxTube,
+// ~/Library/Application Support/BoxTube).
 static QString findRoot() {
   QDir d(QCoreApplication::applicationDirPath());
+#ifdef Q_OS_MACOS
+  const QDir res(d.absoluteFilePath("../Resources"));
+  if (QFileInfo::exists(res.filePath("core/js/session.js"))) return QDir::cleanPath(res.absolutePath());
+#endif
   for (int i = 0; i < 8; i++) {
     if (QFileInfo::exists(d.filePath("core/js/session.js"))) return d.absolutePath();
     if (!d.cdUp()) break;
@@ -43,13 +51,19 @@ int main(int argc, char* argv[]) {
   QGuiApplication::setDesktopFileName("boxtube");   // Linux: matches boxtube.desktop, so the dock shows its icon
   QIcon icon;   // title bar, taskbar and Alt+Tab; each takes the size it needs
   for (int size : {16, 20, 24, 32, 40, 48, 64, 128, 256}) icon.addFile(QString(":/icons/boxtube-%1.png").arg(size), QSize(size, size));
+#ifndef Q_OS_MACOS   // the bundle's icon is the Dock's
   QGuiApplication::setWindowIcon(icon);
-  std::setlocale(LC_NUMERIC, "C");   // libmpv requires it
+#endif
+  std::setlocale(LC_NUMERIC, "C");   // numbers in text have a point: for the core, and libmpv requires it
 
   const QString root = findRoot();
   if (root.isEmpty()) qFatal("cannot find the BoxTube scripts (core/js) above %s", qPrintable(QCoreApplication::applicationDirPath()));
   // Session, account and caches; BOXTUBE_DATA points elsewhere (a second, logged-out profile for testing).
+#ifdef Q_OS_MACOS
+  const bool installed = root.endsWith("/Contents/Resources");
+#else
   const bool installed = QDir(root) == QDir(QCoreApplication::applicationDirPath());
+#endif
   const QString data = !qEnvironmentVariableIsEmpty("BOXTUBE_DATA") ? qEnvironmentVariable("BOXTUBE_DATA")
                      : installed ? QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/BoxTube" : root + "/build/btdata";
   QDir().mkpath(data);
@@ -57,6 +71,9 @@ int main(int argc, char* argv[]) {
   QGuiApplication::setOrganizationName("BoxTube");
   QSettings::setDefaultFormat(QSettings::IniFormat);
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data);
+#ifdef Q_OS_MACOS
+  QQuickWindow::setDefaultAlphaBuffer(true);   // the picture lies under what Qt draws (app/native-mac/nativesurface.h)
+#endif
   const QByteArray rootU = QDir::toNativeSeparators(root).toUtf8(), dataU = QDir::toNativeSeparators(data).toUtf8();
   bt_config cfg{};
   cfg.root_dir = rootU.constData(); cfg.data_dir = dataU.constData(); cfg.log = coreLog;
@@ -69,6 +86,9 @@ int main(int argc, char* argv[]) {
   {
     QQmlApplicationEngine engine;
     engine.addImageProvider("bt", new ThumbnailProvider);
+#ifdef Q_OS_MACOS
+    engine.addImageProvider("symbol", new SymbolProvider);
+#endif
     const QStringList args = app.arguments();
     engine.setInitialProperties({{"initialLink", args.size() > 1 ? args.at(1) : QString()}});
     QObject::connect(&engine, &QQmlApplicationEngine::objectCreationFailed, &app, [] { QCoreApplication::exit(1); }, Qt::QueuedConnection);

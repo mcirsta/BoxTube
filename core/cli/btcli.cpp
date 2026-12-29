@@ -9,6 +9,11 @@
 #include <thread>
 #include <vector>
 
+#ifdef _WIN32
+static int seekTo(FILE* f, long long at, int from) { return _fseeki64(f, at, from); }
+#else
+static int seekTo(FILE* f, long long at, int from) { return fseeko(f, (off_t)at, from); }
+#endif
 static const char* arg(int argc, char** argv, const char* k, const char* d) {
   for (int i = 2; i + 1 < argc; i++) if (!strcmp(argv[i], k)) return argv[i + 1];
   return d;
@@ -262,7 +267,7 @@ int main(int argc, char** argv) {
     const double d0 = nowMs();
     const int rc = bt_sabr_fetch(core, dv, fv, fa, atoll(arg(argc, argv, "--start", "0")), 1000, [](void* u, const bt_format* f, long long at, const unsigned char* p, size_t n) -> int {
       Files* x = (Files*)u; const int k = f == x->f[0] ? 0 : 1;
-      if (_fseeki64(x->fp[k], at, SEEK_SET) || fwrite(p, 1, n, x->fp[k]) != n) return 1;
+      if (seekTo(x->fp[k], at, SEEK_SET) || fwrite(p, 1, n, x->fp[k]) != n) return 1;
       x->bytes[k] += (long long)n;
       return 0;
     }, &fl);
@@ -320,7 +325,7 @@ int main(int argc, char** argv) {
       for (const Step& st : plan) {
         const long long at = size * st.pct / 100;
         if (bt_stream_seek(r.s, at) != at) { r.err = "seek failed"; return; }
-        _fseeki64(r.ref, at, SEEK_SET);
+        seekTo(r.ref, at, SEEK_SET);
         long long left = st.mb < 0 ? size - at : (st.mb << 20), pos = at;
         const double t0 = nowMs(); double first = -1;
         while (left > 0) {

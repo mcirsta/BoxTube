@@ -16,8 +16,8 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
-#endif
 #include <objbase.h>
+#endif
 extern "C" {
 #include <libavcodec/avcodec.h>
 #include <libavformat/avformat.h>
@@ -178,7 +178,9 @@ std::string toMp3(const std::string& in, const std::string& out) {
   std::string err;
   int64_t pts = 0;
   int e = 0;
+#ifdef _WIN32
   const bool com = SUCCEEDED(CoInitializeEx(nullptr, COINIT_MULTITHREADED));   // Media Foundation is COM
+#endif
   // Encode what the fifo holds in the encoder's frame size (all of it at the end), and write the packets out.
   auto drain = [&](bool all) -> bool {
     const int size = enc->frame_size > 0 ? enc->frame_size : 1152;
@@ -262,7 +264,9 @@ std::string toMp3(const std::string& in, const std::string& out) {
   avcodec_free_context(&dec); avcodec_free_context(&enc);
   if (ic) avformat_close_input(&ic);
   if (oc) { if (oc->pb) avio_closep(&oc->pb); avformat_free_context(oc); }
+#ifdef _WIN32
   if (com) CoUninitialize();
+#endif
   if (!err.empty()) removeFile(out);
   return err;
 }

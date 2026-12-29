@@ -1,12 +1,36 @@
-# BoxTube core library and btcli. Windows x64 for now: clang-cl (QuickJS-NG is built with it), prebuilt
+# BoxTube core library and btcli. Windows x64 and macOS. Windows: clang-cl (QuickJS-NG is built with it), prebuilt
 # third-party libraries from build/third_party (scripts/build-mbedtls-win.cmd, build-curl-win.cmd).
 cmake_minimum_required(VERSION 3.20)
+if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 14.4 CACHE STRING "Qt 6.12's minimum")
+endif()
 project(boxtube_core CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 get_filename_component(BT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/.." ABSOLUTE)
 set(BT_TP "${BT_ROOT}/build/third_party")
+if(APPLE)
+  # macOS: the libraries of scripts/build-deps-mac.sh
+  set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+  set(BT_FFMPEG_SRC "${BT_ROOT}/third_party/ffmpeg")
+  set(BT_FFMPEG_BUILD "${BT_TP}/ffmpeg-dl")
+  add_library(boxtube_core STATIC
+    src/bt_core.cpp src/bt_http.cpp src/bt_secret.cpp src/bt_chrome.cpp src/bt_net.cpp src/bt_download.cpp src/bt_sabr.cpp src/bt_sponsor.cpp src/bt_thread_mac.cpp
+    ${BT_ROOT}/harness/native/adapter_quickjs.cpp ${BT_ROOT}/harness/native/platform_posix.cpp)
+  target_include_directories(boxtube_core PUBLIC include PRIVATE ${BT_ROOT}/engines/quickjs-ng ${BT_ROOT}/harness/native ${BT_TP}/curl/include ${BT_TP}/mbedtls/include)
+  target_compile_definitions(boxtube_core PRIVATE CURL_STATICLIB NDEBUG MBEDTLS_THREADING_C MBEDTLS_THREADING_PTHREAD)
+  # Every std::thread of the core and the app gets a larger stack (src/bt_thread_mac.cpp).
+  target_compile_definitions(boxtube_core PUBLIC pthread_create=bt_pthread_create)
+  set_source_files_properties(src/bt_thread_mac.cpp PROPERTIES COMPILE_OPTIONS "-Upthread_create")
+  set_source_files_properties(src/bt_download.cpp src/bt_sponsor.cpp PROPERTIES INCLUDE_DIRECTORIES "${BT_FFMPEG_BUILD};${BT_FFMPEG_SRC}")
+  target_link_libraries(boxtube_core PUBLIC
+    ${BT_FFMPEG_BUILD}/libavformat.a ${BT_FFMPEG_BUILD}/libavcodec.a ${BT_FFMPEG_BUILD}/libswresample.a ${BT_FFMPEG_BUILD}/libavutil.a
+    ${BT_ROOT}/build/quickjs-ng/mac/libqjs.a ${BT_TP}/curl/lib/libcurl.a
+    ${BT_TP}/curldeps/lib/libnghttp2.a ${BT_TP}/curldeps/lib/libbrotlidec.a ${BT_TP}/curldeps/lib/libbrotlicommon.a z
+    ${BT_TP}/mbedtls/lib/libmbedtls.a ${BT_TP}/mbedtls/lib/libmbedx509.a ${BT_TP}/mbedtls/lib/libtfpsacrypto.a
+    "-framework CoreFoundation" "-framework SystemConfiguration" "-framework Security" "-framework CoreServices")
+else()
 set(BT_QJS_LIB "${BT_ROOT}/build/quickjs-ng/x64-clang/qjs.lib" CACHE FILEPATH "QuickJS-NG static library")
 
 add_library(boxtube_core STATIC
@@ -26,6 +50,7 @@ target_link_libraries(boxtube_core PUBLIC ${BT_QJS_LIB} ${BT_TP}/curl-x64/lib/li
   ${BT_TP}/curldeps-x64/lib/nghttp2.lib ${BT_TP}/curldeps-x64/lib/brotlidec.lib ${BT_TP}/curldeps-x64/lib/brotlicommon.lib ${BT_TP}/curldeps-x64/lib/zs.lib
   ${BT_TP}/mbedtls-x64/lib/mbedtls.lib ${BT_TP}/mbedtls-x64/lib/mbedx509.lib ${BT_TP}/mbedtls-x64/lib/tfpsacrypto.lib
   ws2_32 crypt32 bcrypt advapi32 iphlpapi secur32 winhttp psapi)
+endif()
 
 add_executable(btcli cli/btcli.cpp)
 target_link_libraries(btcli PRIVATE boxtube_core)

@@ -5,6 +5,9 @@
 #include <d3d11.h>
 #include <initguid.h>
 #endif
+#ifdef __APPLE__
+#include "macos.h"
+#endif
 
 #ifdef _WIN32
 // Profiles from d3d11.h, spelled out in case the SDK headers predate them.
@@ -38,21 +41,28 @@ DecodeCaps probeDecodeCaps(int screenPixelHeight) {
     dev->Release();
   }
 #endif
+#ifdef __APPLE__
+  c.av1Hardware = macDecodesAv1(); c.vp9Hardware = macDecodesVp9();
+#endif
   return c;
 }
 
 static bool starts(const char* s, const char* p) { return s && strncmp(s, p, strlen(p)) == 0; }
 
+static bool isHdr(const bt_format* f) { return f->quality && strstr(f->quality, "HDR"); }   // as YouTube labels them: "1080p60 HDR"
+
 // Codec preference for a video format; 0 when this machine should not play it.
-static int videoPref(const bt_format* f, const DecodeCaps& caps, bool& hardware) {
-  hardware = false;
+static int videoPref(const bt_format* f, const DecodeCaps& caps, bool& hardware, bool& hdr) {
+  hardware = hdr = false;
   if (f->content_length <= 0 || strchr(f->codecs, ',') || f->height > caps.maxHeight) return 0;
   if (starts(f->codecs, "av01")) {   // av01.<profile>.<level><tier>.<bit depth>: profile 0, 8-bit
     const char* d = strrchr(f->codecs, '.');
+    if (caps.hdr && (caps.av1Hardware || caps.av1Software) && starts(f->codecs, "av01.0.") && isHdr(f)) { hdr = true; hardware = caps.av1Hardware; return hardware ? 8 : 1; }
     if (!starts(f->codecs, "av01.0.") || !d || atoi(d + 1) != 8) return 0;
     if (caps.av1Hardware) { hardware = true; return 6; }
     return caps.av1Software ? 3 : 0;
   }
+  if (caps.hdr && (!strcmp(f->codecs, "vp9.2") || starts(f->codecs, "vp09.02.")) && isHdr(f)) { hardware = hdr = true; return 7; }   // profile 2 (10-bit)
   if (!strcmp(f->codecs, "vp9") || starts(f->codecs, "vp09.00.")) {   // profile 0 (8-bit)
     if (caps.vp9Hardware) { hardware = true; return 5; }
     return 2;
@@ -68,13 +78,13 @@ int buildLadder(const bt_video* v, const DecodeCaps& caps, Rung* out, int max) {
   for (int i = 0; i < bt_video_format_count(v); i++) {
     const bt_format* f = bt_video_format(v, i);
     if (!starts(f->mime, "video/")) continue;
-    bool hw; const int pref = videoPref(f, caps, hw);
+    bool hw, hdr; const int pref = videoPref(f, caps, hw, hdr);
     if (!pref) continue;
-    const Rung r{i, f->width, f->height, f->fps, f->content_length > 0 && secs > 0 ? f->content_length * 8.0 / secs : double(f->bitrate), hw, f->quality};
+    const Rung r{i, f->width, f->height, f->fps, f->content_length > 0 && secs > 0 ? f->content_length * 8.0 / secs : double(f->bitrate), hw, f->quality, hdr};
     int k = 0;
     while (k < n && out[k].height != f->height) k++;
     if (k < n) {
-      if (f->fps > out[k].fps || (f->fps == out[k].fps && pref > prefs[k])) { out[k] = r; prefs[k] = pref; }
+      if (hdr != out[k].hdr ? hdr : f->fps > out[k].fps || (f->fps == out[k].fps && pref > prefs[k])) { out[k] = r; prefs[k] = pref; }
       continue;
     }
     if (n == max || n == 64) continue;

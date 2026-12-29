@@ -6,9 +6,11 @@ import BoxTube
 // opening its choices (Quality, Audio track, Subtitles, Playback speed).
 Popup {
     id: root
-    required property MpvItem player
+    required property PlayerItem player
     property string page: ""   // "" the list, else "quality" | "audio" | "subtitles" | "speed"
     property bool details: false   // show the formats playing (resolution, codecs) in the control bar
+    property bool hdrPossible: false
+    onAboutToShow: hdrPossible = player.hdrPossible()   // the window may be on another screen now
     readonly property var speeds: [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2]
     function speedLabel(s) { return s === 1 ? qsTr("Normal") : String(s) }
 
@@ -82,6 +84,12 @@ Popup {
                 more: true
                 value: root.speedLabel(root.player.speed)
                 onClicked: root.page = "speed"
+            }
+            Row2 {   // where the player and the screen can show it; for videos that have it
+                label: qsTr("HDR")
+                visible: root.hdrPossible
+                value: root.player.hdr ? qsTr("On") : qsTr("Off")
+                onClicked: root.player.hdr = !root.player.hdr
             }
             Row2 {
                 label: qsTr("Stream details")

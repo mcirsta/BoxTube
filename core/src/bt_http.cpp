@@ -60,12 +60,16 @@ void Http::globalInit() {
 static std::string g_bundledRoots;
 void Http::setBundledRoots(const std::string& pemPath) { g_bundledRoots = pemPath; }
 
-#ifdef _WIN32
+// Elsewhere than on Windows the bundled list is all: mbedTLS reads no system store.
 // The Windows store holds only the roots Windows has needed so far (it fetches others on demand, which mbedTLS cannot);
 // Google's own roots were missing on a test PC. So: the store plus the bundled Mozilla list, built once per process.
 static const std::string& trustedRootsPem() {
   static const std::string pem = [] {
+#ifdef _WIN32
     std::string p = windowsRootsPem();
+#else
+    std::string p;
+#endif
     if (!g_bundledRoots.empty()) {
       if (FILE* f = fopen(g_bundledRoots.c_str(), "rb")) {
         char buf[65536]; size_t n; p += "\n";
@@ -77,7 +81,6 @@ static const std::string& trustedRootsPem() {
   }();
   return pem;
 }
-#endif
 
 Http::Http() { globalInit(); curl = curl_easy_init(); }   // globalInit first: curl would otherwise start mbedTLS without its mutexes
 Http::~Http() { if (curl) curl_easy_cleanup((CURL*)curl); }
@@ -116,14 +119,12 @@ static size_t onHeader(char* p, size_t sz, size_t n, void* u) {
 bool Http::setTrust(void* easy, const std::string& caFile, std::string& err) {
   CURL* h = (CURL*)easy;
   if (!caFile.empty()) curl_easy_setopt(h, CURLOPT_CAINFO, caFile.c_str());
-#ifdef _WIN32
   else {
     const std::string& roots = trustedRootsPem();
-    if (roots.empty()) { err = "no trusted root certificates (Windows store empty, no bundle and no ca_file)"; return false; }
+    if (roots.empty()) { err = "no trusted root certificates (no system store, no bundle and no ca_file)"; return false; }
     curl_blob b; b.data = (void*)roots.data(); b.len = roots.size(); b.flags = CURL_BLOB_NOCOPY;
     curl_easy_setopt(h, CURLOPT_CAINFO_BLOB, &b);
   }
-#endif
   return true;
 }
 

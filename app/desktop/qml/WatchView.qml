@@ -171,10 +171,26 @@ Item {
                     color: "black"
                     radius: root.fullscreen ? 0 : 12
 
-                    MpvItem {
+                    PlayerItem {
                         id: player
                         anchors.fill: parent
                         subtitleLift: controls.shown && height > 0 ? 96 / height : 0   // above the control bar while it shows
+                    }
+                    Label {   // subtitles, where the player leaves them to the page (sizes of a 720-line picture)
+                        readonly property real unit: parent.height / 720
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: (22 + player.subtitleLift * 720) * unit
+                        width: parent.width - 50 * unit
+                        visible: text.length > 0
+                        text: player.subtitleText
+                        textFormat: Text.PlainText
+                        color: "white"
+                        font.pixelSize: Math.max(12, 38 * unit)
+                        style: Text.Outline
+                        styleColor: "black"
+                        wrapMode: Text.Wrap
+                        horizontalAlignment: Text.AlignHCenter
                     }
                     // Audio only (Quality menu): the video's picture in place of the video, and a quiet mark saying so.
                     RoundedImage {
@@ -423,7 +439,7 @@ Item {
                                 color: "#ccffffff"
                                 font.pixelSize: 12
                             }
-                            AbstractButton {   // subtitles on or off (MpvItem::toggleSubtitles picks the language)
+                            AbstractButton {   // subtitles on or off (PlayerItem::toggleSubtitles picks the language)
                                 id: ccButton
                                 visible: player.subtitles.length > 0
                                 Layout.preferredWidth: 36
@@ -766,6 +782,8 @@ Item {
                     }
                     ColumnLayout {
                         id: aboutText
+                        Accessible.role: Accessible.Grouping
+                        Accessible.name: root.page.description || ""   // for the description below, which is hidden from screen readers
                         x: 12
                         y: 12
                         width: parent.width - 24
@@ -783,6 +801,7 @@ Item {
                             Layout.fillWidth: true
                             text: root.linkify(root.page.description)
                             textFormat: Text.StyledText
+                            Accessible.ignored: true   // Qt 6.12.1 crashes when asked for this text's links (QQuickTextPrivate::getLinks), seen on macOS
                             color: Theme.text
                             linkColor: Theme.link
                             font.pixelSize: 14

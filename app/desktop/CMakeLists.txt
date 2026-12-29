@@ -1,23 +1,44 @@
-# BoxTube desktop (Qt 6 Quick + libmpv over the core). Windows x64 for now.
+# BoxTube desktop (Qt 6 Quick over the core; plays with libmpv, on macOS with app/native-mac). Windows x64 and macOS.
 cmake_minimum_required(VERSION 3.21)
+if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
+  set(CMAKE_OSX_DEPLOYMENT_TARGET 14.4 CACHE STRING "Qt 6.12's minimum")
+endif()
 project(boxtube_desktop VERSION 0.1.0 LANGUAGES CXX)   # the version the installer carries (scripts/package-windows.ps1)
 if(WIN32)
   enable_language(RC)   # boxtube.rc: the program icon
+endif()
+if(APPLE)
+  enable_language(C OBJCXX)
 endif()
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreadedDLL")
 get_filename_component(BT_ROOT "${CMAKE_CURRENT_SOURCE_DIR}/../.." ABSOLUTE)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2 OpenGL)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickControls2)
 qt_standard_project_setup(REQUIRES 6.5)
 
 add_subdirectory(${BT_ROOT}/core ${CMAKE_BINARY_DIR}/core)
 
 qt_add_executable(boxtube WIN32
-  src/main.cpp src/mpvitem.cpp src/mpvitem.h src/formats.cpp src/formats.h src/abr.cpp src/abr.h src/videorenderer.cpp src/videorenderer.h src/videolist.cpp src/videolist.h src/account.cpp src/account.h src/downloads.cpp src/downloads.h src/sponsorblock.cpp src/sponsorblock.h src/windowframe.cpp src/windowframe.h)
+  src/main.cpp src/playeritem.cpp src/playeritem.h src/playing.h src/formats.cpp src/formats.h src/abr.cpp src/abr.h src/videolist.cpp src/videolist.h src/account.cpp src/account.h src/downloads.cpp src/downloads.h src/sponsorblock.cpp src/sponsorblock.h src/windowframe.cpp src/windowframe.h)
 if(WIN32)
   target_sources(boxtube PRIVATE boxtube.rc)
+endif()
+if(APPLE)
+  # app/native-mac: the player on macOS's own parts
+  set(BT_NATIVE ${BT_ROOT}/app/native-mac)
+  set(BT_DAV1D ${BT_ROOT}/third_party/dav1d-1.5.5/include)
+  set(BT_NATIVE_SOURCES ${BT_NATIVE}/nativeplayer.mm ${BT_NATIVE}/nativesurface.mm ${BT_NATIVE}/videodecoder.mm)
+  target_sources(boxtube PRIVATE src/macos.mm src/macos.h src/playeritem_mac.cpp ${BT_NATIVE_SOURCES} ${BT_NATIVE}/vp9feed.cpp)
+  set_source_files_properties(${BT_NATIVE_SOURCES} PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+  target_include_directories(boxtube PRIVATE ${BT_NATIVE} ${BT_ROOT}/build/third_party/ffmpeg-dl ${BT_ROOT}/third_party/ffmpeg ${BT_DAV1D})
+  set_target_properties(boxtube PROPERTIES MACOSX_BUNDLE TRUE OUTPUT_NAME BoxTube MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_SOURCE_DIR}/Info.plist.in
+    BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH "@executable_path/../Frameworks")
+else()
+  find_package(Qt6 6.5 REQUIRED COMPONENTS OpenGL)
+  target_sources(boxtube PRIVATE src/playeritem_mpv.cpp src/videorenderer.cpp src/videorenderer.h)
+  target_include_directories(boxtube PRIVATE ${BT_ROOT}/third_party/mpv-0.42.0/include)
 endif()
 # The icon at every size (app/icons, made by scripts/make-icons.mjs): window and taskbar icon, the header's logo.
 set(BT_ICON_SIZES 16 20 24 32 40 48 64 128 256 512)
@@ -30,9 +51,14 @@ qt_add_qml_module(boxtube URI BoxTube VERSION 1.0 QML_FILES qml/Main.qml qml/The
   qml/Sections.qml qml/ShortCard.qml qml/PlaylistCard.qml qml/CommentBody.qml qml/CommentRow.qml qml/PlaylistView.qml qml/ShortsView.qml qml/AccountButton.qml qml/PlayerSettings.qml qml/WheelScroll.qml
   qml/Glyph.qml qml/MenuEntry.qml qml/ThemeChoices.qml qml/Sidebar.qml qml/ShareMenu.qml qml/DownloadMenu.qml qml/DownloadChoices.qml qml/ListDownloadMenu.qml qml/StreamingChoices.qml qml/AudioOnlyChoice.qml qml/SponsorBlockEntry.qml qml/SponsorBlockPage.qml qml/AppearanceEntry.qml qml/AppearancePage.qml qml/BrowserTab.qml qml/TabStrip.qml qml/NewTabOpener.qml)
 
-target_include_directories(boxtube PRIVATE src ${BT_ROOT}/third_party/mpv-0.42.0/include)
-target_link_libraries(boxtube PRIVATE Qt6::Quick Qt6::QuickControls2 Qt6::OpenGL boxtube_core
-  ${BT_ROOT}/build/third_party/mpv-x64-build/mpv-2.lib d3d11 dxgi ole32)
+target_include_directories(boxtube PRIVATE src)
+target_link_libraries(boxtube PRIVATE Qt6::Quick Qt6::QuickControls2 boxtube_core)
+if(APPLE)
+  target_link_libraries(boxtube PRIVATE ${BT_ROOT}/build/third_party/dav1d/src/libdav1d.a
+    "-framework AppKit" "-framework AVFoundation" "-framework QuartzCore" "-framework CoreVideo" "-framework VideoToolbox" "-framework CoreMedia")
+else()
+  target_link_libraries(boxtube PRIVATE Qt6::OpenGL ${BT_ROOT}/build/third_party/mpv-x64-build/mpv-2.lib d3d11 dxgi ole32)
+endif()
 
 # Linux: the menu entry and the icon in the hicolor theme
 if(UNIX AND NOT APPLE)

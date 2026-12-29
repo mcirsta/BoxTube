@@ -8,7 +8,7 @@ still get plain addresses, but also a SABR address. This plan is for the day the
 ## Why it fits
 
 The app never hands mpv a web address. mpv reads each track as bytes through the core (`bt_stream`, the `bt://`
-streams in `mpvitem.cpp`), and downloads use `bt_fetch`. SABR media packets say which bytes of the original file they
+streams in `playeritem_mpv.cpp`), and downloads use `bt_fetch`. SABR media packets say which bytes of the original file they
 carry (`MEDIA_HEADER`: start byte, length, segment number, start time), so the core can rebuild the same file it now
 downloads by address. With SABR behind `bt_stream` and `bt_fetch`, the player, the quality menu, downloads and MP3
 conversion stay as they are.

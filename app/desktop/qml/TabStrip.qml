@@ -130,7 +130,7 @@ Rectangle {
             onClicked: root.added()
             ToolTip.visible: hovered
             ToolTip.delay: 600
-            ToolTip.text: qsTr("New tab (Ctrl+T)")
+            ToolTip.text: Qt.platform.os === "osx" ? qsTr("New tab (⌘T)") : qsTr("New tab (Ctrl+T)")
             background: Item {
                 Rectangle { anchors.centerIn: parent; width: 28; height: 28; radius: 14; color: plus.hovered ? Theme.hover : "transparent" }
             }

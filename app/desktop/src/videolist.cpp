@@ -1,5 +1,5 @@
 #include "videolist.h"
-#include "mpvitem.h"
+#include "playeritem.h"
 #include <QCoreApplication>
 #include <QImage>
 #include <QPointer>
@@ -136,10 +136,10 @@ void VideoList::start(int kind, const QString& query, int chip) {
   const bt_list* from = fromChips ? m_chipList : m_last;
   std::thread([self, ticket, kind, q, keep, keepChips, from, chip] {
     bt_list* l = nullptr;
-    const int rc = kind == 0 ? bt_home(MpvItem::core(), &l) : kind == 4 ? bt_subscriptions(MpvItem::core(), &l) : kind == 1 ? bt_search(MpvItem::core(), q.constData(), &l)
-                 : kind == 5 ? bt_history(MpvItem::core(), &l) : kind == 6 ? bt_my_playlists(MpvItem::core(), &l) : kind == 7 ? bt_my_playlist(MpvItem::core(), q.constData(), &l)
-                 : kind == 3 ? bt_list_chip_open(MpvItem::core(), from, chip, &l) : bt_list_more(MpvItem::core(), from, &l);
-    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    const int rc = kind == 0 ? bt_home(PlayerItem::core(), &l) : kind == 4 ? bt_subscriptions(PlayerItem::core(), &l) : kind == 1 ? bt_search(PlayerItem::core(), q.constData(), &l)
+                 : kind == 5 ? bt_history(PlayerItem::core(), &l) : kind == 6 ? bt_my_playlists(PlayerItem::core(), &l) : kind == 7 ? bt_my_playlist(PlayerItem::core(), q.constData(), &l)
+                 : kind == 3 ? bt_list_chip_open(PlayerItem::core(), from, chip, &l) : bt_list_more(PlayerItem::core(), from, &l);
+    const QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
     std::shared_ptr<void> owner(l, [](void* p) { bt_list_free((bt_list*)p); });
     QMetaObject::invokeMethod(qApp, [self, ticket, kind, owner, l, err] {
       if (!self || ticket != self->m_ticket) return;   // gone, or a newer request
@@ -202,8 +202,8 @@ void WatchPage::loadIn(const QString& videoId, const QString& playlistId, int in
   const QByteArray id = videoId.toUtf8(), list = playlistId.toUtf8();
   std::thread([self, ticket, id, list, index] {
     bt_page* p = nullptr;
-    const int rc = list.isEmpty() ? bt_watch(MpvItem::core(), id.constData(), &p) : bt_watch_in(MpvItem::core(), id.constData(), list.constData(), index, &p);
-    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    const int rc = list.isEmpty() ? bt_watch(PlayerItem::core(), id.constData(), &p) : bt_watch_in(PlayerItem::core(), id.constData(), list.constData(), index, &p);
+    const QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
     std::shared_ptr<bt_page> page(p, bt_page_free);
     QMetaObject::invokeMethod(qApp, [self, ticket, page, err] {
       if (!self || ticket != self->m_ticket) return;
@@ -230,8 +230,8 @@ void ChannelPage::start(const QString& id, int tab) {
   const QByteArray idUtf8 = id.toUtf8();
   std::thread([self, ticket, idUtf8, from, tab] {
     bt_page* p = nullptr;
-    const int rc = from ? bt_channel_tab(MpvItem::core(), from.get(), tab, &p) : bt_channel(MpvItem::core(), idUtf8.constData(), &p);
-    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    const int rc = from ? bt_channel_tab(PlayerItem::core(), from.get(), tab, &p) : bt_channel(PlayerItem::core(), idUtf8.constData(), &p);
+    const QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
     std::shared_ptr<bt_page> page(p, bt_page_free);
     QMetaObject::invokeMethod(qApp, [self, ticket, page, err] {
       if (!self || ticket != self->m_ticket) return;
@@ -299,24 +299,24 @@ void CommentList::loadFor(WatchPage* page) {
   const std::shared_ptr<bt_page> p = page ? page->page() : nullptr;
   if (!p || !*bt_page_field(p.get(), "_comments")) return;
   m_loaded = true; m_title.clear(); m_chips.clear(); m_selectedChip = -1; m_chipOwner.reset(); m_chipList = nullptr;
-  start([p](bt_list** out) { return bt_page_comments(MpvItem::core(), p.get(), out); }, false, p);
+  start([p](bt_list** out) { return bt_page_comments(PlayerItem::core(), p.get(), out); }, false, p);
 }
 void CommentList::loadReplies(CommentList* from, int row) {
   if (!from || row < 0 || row >= from->m_rows.size()) return;
   const Row r = from->m_rows.at(row);
   m_loaded = true;
-  start([r](bt_list** out) { return bt_comment_replies(MpvItem::core(), r.list, r.at, out); }, false, r.owner);
+  start([r](bt_list** out) { return bt_comment_replies(PlayerItem::core(), r.list, r.at, out); }, false, r.owner);
 }
 void CommentList::loadMore() {
   if (m_busy || !hasMore()) return;
   const bt_list* l = m_last;
-  start([l](bt_list** out) { return bt_list_more(MpvItem::core(), l, out); }, true, m_owner);
+  start([l](bt_list** out) { return bt_list_more(PlayerItem::core(), l, out); }, true, m_owner);
 }
 void CommentList::openChip(int index) {
   if (!m_chipList || index < 0 || index >= m_chips.size() || index == m_selectedChip) return;
   m_selectedChip = index;
   const bt_list* l = m_chipList;
-  start([l, index](bt_list** out) { return bt_list_chip_open(MpvItem::core(), l, index, out); }, false, m_chipOwner);
+  start([l, index](bt_list** out) { return bt_list_chip_open(PlayerItem::core(), l, index, out); }, false, m_chipOwner);
 }
 void CommentList::clear() {
   ++m_ticket;
@@ -334,7 +334,7 @@ void CommentList::start(Job job, bool append, std::shared_ptr<void> keep) {
   std::thread([self, ticket, job, keep, append] {
     bt_list* l = nullptr;
     const int rc = job(&l);
-    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    const QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
     std::shared_ptr<void> owner(l, [](void* p) { bt_list_free((bt_list*)p); });
     QMetaObject::invokeMethod(qApp, [self, ticket, owner, l, err, append] {
       if (!self || ticket != self->m_ticket) return;
@@ -373,8 +373,8 @@ void PlaylistPage::load(const QString& playlistId) {
   const QByteArray id = playlistId.toUtf8();
   std::thread([self, ticket, id] {
     bt_page* p = nullptr;
-    const int rc = bt_playlist(MpvItem::core(), id.constData(), &p);
-    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    const int rc = bt_playlist(PlayerItem::core(), id.constData(), &p);
+    const QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
     std::shared_ptr<bt_page> page(p, bt_page_free);
     QMetaObject::invokeMethod(qApp, [self, ticket, page, err] {
       if (!self || ticket != self->m_ticket) return;
@@ -417,22 +417,22 @@ class ThumbnailResponse : public QQuickImageResponse {
     m_p->width = size.width() > 0 ? size.width() : 0;
     if (radius >= 0 && size.width() > 0 && size.height() > 0) { m_p->height = size.height(); m_p->radius = radius; }
     const QByteArray u = url.toUtf8();
-    m_handle = bt_image_start(MpvItem::core(), u.constData(), m_p->width, &ThumbnailResponse::arrived, m_p.get());
+    m_handle = bt_image_start(PlayerItem::core(), u.constData(), m_p->width, &ThumbnailResponse::arrived, m_p.get());
     if (!m_handle) {
-      const QString err = u8(bt_last_error(MpvItem::core()));
+      const QString err = u8(bt_last_error(PlayerItem::core()));
       std::shared_ptr<Picture> p = m_p;
       thumbnailPool()->start([p, err] { p->deliver(QImage(), err); });
     }
   }
   ~ThumbnailResponse() override {
-    bt_image_cancel(MpvItem::core(), m_handle);   // no more callbacks after this
+    bt_image_cancel(PlayerItem::core(), m_handle);   // no more callbacks after this
     std::lock_guard<std::recursive_mutex> l(m_p->mu);
     m_p->owner = nullptr;
   }
   QQuickTextureFactory* textureFactory() const override { return QQuickTextureFactory::textureFactoryForImage(m_image); }
   QString errorString() const override { return m_error; }
   void cancel() override {
-    bt_image_cancel(MpvItem::core(), m_handle);
+    bt_image_cancel(PlayerItem::core(), m_handle);
     std::lock_guard<std::recursive_mutex> l(m_p->mu);
     if (!m_p->sent) { m_p->sent = true; emit finished(); }
   }

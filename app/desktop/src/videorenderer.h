@@ -8,8 +8,13 @@
 class QQuickWindow;
 class QSGSimpleTextureNode;
 class QSGTexture;
+struct mpv_handle;
 struct mpv_render_context;
-struct MpvCore;
+// The player handle; shared with the render context, which must be freed first.
+struct MpvCore {
+  mpv_handle* handle = nullptr;
+  ~MpvCore();   // playeritem_mpv.cpp
+};
 
 class VideoRenderer : public QObject {
  public:

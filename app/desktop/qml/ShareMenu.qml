@@ -5,7 +5,7 @@ import BoxTube
 // Share, opened from the control bar: copy the video's link, also from the current time.
 Popup {
     id: root
-    required property MpvItem player
+    required property PlayerItem player
     property string copied: ""   // which link was just copied, for a moment
     function clock(s) { s = Math.floor(s); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, x = s % 60
                         return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0") }

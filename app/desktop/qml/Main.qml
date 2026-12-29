@@ -137,11 +137,12 @@ ApplicationWindow {
     Shortcut { sequences: [StandardKey.Back, "Alt+Left"]; onActivated: if (tab) tab.back() }
     Shortcut { sequence: "Ctrl+T"; onActivated: newTab(null, false, true) }
     Shortcut { sequences: ["Ctrl+W", "Ctrl+F4"]; onActivated: closeTab(current) }
-    Shortcut { sequence: "Ctrl+Tab"; onActivated: activate((current + 1) % tabs.length) }
-    Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab"]; onActivated: activate((current + tabs.length - 1) % tabs.length) }
+    // Meta is the Control key on macOS, where Ctrl stands for Command (and Command+Tab is the system's)
+    Shortcut { sequences: ["Ctrl+Tab", "Meta+Tab"]; onActivated: activate((current + 1) % tabs.length) }
+    Shortcut { sequences: ["Ctrl+Shift+Tab", "Ctrl+Backtab", "Meta+Shift+Tab", "Meta+Backtab"]; onActivated: activate((current + tabs.length - 1) % tabs.length) }
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: reopenClosed() }
-    Shortcut { sequence: StandardKey.MoveToNextPage; onActivated: if (tab) tab.scrollPage(1) }
-    Shortcut { sequence: StandardKey.MoveToPreviousPage; onActivated: if (tab) tab.scrollPage(-1) }
+    Shortcut { sequences: [StandardKey.MoveToNextPage]; onActivated: if (tab) tab.scrollPage(1) }
+    Shortcut { sequences: [StandardKey.MoveToPreviousPage]; onActivated: if (tab) tab.scrollPage(-1) }
 
     header: Column {
       TabStrip {

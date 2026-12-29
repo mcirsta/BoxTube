@@ -1,5 +1,4 @@
 #include "videorenderer.h"
-#include "mpvitem.h"
 #include <QQuickWindow>
 #include <QSGRendererInterface>
 #include <QSGSimpleTextureNode>

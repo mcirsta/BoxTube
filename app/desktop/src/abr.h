@@ -19,7 +19,7 @@ class Abr {
   struct Sample {
     double nowMs = 0;
     bool playing = false;      // not paused, not loading
-    bool stalled = false;      // waiting for data (mpv's paused-for-cache)
+    bool stalled = false;      // waiting for data
     double bufferSec = 0;      // video buffered ahead of the playing position
     long long netBytes = 0, netMs = 0;   // downloaded so far (video streams, all of them, summed): only the growth counts
     long long dropped = 0;     // frames dropped or late so far (this file)

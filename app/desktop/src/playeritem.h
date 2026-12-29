@@ -1,5 +1,5 @@
-// Video surface + player: resolves a video with the core, picks formats, plays them in libmpv (render API into a
-// texture on the window's graphics device, see VideoRenderer; media bytes come from the core through "bt://").
+// Video surface + player: resolves a video with the core, picks formats and plays them. What plays them is the system's
+// own: libmpv on Windows and Linux (playeritem_mpv.cpp), the native player on macOS (playeritem_mac.cpp, app/native-mac).
 #pragma once
 #include <QPointer>
 #include <QQuickItem>
@@ -15,17 +15,10 @@
 #include "formats.h"
 #include "abr.h"
 
-struct mpv_handle;
-class VideoRenderer;
-// The player handle; shared with the render context, which must be freed first.
-struct MpvCore {
-  mpv_handle* handle = nullptr;
-  ~MpvCore();
-};
 struct Playing;   // one resolved video and its chosen formats; shared with the open streams
 struct NetStats;  // what the open media streams have downloaded; shared with them
 
-class MpvItem : public QQuickItem {
+class PlayerItem : public QQuickItem {
   Q_OBJECT
   QML_ELEMENT
   Q_PROPERTY(QString title READ title NOTIFY titleChanged)
@@ -61,14 +54,19 @@ class MpvItem : public QQuickItem {
   // How far up subtitles keep clear of the bottom, as a share of the picture's height (the controls, while shown).
   Q_PROPERTY(double subtitleLift READ subtitleLift WRITE setSubtitleLift NOTIFY speedChanged)
   Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
+  // The text to show now, where the player leaves subtitles to the page (macOS; "" with mpv, which draws its own).
+  Q_PROPERTY(QString subtitleText READ subtitleText NOTIFY subtitleTextChanged)
   // Kept between runs (Main.qml's Settings): the quality chosen in the menu (a height; 0 Auto), the subtitle language
   // last chosen and whether subtitles are wanted on later videos.
   Q_PROPERTY(int preferredHeight READ preferredHeight WRITE setPreferredHeight NOTIFY tracksChanged)
   Q_PROPERTY(QString subtitleLanguage READ subtitleLanguage WRITE setSubtitleLanguage NOTIFY tracksChanged)
   Q_PROPERTY(bool subtitlesWanted READ subtitlesWanted WRITE setSubtitlesWanted NOTIFY tracksChanged)
+  // HDR versions of videos that have them, when wanted and possible (hdrPossible); off, or not possible: the usual ones.
+  // On unless turned off; the setting "player/hdr", for every tab and Shorts, read again when a video starts.
+  Q_PROPERTY(bool hdr READ hdr WRITE setHdr NOTIFY tracksChanged)
  public:
-  explicit MpvItem(QQuickItem* parent = nullptr);
-  ~MpvItem() override;
+  explicit PlayerItem(QQuickItem* parent = nullptr);
+  ~PlayerItem() override;
 
   QString title() const { return m_title; }
   QString channel() const { return m_channel; }
@@ -104,6 +102,9 @@ class MpvItem : public QQuickItem {
   void setSubtitleLanguage(const QString& l) { if (l != m_subLang) { m_subLang = l; emit tracksChanged(); } }
   bool subtitlesWanted() const { return m_subOn; }
   void setSubtitlesWanted(bool on) { if (on != m_subOn) { m_subOn = on; emit tracksChanged(); } }
+  bool hdr() const { return m_wantHdr; }
+  void setHdr(bool on);
+  Q_INVOKABLE bool hdrPossible() const;   // on macOS, on the screen the window is on now
   Q_INVOKABLE void frameStep(int direction);   // one frame on (1) or back (-1); pauses
   Q_INVOKABLE void setQuality(int index);
   Q_INVOKABLE void setAudioTrack(int index);
@@ -120,6 +121,7 @@ class MpvItem : public QQuickItem {
   // A YouTube address with a video in it (watch?v=, youtu.be/, /shorts/, /embed/, /live/); a bare id is not one.
 
   static bt_core* core();
+  QString subtitleText() const { return m_subtitleText; }
 
  signals:
   void titleChanged(); void statusChanged(); void busyChanged(); void pausedChanged();
@@ -127,11 +129,10 @@ class MpvItem : public QQuickItem {
   void loopChanged();
   void sponsorChanged();
   void sponsorSkipped(const QString& category);   // a stretch was skipped (its label); undoSponsorSkip goes back
-  void tracksChanged(); void speedChanged();
+  void tracksChanged(); void speedChanged(); void subtitleTextChanged();
   void ended();   // the video played to its end (not when looping)
 
  private slots:
-  void onMpvEvents();
   void onAbrTick();   // once a second: measure, and let Abr pick the quality (Auto)
 
  private:
@@ -140,15 +141,14 @@ class MpvItem : public QQuickItem {
   void play(std::shared_ptr<Playing> p, double start, bool same = false);   // same: another format of the video playing
   void reselect();          // the formats again after a quality or audio choice, from where it is
   void switchRung(int rung, const char* why);   // another quality of the video playing, from where it is
+  std::vector<Rung> ladder(const bt_video* v) const;   // buildLadder, with HDR when it is on
   int capRung(const Playing& p) const;          // the lowest quality that fills the player at its size
   int pickRung(const Playing& p) const;         // what to start a video with: the one chosen, else Abr's
   void readTracks();        // the menu's lists for the video now playing
-  void addSubtitle();       // m_subText into mpv
   // Viewing reports (bt_report_*), as YouTube's player sends them: they shape the home page.
   void reportProgress();
   void setSponsor(const QString& text, double length);   // bt_sponsor_segments's lines; "" clears
   void sponsorTick(double prev, double pos);    // skips or mutes as the position moves
-  void applyMute();
   QVariantList sponsorMarks() const { return m_sponsorMarks; }
   double sponsorHighlight() const { return m_sponsorHighlight; }
   QString sponsorLabel() const { return m_sponsorLabel; }
@@ -164,24 +164,35 @@ class MpvItem : public QQuickItem {
   bool m_openPaused = false;   // openAt: the video starts paused
   void load(const QString& id, double start);
   void reportStretch(bool paused, bool final);
-  static int openStream(void* user, char* uri, struct mpv_stream_cb_info* info);
   QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData*) override;
   void geometryChange(const QRectF& now, const QRectF& before) override;
   void releaseResources() override;
 
-  std::shared_ptr<MpvCore> m_core;
-  mpv_handle* m_mpv = nullptr;          // m_core->handle
-  QPointer<VideoRenderer> m_renderer;   // render thread
-  bool m_noRenderer = false;
-  std::mutex m_lock;                    // m_current: read from mpv's stream threads
+  // The player underneath (playeritem_mpv.cpp or playeritem_mac.cpp), with the constructor, the destructor and what the
+  // page asks of it (togglePause, setSpeed, frameStep, ...).
+  struct Backend;
+  void init();              // the constructor's shared part (playeritem.cpp)
+  void openStreams(std::shared_ptr<Playing> p, double start, bool same);
+  void stopStreams();
+  void seekTo(double seconds);
+  void applyMute();         // the person's mute, or a SponsorBlock mute stretch
+  void addSubtitle();       // m_subText to the player
+  void removeSubtitle();
+  void playerEvents();      // what the player reports: position, paused, waiting, ended, failed
+  void measure();           // once a second, for Abr and the stream details
+
+  QString m_subtitleText;
+
+  std::unique_ptr<Backend> m_b;
+  std::mutex m_lock;                    // m_current: mpv's stream threads read it too
   std::shared_ptr<Playing> m_current;
   int m_seq = 0, m_resolving = 0;
   DecodeCaps m_caps;
   Abr m_abr;
   QTimer m_abrTimer;
   std::shared_ptr<NetStats> m_net;
-  // Adaptive quality's measurements, as mpv reports them (observed: reading them with mpv_get_property would wait
-  // on the GUI thread while mpv's own thread is busy opening a video, seconds on a slow network).
+  // Adaptive quality's measurements, as the player reports them (mpv's are observed: reading them with mpv_get_property
+  // would wait on the GUI thread while mpv's own thread is busy opening a video, seconds on a slow network).
   bool m_cacheStalled = false;
   double m_cacheSec = 0;
   int64_t m_dropVo = 0, m_dropDec = 0, m_delayed = 0, m_mistimed = 0;
@@ -197,6 +208,7 @@ class MpvItem : public QQuickItem {
   bool m_muted = false;
   struct Report { std::shared_ptr<Playing> p; bool started = false; double from = 0, last = 0; qint64 sentMs = 0; } m_report;
   std::vector<std::pair<int, QString>> m_qualities;     // height, label
+  bool m_wantHdr = true;                                 // the setting "player/hdr"
   int m_wantHeight = 0;                                  // 0: Auto (Abr)
   bool m_wantAudioOnly = false;                          // Audio only, chosen for this video (each video starts with video)
   std::vector<std::pair<QString, QString>> m_audio;     // language, name

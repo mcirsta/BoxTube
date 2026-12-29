@@ -59,7 +59,7 @@ Item {
         color: "black"
         clip: true
 
-        MpvItem {
+        PlayerItem {
             id: player
             anchors.fill: parent
         }

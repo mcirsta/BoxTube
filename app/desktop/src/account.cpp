@@ -1,5 +1,5 @@
 #include "account.h"
-#include "mpvitem.h"
+#include "playeritem.h"
 #include "boxtube.h"
 #include <QCoreApplication>
 #include <QPointer>
@@ -10,8 +10,8 @@
 static QString u8(const char* s) { return QString::fromUtf8(s ? s : ""); }
 
 Account::Account(QObject* parent) : QObject(parent) {
-  m_signedIn = bt_signed_in(MpvItem::core()) != 0;
-  m_webSignedIn = bt_web_signed_in(MpvItem::core()) != 0;
+  m_signedIn = bt_signed_in(PlayerItem::core()) != 0;
+  m_webSignedIn = bt_web_signed_in(PlayerItem::core()) != 0;
   if (m_signedIn || m_webSignedIn) loadInfo();
 }
 
@@ -21,14 +21,14 @@ void Account::loadInfo() {
   QPointer<Account> self(this);
   std::thread([self] {
     const char *name = "", *handle = "", *photo = "";
-    const int rc = bt_account_info(MpvItem::core(), &name, &handle, &photo);
+    const int rc = bt_account_info(PlayerItem::core(), &name, &handle, &photo);
     const QString n = rc ? QString() : u8(name), h = rc ? QString() : u8(handle), p = rc ? QString() : u8(photo);
-    const bool ch = rc || bt_account_has_channel(MpvItem::core()) != 0;   // unknown: let YouTube decide
-    if (rc) qWarning("account: %s", bt_last_error(MpvItem::core()));
+    const bool ch = rc || bt_account_has_channel(PlayerItem::core()) != 0;   // unknown: let YouTube decide
+    if (rc) qWarning("account: %s", bt_last_error(PlayerItem::core()));
     QVariantList channels;   // the side menu's channels, with a web sign-in
     char* text = nullptr;
-    if (bt_web_signed_in(MpvItem::core())) {
-      if (bt_subscribed_channels(MpvItem::core(), &text)) qWarning("account: channels: %s", bt_last_error(MpvItem::core()));
+    if (bt_web_signed_in(PlayerItem::core())) {
+      if (bt_subscribed_channels(PlayerItem::core(), &text)) qWarning("account: channels: %s", bt_last_error(PlayerItem::core()));
       for (const QString& line : u8(text).split('\n', Qt::SkipEmptyParts)) {
         const QStringList f = line.split('\t');
         if (f.size() >= 4) channels << QVariantMap{{"id", f[0]}, {"name", f[1]}, {"photo", f[2]}, {"fresh", f[3] == QLatin1String("1")}};
@@ -54,9 +54,9 @@ void Account::watch(const QString& videoId) {
   std::thread([self, ticket, id, tv] {
     int like = 0, sub = 0;
     char* text = nullptr;
-    const int rc = bt_video_account(MpvItem::core(), id.constData(), &like, &sub);
-    if (rc) qWarning("account: %s", bt_last_error(MpvItem::core()));
-    else if (tv && bt_video_playlists(MpvItem::core(), id.constData(), &text)) qWarning("account: playlists: %s", bt_last_error(MpvItem::core()));
+    const int rc = bt_video_account(PlayerItem::core(), id.constData(), &like, &sub);
+    if (rc) qWarning("account: %s", bt_last_error(PlayerItem::core()));
+    else if (tv && bt_video_playlists(PlayerItem::core(), id.constData(), &text)) qWarning("account: playlists: %s", bt_last_error(PlayerItem::core()));
     QVariantList lists;
     for (const QString& line : u8(text).split('\n', Qt::SkipEmptyParts)) {
       const QStringList f = line.split('\t');
@@ -79,14 +79,14 @@ void Account::act(const QByteArray& action, const QByteArray& id, const QByteArr
   QPointer<Account> self(this);
   std::thread([self, action, id, extra, undo, done] {
     char* result = nullptr;
-    const int rc = bt_account_act(MpvItem::core(), action.constData(), id.constData(), extra.isEmpty() ? nullptr : extra.constData(), &result);
+    const int rc = bt_account_act(PlayerItem::core(), action.constData(), id.constData(), extra.isEmpty() ? nullptr : extra.constData(), &result);
     const QString answer = u8(result);
     bt_free(result);
     if (!rc) {
       if (done) QMetaObject::invokeMethod(qApp, [self, done, answer] { if (self) { done(self.data(), answer); emit self->videoChanged(); } }, Qt::QueuedConnection);
       return;
     }
-    const QString err = u8(bt_last_error(MpvItem::core()));
+    const QString err = u8(bt_last_error(PlayerItem::core()));
     qWarning("account: %s %s: %s", action.constData(), id.constData(), err.toUtf8().constData());
     QMetaObject::invokeMethod(qApp, [self, undo, err] {
       if (!self) return;
@@ -147,7 +147,7 @@ void Account::signIn() {
     QMetaObject::invokeMethod(qApp, [self, stop, f] { if (self && !*stop) f(self.data()); }, Qt::QueuedConnection);
   };
   std::thread([stop, post] {
-    bt_core* core = MpvItem::core();
+    bt_core* core = PlayerItem::core();
     bt_signin* s = nullptr;
     if (bt_signin_start(core, &s)) {
       const QString err = u8(bt_last_error(core));
@@ -181,8 +181,8 @@ void Account::signInWeb() {
   emit changed();
   QPointer<Account> self(this);
   std::thread([self] {
-    const int rc = bt_web_signin(MpvItem::core());
-    const QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
+    const int rc = bt_web_signin(PlayerItem::core());
+    const QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
     QMetaObject::invokeMethod(qApp, [self, rc, err] {
       if (!self) return;
       const bool waiting = self->m_state == QLatin1String("browser");   // not cancelled meanwhile
@@ -207,13 +207,13 @@ void Account::signOut() {
   cancel();
   QPointer<Account> self(this);
   std::thread([self] {
-    int rc = bt_signout(MpvItem::core());
-    QString err = rc ? u8(bt_last_error(MpvItem::core())) : QString();
-    if (bt_web_signout(MpvItem::core())) { rc = 1; err = u8(bt_last_error(MpvItem::core())); }
+    int rc = bt_signout(PlayerItem::core());
+    QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
+    if (bt_web_signout(PlayerItem::core())) { rc = 1; err = u8(bt_last_error(PlayerItem::core())); }
     QMetaObject::invokeMethod(qApp, [self, err] {
       if (!self) return;
-      self->m_signedIn = bt_signed_in(MpvItem::core()) != 0;
-      self->m_webSignedIn = bt_web_signed_in(MpvItem::core()) != 0;
+      self->m_signedIn = bt_signed_in(PlayerItem::core()) != 0;
+      self->m_webSignedIn = bt_web_signed_in(PlayerItem::core()) != 0;
       self->m_name.clear(); self->m_handle.clear(); self->m_photo.clear(); self->m_channels.clear(); self->m_error = err;
       emit self->changed(); emit self->accountChanged();
     }, Qt::QueuedConnection);

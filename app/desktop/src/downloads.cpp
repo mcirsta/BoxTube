@@ -1,5 +1,5 @@
 #include "downloads.h"
-#include "mpvitem.h"
+#include "playeritem.h"
 #include "videolist.h"
 #include <QClipboard>
 #include <QDir>
@@ -132,12 +132,14 @@ void Downloads::setVideo(std::shared_ptr<bt_video> video, const QString& audioLa
     }
     if (aac >= 0) add(-1, aac, tr("Audio"));
     if (opus >= 0) add(-1, opus, tr("Audio"));
+#ifdef Q_OS_WIN   // the MP3 encoder is Windows' own
     if (aac >= 0 || opus >= 0) {   // MP3: re-encoded at 192 kbps from the better source (Opus, else AAC)
       const int src = opus >= 0 ? opus : aac;
       m_choices.push_back({-1, src, true});
       m_choiceList << QVariantMap{{"label", tr("Audio") + QStringLiteral(" · MP3")},
                                   {"detail", QStringLiteral("192 kbps · ") + QLocale().formattedDataSize(qint64(192000 * secs / 8), 0)}};
     }
+#endif
   }
   emit videoChanged();
 }
@@ -195,8 +197,8 @@ void Downloads::run(int choice, const QString& path) {
   const QByteArray target = QDir::toNativeSeparators(path).toUtf8();
   std::thread([self, ticket, video, fv, fa, target, cancel, path, shown] {
     struct Ctx { QPointer<Downloads> self; int ticket; std::shared_ptr<std::atomic<bool>> cancel; } ctx{self, ticket, cancel};
-    bt_force_sabr(MpvItem::core(), QSettings().value("playback/sabr", false).toBool());   // the Playback setting, for downloads too
-    const int rc = bt_download(MpvItem::core(), video.get(), fv, fa, target.constData(), [](void* u, long long done, long long total) -> int {
+    bt_force_sabr(PlayerItem::core(), QSettings().value("playback/sabr", false).toBool());   // the Playback setting, for downloads too
+    const int rc = bt_download(PlayerItem::core(), video.get(), fv, fa, target.constData(), [](void* u, long long done, long long total) -> int {
       Ctx* c = (Ctx*)u;
       const double p = total > 0 ? double(done) / total : -1;
       QPointer<Downloads> s = c->self; const int t = c->ticket;
@@ -219,6 +221,9 @@ void Downloads::cancel() { if (m_cancel) *m_cancel = true; }
 
 void Downloads::showFile() {
   if (m_file.isEmpty() || !QFileInfo::exists(m_file)) return;
+#ifdef Q_OS_MACOS
+  QProcess::startDetached(QStringLiteral("/usr/bin/open"), QFileInfo(m_file).isDir() ? QStringList{m_file} : QStringList{QStringLiteral("-R"), m_file});   // in Finder
+#else
   if (QFileInfo(m_file).isDir()) { QProcess::startDetached(QStringLiteral("explorer.exe"), {QDir::toNativeSeparators(m_file)}); return; }   // a list's folder
   // Explorer reads /select,"<path>" only as one argument with the quotes around the path alone: Qt's own quoting of
   // the whole argument makes it open the Documents folder instead.
@@ -226,6 +231,7 @@ void Downloads::showFile() {
   p.setProgram(QStringLiteral("explorer.exe"));
   p.setNativeArguments(QStringLiteral("/select,\"%1\"").arg(QDir::toNativeSeparators(m_file)));
   p.startDetached();
+#endif
 }
 
 void Downloads::copyLink(double atSeconds) {
@@ -240,7 +246,10 @@ QVariantList Downloads::listChoices() const {
           QVariantMap{{"label", tr("Videos · best quality")}, {"detail", tr("MKV (MP4 when H.264)")}},
           QVariantMap{{"label", tr("Audio · M4A")}, {"detail", QStringLiteral("AAC")}},
           QVariantMap{{"label", tr("Audio · OPUS")}, {"detail", QStringLiteral("Opus")}},
-          QVariantMap{{"label", tr("Audio · MP3")}, {"detail", QStringLiteral("192 kbps")}}};
+#ifdef Q_OS_WIN
+          QVariantMap{{"label", tr("Audio · MP3")}, {"detail", QStringLiteral("192 kbps")}},
+#endif
+  };
 }
 
 void Downloads::startList(VideoList* list, const QString& title, int kind, const QUrl& folder) {
@@ -288,8 +297,8 @@ void Downloads::runList(const QStringList& ids, const QString& dir, int kind) {
     for (int i = 0; i < n && !*cancel; i++) {
       post([i, n](Downloads* d) { d->m_status = tr("Saving %1 of %2").arg(i + 1).arg(n); d->m_progress = double(i) / n; });
       bt_video* raw = nullptr;
-      if (bt_resolve(MpvItem::core(), ids[i].toUtf8().constData(), nullptr, &raw)) {
-        qWarning("download: %s: %s", ids[i].toUtf8().constData(), bt_last_error(MpvItem::core())); failed++; continue;
+      if (bt_resolve(PlayerItem::core(), ids[i].toUtf8().constData(), nullptr, &raw)) {
+        qWarning("download: %s: %s", ids[i].toUtf8().constData(), bt_last_error(PlayerItem::core())); failed++; continue;
       }
       std::unique_ptr<bt_video, void (*)(bt_video*)> v(raw, bt_video_free);
       const bt_format *fv, *fa;
@@ -305,8 +314,8 @@ void Downloads::runList(const QStringList& ids, const QString& dir, int kind) {
         post([i, n, p](Downloads* d) { d->m_progress = (i + (p >= 0 ? p : 0)) / n; });
       }};
       const QByteArray target = QDir::toNativeSeparators(path).toUtf8();
-      bt_force_sabr(MpvItem::core(), QSettings().value("playback/sabr", false).toBool());   // the Playback setting, for downloads too
-      const int rc = bt_download(MpvItem::core(), v.get(), fv, fa, target.constData(), [](void* u, long long done, long long total) -> int {
+      bt_force_sabr(PlayerItem::core(), QSettings().value("playback/sabr", false).toBool());   // the Playback setting, for downloads too
+      const int rc = bt_download(PlayerItem::core(), v.get(), fv, fa, target.constData(), [](void* u, long long done, long long total) -> int {
         Ctx* c = (Ctx*)u;
         c->at(total > 0 ? double(done) / total : -1);
         return *c->cancel ? 1 : 0;

@@ -91,7 +91,7 @@ Item {
                 }
                 MenuEntry {
                     width: parent.width
-                    visible: !Account.webSignedIn
+                    visible: !Account.webSignedIn && Qt.platform.os === "windows"   // bt_chrome.cpp: only there so far
                     glyph: "\uE774"
                     label: "Sign in in the browser too (your home's topics, your channels in the side menu)"
                     onClicked: { menu.close(); Account.signInWeb(); panel.open() }
@@ -167,7 +167,7 @@ Item {
                 visible: Account.state === ""
                 Label { width: parent.width; wrapMode: Text.Wrap; color: Theme.secondary; font.pixelSize: 14; text: "Your password is entered at Google, never in BoxTube. You can use both ways." }
                 Way {
-                    visible: !Account.webSignedIn
+                    visible: !Account.webSignedIn && Qt.platform.os === "windows"   // bt_chrome.cpp: only there so far
                     title: "In your browser"
                     detail: "Chrome or Edge opens on Google's sign-in page. Your home then shows the topics you know from the website."
                     onClicked: Account.signInWeb()
@@ -239,7 +239,7 @@ Item {
                         id: codeText
                         anchors.centerIn: parent
                         readOnly: true; selectByMouse: true
-                        text: Account.code; color: Theme.text; font.pixelSize: 32; font.weight: Font.Bold; font.letterSpacing: 3; font.family: "Consolas"
+                        text: Account.code; color: Theme.text; font.pixelSize: 32; font.weight: Font.Bold; font.letterSpacing: 3; font.family: Qt.platform.os === "osx" ? "Menlo" : "Consolas"
                     }
                 }
                 CopyButton { anchors.verticalCenter: parent.verticalCenter; value: Account.code }
