@@ -18,8 +18,8 @@ typedef struct bt_config {
   void (*log)(void* user, const char* line);   /* optional progress / diagnostics */
   void* log_user;
   /* PO token on the TV path (one token per session, bound to its visitor data, kept across resolves).
-     Today YouTube does not ask for it on TV download links, so by default it is only made when needed:
-     0 = when needed (default): minted only after a download is refused for longer than the early-refusal window,
+     YouTube asks for it on some videos only (past their first 60 s), so by default it is only made when needed:
+     0 = when needed (default): minted only when a download is refused (403), at the first refusal,
          then kept and attached while fresh; 1 = never; 2 = always (minted at resolve; resolve fails without it). */
   int pot_mode;
   /* Where video lists come from: 0 = the web client, the same results and pages as youtube.com (default);

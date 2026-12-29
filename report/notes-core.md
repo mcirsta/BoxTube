@@ -78,7 +78,7 @@ Decided with the user: the token code is in the core but stays dormant unless Yo
   serves every video. The token is saved in `<data>/pot-<client>.txt` and reused while younger than half its
   declared lifetime (ttl 43200 s, so 6 h).
 - `pot_mode` 0 (default, "needed"): no token at resolve unless one was made earlier. `bt_fetch` makes one only when a
-  download is still refused (403) after the early-refusal retries, then retries with it, once. 1 = never.
+  download is refused (403), at the first refusal, then retries with it (since 2026-12-29, see below). 1 = never.
   2 = always (minted at resolve). `btcli --pot needed|never|always`.
 - Test hook: `BT_TEST_POT_GATE=1` makes `bt_fetch` answer 403 to any request without a token.
 
@@ -98,6 +98,26 @@ Checks (live, logged out, tv_simply, aqz-KE-bpKQ and jNQXAC9IVRw):
 Raw rows: `results/2026-12-11/core-tv-pot.jsonl` (transcribed from the console; the run did not write its row). The on-demand trigger is only tested against the test hook:
 whether YouTube would refuse plain TV links with a 403 if it started enforcing is an assumption. When the trigger
 fires the first time, the user waits through the early-refusal retries (about 7.5 s) before the token is made.
+
+### YouTube now enforces it on some videos: 60 s without a token (2026-12-29)
+
+Measured logged out, tv_simply, fresh sessions, `btcli --pot never`. LXb3EKWsInQ (314 s): requests are accepted up to
+the 60th second of the format and refused (403, from the first byte, on every retry) once they reach past it: sound
+(itag 251) 0.90 MB = 56.9 s accepted, 0.96 MB = 60.7 s refused; picture (itag 303) up to 22 MB = 59.9 s accepted, the
+next piece refused. aqz-KE-bpKQ is refused too (4 MB of sound); dQw4w9WgXcQ is not. With a token everything is accepted.
+The player slicing is not involved: the same address works once the token is attached.
+
+The first 1 MB piece of sound can already reach past 60 s, so such a video started only after five useless retries
+(7.5 s). `bt_fetch` now makes the token at the first refusal; the timed retries (1.5 s apart, the "timing finding")
+follow only if the token could not be made or did not help. After a failure no new token is tried for a minute.
+
+| Check (fresh profile each) | Result |
+|---|---|
+| LXb3EKWsInQ, 4 MB of sound | one refusal, token in 315 ms, all fetched in 587 ms (token included) |
+| aqz-KE-bpKQ, 4 MB of sound | one refusal, token in 328 ms, 638 ms |
+| dQw4w9WgXcQ, 3 MB of sound | no refusal, no token |
+| Test hook `BT_TEST_POT_GATE=1` | one refusal, token, 206 |
+| Same, token making broken | one try at a token, five timed retries, then 403 |
 
 During these runs YouTube shipped player 7b29c0e6 (sts 20797); the core built its slim player without changes.
 ## Streams for the player (2026-12-11)

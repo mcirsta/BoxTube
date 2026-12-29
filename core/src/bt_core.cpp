@@ -40,6 +40,7 @@ struct bt_core {
   std::mutex renewMu;        // the web session's daily cookie renewal, once for every call
   std::unique_ptr<Net> net;  // every API request and picture (bt_net.h)
   std::string preparedPlayer; double preparedAt = 0;   // the player version read ahead (bt_prepare_playback; under mu)
+  double potFailedAt = 0;   // when making a PO token last failed (plat_now_ms); 0: it did not
   bt_config cfg{};
   Http http;
   std::string accName, accHandle, accPhoto;   // bt_account_info
@@ -579,9 +580,11 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
   t_err.clear();
   if (!*f->url) { t_err = "this format has no address (SABR only)"; return 1; }
   long long n = 0; int status = 0;
-  // A format URL used within a few seconds of the player response was answered 403 (report/notes-player-slicing.md,
-  // "the timing finding"): retry an early refusal on the same URL instead of failing.
-  bool triedPot = false;
+  // Two reasons are known for a 403. YouTube gives some videos only up to their first 60 s without a PO token
+  // (report/notes-core.md): make one at the first refusal. And a format URL used within a few seconds of the player
+  // response was refused (report/notes-player-slicing.md, "the timing finding"): if a token is no help, retry on the
+  // same URL for a while.
+  bool triedPot = false; int early = 0;
   for (int attempt = 0;; attempt++) {
     HttpRequest rq; rq.url = f->url; rq.timeoutSec = 300;
     { std::lock_guard<std::recursive_mutex> lock(c->mu); if (!v->pot.empty() && rq.url.find("&pot=") == std::string::npos) rq.url += "&pot=" + v->pot; }   // base64url: no escaping needed
@@ -600,17 +603,23 @@ int bt_fetch(bt_core* c, const bt_video* v, const bt_format* f, long long offset
     status = rs.status;
     if (stop) break;   // the caller had enough: not an error, and nothing to try again
     if (!ok) { if (n == 0 && attempt < 2) { plat_sleep_ms(500); continue; } t_err = "media request: " + rs.err; break; }
-    if (status == 403 && n == 0 && attempt < 5 && plat_now_ms() - v->resolvedAtMs < 12000) { c->log("media request refused " + std::to_string((int)(plat_now_ms() - v->resolvedAtMs)) + " ms after the player response; retrying"); plat_sleep_ms(1500); continue; }
-    // Still refused after the early window: the one reason we know of is a missing PO token. Make one (mode 0), once.
-    if (status == 403 && n == 0 && !triedPot && c->cfg.pot_mode == 0 && !v->visitor.empty()) {
-      triedPot = true;
-      std::lock_guard<std::recursive_mutex> lock(c->mu);
-      if (!v->pot.empty() && rq.url.find("&pot=") == std::string::npos) continue;   // another stream made one meanwhile
-      if (!v->pot.empty()) { if (status != 200 && status != 206) t_err = "media request: HTTP " + std::to_string(status); break; }
-      c->log("media request refused; making a PO token for this session");
-      std::string st; int bytes = 0;
-      const std::string p = sessionPot(c, v->clientKey, v->visitor, st, bytes);
-      if (!p.empty()) { const_cast<bt_video*>(v)->pot = p; continue; }
+    if (status == 403 && n == 0) {
+      const int sinceMs = (int)(plat_now_ms() - v->resolvedAtMs);
+      const bool hadPot = rq.url.find("&pot=") != std::string::npos;
+      c->log("media request refused (itag " + std::to_string(f->itag) + " at " + std::to_string(offset) + (hadPot ? ", with" : ", without") + " a PO token) " + std::to_string(sinceMs) + " ms after the player response");
+      if (!hadPot && !triedPot && c->cfg.pot_mode == 0 && !v->visitor.empty()) {
+        triedPot = true;
+        std::lock_guard<std::recursive_mutex> lock(c->mu);
+        if (!v->pot.empty()) continue;   // another stream made one meanwhile
+        // After a failure, not again for a minute: every refused piece of every stream comes through here.
+        if (!c->potFailedAt || plat_now_ms() - c->potFailedAt > 60000) {
+          std::string st; int bytes = 0;
+          const std::string p = sessionPot(c, v->clientKey, v->visitor, st, bytes);
+          c->potFailedAt = p.empty() ? plat_now_ms() : 0;
+          if (!p.empty()) { const_cast<bt_video*>(v)->pot = p; continue; }
+        }
+      }
+      if (early < 5 && sinceMs < 12000) { early++; plat_sleep_ms(1500); continue; }
     }
     if (status != 200 && status != 206) t_err = "media request: HTTP " + std::to_string(status);
     break;
