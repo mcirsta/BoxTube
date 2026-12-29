@@ -1,7 +1,7 @@
 // Saving a video to a file: its video and audio formats are downloaded side by side (bt_fetch, in ranges) into two
 // part files next to the target, then joined into one file by FFmpeg's stream copy (no re-encoding; the container
-// comes from the target's extension); a .mp3 target has the audio re-encoded (Windows' MP3 encoder through FFmpeg).
-// FFmpeg: the small build for downloads (scripts/build-ffmpeg-dl-win.cmd).
+// comes from the target's extension); a .mp3 target has the audio re-encoded (Windows' MP3 encoder, elsewhere LAME, through FFmpeg).
+// FFmpeg: the small build for downloads (scripts/build-ffmpeg-dl-win.cmd, build-deps-mac.sh).
 #include "boxtube.h"
 #include <algorithm>
 #include <atomic>
@@ -167,7 +167,7 @@ std::string join(const std::vector<std::string>& ins, const std::string& out) {
 }
 
 // The audio part into MP3 at 192 kbps: FFmpeg decodes it (AAC or Opus), converts the samples to what the encoder
-// takes and encodes them (mp3_mf: Windows' Media Foundation encoder; FFmpeg has no MP3 encoder of its own).
+// takes and encodes them (mp3_mf: Windows' Media Foundation encoder, elsewhere LAME; FFmpeg has no MP3 encoder of its own).
 std::string toMp3(const std::string& in, const std::string& out) {
   AVFormatContext *ic = nullptr, *oc = nullptr;
   AVCodecContext *dec = nullptr, *enc = nullptr;
@@ -216,7 +216,11 @@ std::string toMp3(const std::string& in, const std::string& out) {
     if ((e = avformat_open_input(&ic, in.c_str(), nullptr, nullptr)) < 0) { err = "cannot read the downloaded audio: " + avErr(e); break; }
     if (ic->nb_streams < 1) { err = "the downloaded audio holds no stream"; break; }
     const AVCodec* dc = avcodec_find_decoder(ic->streams[0]->codecpar->codec_id);
+#ifdef _WIN32
     const AVCodec* ec = avcodec_find_encoder_by_name("mp3_mf");
+#else
+    const AVCodec* ec = avcodec_find_encoder_by_name("libmp3lame");
+#endif
     if (!dc || !ec) { err = !dc ? "no decoder for the audio" : "no MP3 encoder"; break; }
     dec = avcodec_alloc_context3(dc);
     avcodec_parameters_to_context(dec, ic->streams[0]->codecpar);

@@ -1,6 +1,6 @@
 #!/bin/bash
 # Builds the third-party libraries for macOS into build/third_party (counterpart of the build-*-win.cmd scripts).
-# Usage: scripts/build-deps-mac.sh [net] [quickjs] [ffmpeg] [dav1d]   (default: everything, side by side)
+# Usage: scripts/build-deps-mac.sh [net] [quickjs] [media] [dav1d]   (default: everything, side by side)
 # Run scripts/fetch-deps-mac.sh first. Logs: logs/deps-<part>.log.   JOBS=<n>: compilers per part (default 2).
 # ARCH=arm64 or x86_64: for the other kind of Mac, into build/third_party-<arch> (logs with the same ending).
 set -euo pipefail
@@ -42,9 +42,17 @@ do_quickjs() {
   cmake --build "build/quickjs-ng/mac$SUF" --target qjs -j "$J"
 }
 setup() { local b=$1; shift; if [ -f "$b/build.ninja" ]; then meson setup --reconfigure "$b" "$@"; else meson setup "$b" "$@" "${CROSS[@]+"${CROSS[@]}"}"; fi; }
-# The small FFmpeg of downloads (core/src/bt_download.cpp: joining only; no MP3 encoder, Windows' own does that there) and
+# MP3 downloads (core/src/bt_download.cpp): macOS has no encoder of its own.
+do_lame() {
+  local host=$ARCH; [ "$ARCH" = arm64 ] && host=aarch64
+  mkdir -p "$TP/lame-build"; cd "$TP/lame-build"
+  [ -f Makefile ] || CC=clang CFLAGS="-O2 -arch $ARCH -ffile-prefix-map=$ROOT/=" LDFLAGS="-arch $ARCH" "$ROOT/third_party/lame-3.100/configure" --host="$host-apple-darwin" --prefix="$TP/lame" \
+    --disable-shared --enable-static --disable-frontend --disable-decoder --disable-gtktest --disable-dependency-tracking
+  make -j "$J"; make install; cd "$ROOT"
+}
+# The small FFmpeg of downloads (core/src/bt_download.cpp: joining, MP3 through LAME) and
 # of the native player (app/native-mac: reading the files, sound, and VP9 and H.264 where the hardware does not decode them).
-do_ffmpeg() {
+do_ffmpeg() {   # after LAME
   local asm=(); [ "$ARCH" = x86_64 ] && asm=(-Dx86asm=enabled)
   setup "$TP/ffmpeg-dl" third_party/ffmpeg --buildtype=release --auto-features=disabled -Ddefault_library=static -Dprograms=disabled -Dtests=disabled -Dpthreads=enabled \
     -Davcodec=enabled -Davformat=enabled -Dswresample=enabled -Davdevice=disabled -Davfilter=disabled -Dswscale=disabled -Dfile_protocol=enabled \
@@ -52,15 +60,17 @@ do_ffmpeg() {
     -Dpgs_frame_merge_bsf=enabled -Dmatroska_muxer=enabled -Dmp3_muxer=enabled -Dogg_muxer=enabled -Dopus_muxer=enabled \
     -Daac_decoder=enabled -Dopus_decoder=enabled -Daac_adtstoasc_bsf=enabled -Dvp9_superframe_bsf=enabled \
     -Dvp9_decoder=enabled -Dvp9_parser=enabled -Dh264_decoder=enabled -Dvp9_superframe_split_bsf=enabled \
-    -Dmpegts_demuxer=enabled -Dh264_parser=enabled -Daac_parser=enabled -Dextract_extradata_bsf=enabled "${asm[@]+"${asm[@]}"}"
+    -Dmpegts_demuxer=enabled -Dh264_parser=enabled -Daac_parser=enabled -Dextract_extradata_bsf=enabled \
+    -Dlibmp3lame=enabled -Dlibmp3lame_encoder=enabled -Dc_args="-arch $ARCH -I$TP/lame/include" -Dc_link_args="-arch $ARCH -L$TP/lame/lib" "${asm[@]+"${asm[@]}"}"
   ninja -C "$TP/ffmpeg-dl" -j "$J"
 }
+do_media() { do_lame; do_ffmpeg; }
 # AV1 where the hardware does not decode it (app/native-mac).
 do_dav1d() {
   setup "$TP/dav1d" third_party/dav1d-1.5.5 --buildtype=release -Ddefault_library=static -Denable_tools=false -Denable_tests=false -Denable_examples=false -Denable_asm=true
   ninja -C "$TP/dav1d" -j "$J"
 }
-[ $# -gt 0 ] || set -- net quickjs ffmpeg dav1d
+[ $# -gt 0 ] || set -- net quickjs media dav1d
 pids=(); names=()
 for p in "$@"; do ( set -e; "do_$p" ) >"logs/deps-$p$SUF.log" 2>&1 & pids+=($!); names+=("$p"); done
 bad=0

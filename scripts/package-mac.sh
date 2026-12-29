@@ -30,6 +30,7 @@ lic libwebp.txt third_party/_dl/libwebp-COPYING
 lic FFmpeg.md third_party/ffmpeg/LICENSE.md
 lic FFmpeg-LGPL-2.1.txt third_party/ffmpeg/COPYING.LGPLv2.1
 lic dav1d.txt third_party/dav1d-1.5.5/COPYING
+lic LAME.txt third_party/lame-3.100/COPYING
 lic curl.txt third_party/curl-8.24.0/COPYING
 lic Mbed-TLS.txt third_party/mbedtls-4.3.0/LICENSE
 lic nghttp2.txt third_party/nghttp2-1.71.0/COPYING

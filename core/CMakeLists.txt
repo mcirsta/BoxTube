@@ -25,7 +25,7 @@ if(APPLE)
   set_source_files_properties(src/bt_thread_mac.cpp PROPERTIES COMPILE_OPTIONS "-Upthread_create")
   set_source_files_properties(src/bt_download.cpp src/bt_sponsor.cpp PROPERTIES INCLUDE_DIRECTORIES "${BT_FFMPEG_BUILD};${BT_FFMPEG_SRC}")
   target_link_libraries(boxtube_core PUBLIC
-    ${BT_FFMPEG_BUILD}/libavformat.a ${BT_FFMPEG_BUILD}/libavcodec.a ${BT_FFMPEG_BUILD}/libswresample.a ${BT_FFMPEG_BUILD}/libavutil.a
+    ${BT_FFMPEG_BUILD}/libavformat.a ${BT_FFMPEG_BUILD}/libavcodec.a ${BT_FFMPEG_BUILD}/libswresample.a ${BT_FFMPEG_BUILD}/libavutil.a ${BT_TP}/lame/lib/libmp3lame.a
     ${BT_ROOT}/build/quickjs-ng/mac${BT_MAC_SUFFIX}/libqjs.a ${BT_TP}/curl/lib/libcurl.a
     ${BT_TP}/curldeps/lib/libnghttp2.a ${BT_TP}/curldeps/lib/libbrotlidec.a ${BT_TP}/curldeps/lib/libbrotlicommon.a z
     ${BT_TP}/mbedtls/lib/libmbedtls.a ${BT_TP}/mbedtls/lib/libmbedx509.a ${BT_TP}/mbedtls/lib/libtfpsacrypto.a

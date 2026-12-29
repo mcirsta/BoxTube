@@ -29,6 +29,9 @@ do_media() {   # reading the files and the software decoders of app/native-mac; 
   get https://downloads.videolan.org/pub/videolan/dav1d/1.5.5/dav1d-1.5.5.tar.xz dav1d.tar.xz
   sha dav1d.tar.xz ca96b1d0ba3f01f55de7231d775892b64994ba061aaeeaaa4f662a390b3abf9e
   unpack dav1d.tar.xz third_party/dav1d-1.5.5
+  get https://downloads.sourceforge.net/project/lame/lame/3.100/lame-3.100.tar.gz lame.tar.gz   # MP3 downloads: macOS has no MP3 encoder
+  sha lame.tar.gz ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
+  unpack lame.tar.gz third_party/lame-3.100
   get https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/COPYING libwebp-COPYING   # inside Qt's WebP plugin; for scripts/package-mac.sh
 }
 do_quickjs() {

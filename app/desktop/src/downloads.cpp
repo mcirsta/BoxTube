@@ -132,7 +132,7 @@ void Downloads::setVideo(std::shared_ptr<bt_video> video, const QString& audioLa
     }
     if (aac >= 0) add(-1, aac, tr("Audio"));
     if (opus >= 0) add(-1, opus, tr("Audio"));
-#ifdef Q_OS_WIN   // the MP3 encoder is Windows' own
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)   // where there is an MP3 encoder: Windows' own, LAME
     if (aac >= 0 || opus >= 0) {   // MP3: re-encoded at 192 kbps from the better source (Opus, else AAC)
       const int src = opus >= 0 ? opus : aac;
       m_choices.push_back({-1, src, true});
@@ -246,7 +246,7 @@ QVariantList Downloads::listChoices() const {
           QVariantMap{{"label", tr("Videos · best quality")}, {"detail", tr("MKV (MP4 when H.264)")}},
           QVariantMap{{"label", tr("Audio · M4A")}, {"detail", QStringLiteral("AAC")}},
           QVariantMap{{"label", tr("Audio · OPUS")}, {"detail", QStringLiteral("Opus")}},
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
           QVariantMap{{"label", tr("Audio · MP3")}, {"detail", QStringLiteral("192 kbps")}},
 #endif
   };
