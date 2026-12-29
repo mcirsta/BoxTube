@@ -166,6 +166,7 @@ Item {
                 enabled: root.at + modelData.d >= 0 && root.at + modelData.d < root.ids.length
                 hoverEnabled: true
                 onClicked: root.step(modelData.d)
+                HoverHandler { enabled: parent.enabled; cursorShape: Qt.PointingHandCursor }
                 background: Rectangle { radius: 24; color: parent.hovered ? Theme.hover : Theme.tint; opacity: parent.enabled ? 1 : 0.4 }
                 contentItem: Label {
                     text: modelData.sign

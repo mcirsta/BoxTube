@@ -29,6 +29,7 @@ Popup {
         width: parent ? parent.width : 0
         height: 40
         hoverEnabled: true
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
         background: Rectangle { radius: 6; color: line.hovered ? "#33ffffff" : "transparent" }
         contentItem: Item {
             Label {
@@ -108,6 +109,7 @@ Popup {
                 height: 44
                 hoverEnabled: true
                 onClicked: root.page = ""
+                HoverHandler { cursorShape: Qt.PointingHandCursor }
                 background: Rectangle { radius: 6; color: parent.hovered ? "#33ffffff" : "transparent" }
                 contentItem: Label {
                     leftPadding: 12
@@ -122,6 +124,7 @@ Popup {
             Rectangle { width: parent.width; height: 1; color: "#40ffffff" }
             ListView {
                 id: choices
+                acceptedButtons: Qt.NoButton   // not dragged with the mouse (WheelScroll.qml)
                 width: parent.width
                 height: Math.min(contentHeight, 360)
                 clip: true

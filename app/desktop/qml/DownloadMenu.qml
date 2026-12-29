@@ -35,6 +35,7 @@ Popup {
         width: parent ? parent.width : 0
         height: 40
         hoverEnabled: true
+        HoverHandler { enabled: line.enabled; cursorShape: Qt.PointingHandCursor }
         background: Rectangle { radius: 6; color: line.hovered && line.enabled ? "#33ffffff" : "transparent" }
         contentItem: Item {
             Label {
@@ -77,6 +78,7 @@ Popup {
             width: parent.width
             height: Math.min(choices.implicitHeight, 400)
             clip: true
+            Component.onCompleted: contentItem.acceptedButtons = Qt.NoButton   // not dragged with the mouse (WheelScroll.qml)
             Column {
                 id: choices
                 width: root.availableWidth

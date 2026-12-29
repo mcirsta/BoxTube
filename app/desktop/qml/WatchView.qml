@@ -132,6 +132,7 @@ Item {
     WheelScroll { view: flick; passOver: [panel] }   // browser-like wheel steps; the playlist scrolls by itself
     Flickable {
         id: flick
+        acceptedButtons: Qt.NoButton   // not dragged with the mouse (WheelScroll.qml)
         anchors.fill: parent
         contentWidth: width
         contentHeight: layout.implicitHeight + 48
@@ -244,10 +245,16 @@ Item {
                         rightPadding: 16
                         background: Rectangle { radius: 8; color: "#99000000" }
                     }
-                    MouseArea {   // a click on the picture pauses or resumes; a double click goes fullscreen and back
+                    // A click on the picture pauses or resumes; a double click goes fullscreen and back, at its release
+                    // (its first click counted as a click already: undone at the second press, so the video goes on as it was):
+                    // macOS drops a release that comes during its fullscreen animation, and the button then counted as held.
+                    MouseArea {
+                        property bool doubled: false
                         anchors.fill: parent
                         onClicked: { video.forceActiveFocus(); player.togglePause() }   // the keys go to the player, not a search field
-                        onDoubleClicked: root.setFullscreen(!root.fullscreen)
+                        onDoubleClicked: { doubled = true; player.togglePause() }
+                        onReleased: if (doubled) { doubled = false; root.setFullscreen(!root.fullscreen) }
+                        onCanceled: doubled = false
                         cursorShape: root.fullscreen && !controls.shown ? Qt.BlankCursor : Qt.ArrowCursor
                     }
                     // The pointer over the player, the controls included: a MouseArea's hover would pass to the
@@ -336,6 +343,7 @@ Item {
                             to: Math.max(player.duration, 1)
                             value: pressed ? value : player.position
                             onPressedChanged: if (!pressed) player.seek(value)
+                            HoverHandler { cursorShape: Qt.PointingHandCursor }
                             background: Rectangle {
                                 x: seekBar.leftPadding
                                 y: seekBar.topPadding + seekBar.availableHeight / 2 - height / 2
@@ -381,12 +389,14 @@ Item {
                             AbstractButton {
                                 Layout.preferredWidth: 36
                                 Layout.preferredHeight: 36
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 onClicked: player.togglePause()
                                 contentItem: Glyph { code: player.paused ? "\uE768" : "\uE769"; color: "white"; font.pixelSize: 18 }   // play or pause
                             }
                             AbstractButton {   // mute (M): a speaker, struck through while muted or at 0
                                 Layout.preferredWidth: 32
                                 Layout.preferredHeight: 36
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 hoverEnabled: true
                                 onClicked: player.muted = !player.muted
                                 ToolTip.visible: hovered
@@ -403,6 +413,7 @@ Item {
                                 to: 100
                                 value: player.muted ? 0 : player.volume
                                 onMoved: { player.muted = false; player.volume = value }
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 background: Rectangle {   // thin, like the seek bar
                                     x: volume.leftPadding
                                     y: volume.topPadding + volume.availableHeight / 2 - height / 2
@@ -444,6 +455,7 @@ Item {
                                 visible: player.subtitles.length > 0
                                 Layout.preferredWidth: 36
                                 Layout.preferredHeight: 36
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 hoverEnabled: true
                                 onClicked: player.toggleSubtitles()
                                 ToolTip.visible: hovered
@@ -470,6 +482,7 @@ Item {
                                 visible: Downloads.choices.length > 0 || Downloads.busy
                                 Layout.preferredWidth: Downloads.busy ? 40 + downloadProgress.implicitWidth : 36
                                 Layout.preferredHeight: 36
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 hoverEnabled: true
                                 onClicked: downloadMenu.opened ? downloadMenu.close() : downloadMenu.open()
                                 ToolTip.visible: hovered && !downloadMenu.opened
@@ -496,6 +509,7 @@ Item {
                                 focusPolicy: Qt.NoFocus   // Space stays with the player
                                 Layout.preferredWidth: 36
                                 Layout.preferredHeight: 36
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 hoverEnabled: true
                                 onClicked: shareMenu.opened ? shareMenu.close() : shareMenu.open()
                                 ToolTip.visible: hovered && !shareMenu.opened
@@ -512,6 +526,7 @@ Item {
                                 id: gear
                                 Layout.preferredWidth: 36
                                 Layout.preferredHeight: 36
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 hoverEnabled: true
                                 onClicked: settings.opened ? settings.close() : settings.open()
                                 ToolTip.visible: hovered && !settings.opened
@@ -527,6 +542,7 @@ Item {
                             AbstractButton {   // fullscreen and back
                                 Layout.preferredWidth: 36
                                 Layout.preferredHeight: 36
+                                HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 hoverEnabled: true
                                 onClicked: root.setFullscreen(!root.fullscreen)
                                 ToolTip.visible: hovered
@@ -969,6 +985,7 @@ Item {
                             Layout.fillHeight: true
                         ListView {
                             id: panel
+                            acceptedButtons: Qt.NoButton   // not dragged with the mouse (WheelScroll.qml)
                             anchors.fill: parent
                             clip: true
                             boundsBehavior: Flickable.StopAtBounds

@@ -4,6 +4,8 @@ import QtQuick
 // a third of 100 units per line (Qt's units are already scaled: 150 screen pixels a notch at 150%, as in Chrome), in a
 // short glide; a notch during the glide moves its goal further, so a fast spin covers ground. Qt's own Flickable step
 // was 70 units, notch after notch. Touchpads and fine-grained wheels (pixel distances or fractions of a notch) move at once.
+// The pages take no mouse button (acceptedButtons), as in a browser: held and pulled, they do not follow the mouse, which
+// they also did with no button held once a release was lost. Touch still pulls them; the sideways rows keep the mouse too.
 // Lies over the page (a sibling, drawn above it); clicks, hovering, Ctrl+wheel and sideways wheels pass through.
 MouseArea {
     id: root

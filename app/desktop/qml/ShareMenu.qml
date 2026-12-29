@@ -24,6 +24,7 @@ Popup {
         width: parent ? parent.width : 0
         height: 40
         hoverEnabled: true
+        HoverHandler { cursorShape: Qt.PointingHandCursor }
         background: Rectangle { radius: 6; color: line.hovered && line.enabled ? "#33ffffff" : "transparent" }
         contentItem: Item {
             Label {

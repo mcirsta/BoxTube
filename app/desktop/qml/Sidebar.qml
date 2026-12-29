@@ -58,6 +58,7 @@ Item {
     WheelScroll { view: flick }
     Flickable {
         id: flick
+        acceptedButtons: Qt.NoButton   // not dragged with the mouse (WheelScroll.qml)
         anchors.fill: parent
         contentHeight: list.implicitHeight + 24
         clip: true

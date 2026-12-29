@@ -288,6 +288,7 @@ Item {
                 WheelScroll { view: grid }   // browser-like wheel steps (also on the other pages)
                 Flickable {
                     id: grid
+                    acceptedButtons: Qt.NoButton   // not dragged with the mouse (WheelScroll.qml)
                     anchors.left: parent.left
                     anchors.right: parent.right
                     anchors.bottom: parent.bottom
@@ -337,6 +338,7 @@ Item {
                 WheelScroll { view: searchFlick }
                 Flickable {
                     id: searchFlick
+                    acceptedButtons: Qt.NoButton   // not dragged with the mouse (WheelScroll.qml)
                     anchors.fill: parent
                     contentWidth: width
                     contentHeight: searchSections.implicitHeight + 96
@@ -414,6 +416,7 @@ Item {
                 WheelScroll { view: subsFlick }
                 Flickable {
                     id: subsFlick
+                    acceptedButtons: Qt.NoButton   // not dragged with the mouse (WheelScroll.qml)
                     anchors.fill: parent
                     contentWidth: width
                     contentHeight: subsSections.implicitHeight + 96
