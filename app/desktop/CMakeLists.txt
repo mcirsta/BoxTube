@@ -23,7 +23,11 @@ add_subdirectory(${BT_ROOT}/core ${CMAKE_BINARY_DIR}/core)
 qt_add_executable(boxtube WIN32
   src/main.cpp src/playeritem.cpp src/playeritem.h src/playing.h src/formats.cpp src/formats.h src/abr.cpp src/abr.h src/videolist.cpp src/videolist.h src/account.cpp src/account.h src/downloads.cpp src/downloads.h src/sponsorblock.cpp src/sponsorblock.h src/windowframe.cpp src/windowframe.h)
 if(WIN32)
-  target_sources(boxtube PRIVATE boxtube.rc)
+  target_sources(boxtube PRIVATE boxtube.rc src/diagnostics_win.cpp src/diagnostics.h)
+  target_compile_definitions(boxtube PRIVATE BOXTUBE_VERSION="${PROJECT_VERSION}")
+  # boxtube.pdb, for the names in a crash's stack (diagnostics_win.cpp); the program names it without its folder
+  target_compile_options(boxtube PRIVATE $<$<COMPILE_LANGUAGE:CXX>:/Z7>)
+  target_link_options(boxtube PRIVATE /DEBUG /OPT:REF /OPT:ICF /PDBALTPATH:%_PDB%)
 endif()
 if(APPLE)
   # app/native-mac: the player on macOS's own parts

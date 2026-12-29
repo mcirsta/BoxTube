@@ -135,6 +135,14 @@ foreach ($name in $licenses.Keys) {
 }
 
 $files = @(Get-ChildItem -LiteralPath $stage -Recurse -File)
+# Nothing may name the folders of whoever built it (their user name).
+$latin1 = [Text.Encoding]::GetEncoding(28591)
+$names = foreach ($p in $env:USERPROFILE, $env:USERPROFILE.Replace('\', '/')) { $p; $latin1.GetString([Text.Encoding]::Unicode.GetBytes($p)) }
+$telling = @($files | Where-Object {
+    $text = $latin1.GetString([IO.File]::ReadAllBytes($_.FullName))
+    @($names | Where-Object { $text.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -ge 0 }).Count
+})
+if ($telling.Count) { throw "These files name this computer's user folder: $($telling.FullName -join ', ')" }
 $size = ($files | Measure-Object -Property Length -Sum).Sum
 Write-Host ("Staged BoxTube $Version (file version $fileVersion) in $stage" + ': {0} files, {1:N1} MB' -f $files.Count, ($size / 1MB))
 Write-Host "Visual C++ runtime from $($runtime.FullName)"
@@ -168,4 +176,6 @@ if (-not (Test-Path -LiteralPath $installer -PathType Leaf)) { throw "ISCC did n
 # The format sha256sum -c and shasum -a 256 -c read.
 $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash.ToLowerInvariant()
 [IO.File]::WriteAllText("$installer.sha256", "$hash  $name`n")
+# To name the functions in a crash's stack (app\desktop\src\diagnostics_win.cpp); kept, not shipped.
+Copy-Item -LiteralPath (Join-Path $build 'boxtube.pdb') -Destination (Join-Path $out "BoxTube-$Version-windows-x64.pdb")
 Write-Host ('Packaged {0} ({1:N1} MB)' -f $installer, ((Get-Item -LiteralPath $installer).Length / 1MB))

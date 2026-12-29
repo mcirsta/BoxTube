@@ -190,7 +190,7 @@ int PlayerItem::Backend::openStream(void* user, char* uri, mpv_stream_cb_info* i
   { std::lock_guard<std::mutex> lk(self->m_lock); p = self->m_current; }
   if (!p || p->seq != seq) return MPV_ERROR_LOADING_FAILED;
   if (u.endsWith("/live")) {   // endless and not seekable: no seek or size callbacks
-    bt_stream* s = bt_live_open(core(), p->video, self->m_caps.maxHeight);
+    bt_stream* s = bt_live_open(PlayerItem::core(), p->video, self->m_caps.maxHeight);
     if (!s) return MPV_ERROR_LOADING_FAILED;
     info->cookie = new Cookie{p, s, nullptr};
     info->read_fn = readFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;
@@ -199,9 +199,9 @@ int PlayerItem::Backend::openStream(void* user, char* uri, mpv_stream_cb_info* i
   const bool video = !u.endsWith("/a");
   const bt_format* f = bt_video_format(p->video, video ? p->videoIndex : p->audioIndex);
   if (!f) return MPV_ERROR_LOADING_FAILED;
-  bt_stream* s = p->sabr ? bt_sabr_stream_open(core(), p->video, bt_video_format(p->video, p->videoIndex), bt_video_format(p->video, p->audioIndex), video ? 0 : 1, 4 << 20)
-                         : bt_stream_open(core(), p->video, f, 4 << 20);
-  if (!s) { qWarning("media stream: %s", bt_last_error(core())); return MPV_ERROR_LOADING_FAILED; }
+  bt_stream* s = p->sabr ? bt_sabr_stream_open(PlayerItem::core(), p->video, bt_video_format(p->video, p->videoIndex), bt_video_format(p->video, p->audioIndex), video ? 0 : 1, 4 << 20)
+                         : bt_stream_open(PlayerItem::core(), p->video, f, 4 << 20);
+  if (!s) { qWarning("media stream: %s", bt_last_error(PlayerItem::core())); return MPV_ERROR_LOADING_FAILED; }
   if (video) self->m_net->add(s);
   info->cookie = new Cookie{p, s, video ? self->m_net : nullptr};
   info->read_fn = readFn; info->seek_fn = seekFn; info->size_fn = sizeFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;
