@@ -1,7 +1,12 @@
 #include "diagnostics.h"
 #import <Foundation/Foundation.h>
+#include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QPointer>
+#include <QProcess>
+#include <QStandardPaths>
+#include <QTemporaryDir>
 #include <QRegularExpression>
 #include <QTimer>
 #include <dlfcn.h>
@@ -23,6 +28,7 @@ namespace {
 int g_log = -1;
 QtMessageHandler g_before = nullptr;
 constexpr off_t kLargest = 8 << 20;
+QString g_folder;
 
 void put(const QByteArray& line) {   // one write a line: threads do not mix theirs
   if (g_log < 0) return;
@@ -123,6 +129,7 @@ void lastRuns(const QString& folder, const QString& mine) {
 
 void diagnosticsStart(const QString& folder) {
   QDir().mkpath(folder);
+  g_folder = folder;
   const QString mine = folder + QDateTime::currentDateTime().toString("/BoxTube-yyyyMMdd-HHmmss-") + QString::number(getpid()) + ".log";
   g_log = open(QFile::encodeName(mine).constData(), O_CREAT | O_WRONLY | O_APPEND | O_CLOEXEC, 0600);
   if (g_log < 0) { qWarning("no log can be written in %s", qPrintable(folder)); return; }
@@ -139,3 +146,41 @@ void diagnosticsStart(const QString& folder) {
   }
 }
 void diagnosticsEnd() { put("closed normally\n"); }
+
+namespace {
+QString zipLogs(const QString& target) {   // why not, or nothing
+  QTemporaryDir temp;
+  const QString name = QFileInfo(target).completeBaseName(), copy = temp.path() + '/' + name;
+  if (!temp.isValid() || !QDir().mkpath(copy)) return Logs::tr("no temporary folder");
+  const QByteArray home = QFile::encodeName(QDir::homePath());
+  int n = 0;
+  for (const QFileInfo& f : QDir(g_folder).entryInfoList({"*.log", "*.txt", "*.ips"}, QDir::Files)) {
+    QFile from(f.filePath()), to(copy + '/' + f.fileName());
+    if (!from.open(QIODevice::ReadOnly) || !to.open(QIODevice::WriteOnly)) continue;
+    const QByteArray text = from.readAll().replace(home, "~");
+    if (to.write(text) == text.size() && to.flush()) n++;
+  }
+  if (!n) return Logs::tr("there are none in %1").arg(g_folder);
+  QProcess zip;
+  zip.start("/usr/bin/ditto", {"-c", "-k", "--norsrc", "--keepParent", copy, temp.path() + "/logs.zip"});
+  if (!zip.waitForFinished(60000) || zip.exitStatus() != QProcess::NormalExit || zip.exitCode()) return QString::fromUtf8(zip.readAllStandardError()).trimmed() + Logs::tr(" (making the zip failed)");
+  QFile done(temp.path() + "/logs.zip"), out(target);   // written whole, then in place of what the name had: the person agreed to that in the dialog
+  if (!done.open(QIODevice::ReadOnly) || !out.open(QIODevice::WriteOnly | QIODevice::Truncate)) return out.errorString();
+  const QByteArray bytes = done.readAll();
+  return out.write(bytes) == bytes.size() && out.flush() ? QString() : out.errorString();
+}
+}
+
+QUrl Logs::suggestedFile() const {
+  return QUrl::fromLocalFile(QStandardPaths::writableLocation(QStandardPaths::DownloadLocation) + QDateTime::currentDateTime().toString("/'BoxTube-logs'-yyyyMMdd-HHmm.'zip'"));
+}
+
+void Logs::save(const QUrl& file) {
+  QPointer<Logs> self(this);
+  std::thread([self, target = file.toLocalFile()] {
+    const QString why = zipLogs(target);
+    if (why.isEmpty()) { qInfo("logs saved"); QProcess::startDetached("/usr/bin/open", {"-R", target}); return; }
+    qWarning("logs not saved: %s", qPrintable(why));
+    QMetaObject::invokeMethod(qApp, [self, why] { if (self) emit self->failed(why); }, Qt::QueuedConnection);
+  }).detach();
+}

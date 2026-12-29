@@ -105,6 +105,7 @@ Item {
                 SponsorBlockEntry { width: parent.width; onClicked: menu.page = 2 }
                 DownloadChoices { width: parent.width; onChosen: menu.close() }
                 StreamingChoices { width: parent.width; onChosen: menu.close() }
+                SaveLogs { width: parent.width; onChosen: menu.close() }
                 Item { width: 1; height: 8 }
               }
             }

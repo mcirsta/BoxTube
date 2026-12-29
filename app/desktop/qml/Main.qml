@@ -243,6 +243,7 @@ ApplicationWindow {
                             SponsorBlockEntry { width: 300; onClicked: moreMenu.page = 2 }
                             DownloadChoices { width: 300; onChosen: moreMenu.close() }
                             StreamingChoices { width: 300; onChosen: moreMenu.close() }
+                            SaveLogs { width: 300; onChosen: moreMenu.close() }
                         }
                     }
                 }
