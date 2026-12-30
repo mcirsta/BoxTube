@@ -1,6 +1,6 @@
 // Video surface + player: resolves a video with the core, picks formats and plays them. What plays them is the system's
-// own: our players on Windows (playeritem_win.cpp, app/native-win) and macOS (playeritem_mac.cpp, app/native-mac), libmpv on
-// Linux (playeritem_mpv.cpp).
+// own parts: our players on Windows and Linux (playeritem_native.cpp; app/native-win, app/native-linux) and macOS
+// (playeritem_mac.cpp, app/native-mac).
 #pragma once
 #include <QPointer>
 #include <QQuickItem>
@@ -55,7 +55,7 @@ class PlayerItem : public QQuickItem {
   // How far up subtitles keep clear of the bottom, as a share of the picture's height (the controls, while shown).
   Q_PROPERTY(double subtitleLift READ subtitleLift WRITE setSubtitleLift NOTIFY speedChanged)
   Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
-  // The text to show now, where the player leaves subtitles to the page ("" with mpv, which draws its own).
+  // The text to show now: the page draws the subtitles.
   Q_PROPERTY(QString subtitleText READ subtitleText NOTIFY subtitleTextChanged)
   // Kept between runs (Main.qml's Settings): the quality chosen in the menu (a height; 0 Auto), the subtitle language
   // last chosen and whether subtitles are wanted on later videos.
@@ -186,15 +186,14 @@ class PlayerItem : public QQuickItem {
   QString m_subtitleText;
 
   std::unique_ptr<Backend> m_b;
-  std::mutex m_lock;                    // m_current: mpv's stream threads read it too
+  std::mutex m_lock;                    // m_current: the stream threads read it too
   std::shared_ptr<Playing> m_current;
   int m_seq = 0, m_resolving = 0;
   DecodeCaps m_caps;
   Abr m_abr;
   QTimer m_abrTimer;
   std::shared_ptr<NetStats> m_net;
-  // Adaptive quality's measurements, as the player reports them (mpv's are observed: reading them with mpv_get_property
-  // would wait on the GUI thread while mpv's own thread is busy opening a video, seconds on a slow network).
+  // Adaptive quality's measurements, as the player reports them (playeritem_native.cpp, playeritem_mac.cpp: measure).
   bool m_cacheStalled = false;
   double m_cacheSec = 0;
   int64_t m_dropVo = 0, m_dropDec = 0, m_delayed = 0, m_mistimed = 0;

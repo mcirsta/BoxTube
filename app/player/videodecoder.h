@@ -18,7 +18,7 @@ struct Picture {
   double peak = 0;                                             // HDR: how bright it gets, in cd/m2, as the file says; 0: it does not
   bool hdr() const { return transfer == AVCOL_TRC_SMPTE2084 || transfer == AVCOL_TRC_ARIB_STD_B67; }   // brightness as PQ or HLG
   const uint8_t* plane[3] = {}; ptrdiff_t stride[3] = {};      // in memory: Y, U, V
-  void* texture = nullptr; int slice = 0;                      // on the card: ID3D11Texture2D*, NV12 or P010
+  void* texture = nullptr; int slice = 0;                      // on the card: ID3D11Texture2D*, NV12 or P010; with VA-API the AVFrame*
   std::shared_ptr<void> hold;                                  // keeps either
 };
 

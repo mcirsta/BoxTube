@@ -1,5 +1,5 @@
 // Adaptive quality: picks a rung of the video's ladder (formats.h) from what the network and this machine manage,
-// measured the whole time a video plays. Called once a second by the player; plain logic, no Qt or mpv here.
+// measured the whole time a video plays. Called once a second by the player; plain logic, no Qt here.
 //
 // Network: the speed media downloads actually get (bytes over the time spent downloading them, so idle time while the
 // buffer is full does not count), smoothed two ways (fast and slow) and taken as the lower of the two; and the seconds

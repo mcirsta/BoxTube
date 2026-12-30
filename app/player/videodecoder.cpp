@@ -26,7 +26,8 @@ class Ffmpeg : public VideoDecoder {
   Ffmpeg(const AVCodecParameters* p, AVRational tb, const HardwareDecoding* hw) : m_tb(tb) {
     const AVCodec* c = nullptr;
     if (hw) { m_hw = *hw; m_hard = true; }
-    c = avcodec_find_decoder(p->codec_id);
+    if (hw && p->codec_id == AV_CODEC_ID_AV1) c = avcodec_find_decoder_by_name("av1");   // a system's FFmpeg may have dav1d first, which is software
+    if (!c) c = avcodec_find_decoder(p->codec_id);
     if (!c) return;
     m_x = avcodec_alloc_context3(c);
     avcodec_parameters_to_context(m_x, p); m_x->pkt_timebase = tb;
@@ -80,6 +81,7 @@ class Ffmpeg : public VideoDecoder {
         for (int i = 0; i < 3; i++) { p.plane[i] = m_f->data[i]; p.stride[i] = m_f->linesize[i]; }
       }
       p.hold = std::shared_ptr<void>(av_frame_clone(m_f), [](void* f) { auto* x = static_cast<AVFrame*>(f); av_frame_free(&x); });
+      if (m_hard && m_hw.format == AV_PIX_FMT_VAAPI) p.texture = p.hold.get();
       decoded++; show(std::move(p));
     }
     return true;

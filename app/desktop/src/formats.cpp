@@ -8,6 +8,10 @@
 #ifdef __APPLE__
 #include "macos.h"
 #endif
+#ifdef __linux__
+#include "glvideo.h"
+#include "wayland.h"
+#endif
 
 #ifdef _WIN32
 // Profiles from d3d11.h, spelled out in case the SDK headers predate them.
@@ -46,6 +50,10 @@ DecodeCaps probeDecodeCaps(int screenPixelHeight) {
 #endif
 #ifdef __APPLE__
   c.av1Hardware = macDecodesAv1(); c.vp9Hardware = macDecodesVp9(); c.vp9TenBitHardware = macDecodesVp9TenBit(); c.tenBit = true;
+#endif
+#ifdef __linux__
+  if (Way* way = Way::get()) { const CardDecodes d = cardDecodes(way->display); c.av1Hardware = d.av1; c.vp9Hardware = d.vp9; c.vp9TenBitHardware = d.vp9Ten; }
+  c.tenBit = true;
 #endif
   return c;
 }

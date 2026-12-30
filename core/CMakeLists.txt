@@ -1,4 +1,4 @@
-# BoxTube core library and btcli. Windows x64 and macOS. Windows: clang-cl (QuickJS-NG is built with it), prebuilt
+# BoxTube core library and btcli. Windows x64, macOS and Linux (the system's libraries). Windows: clang-cl (QuickJS-NG is built with it), prebuilt
 # third-party libraries from build/third_party (scripts/build-mbedtls-win.cmd, build-curl-win.cmd).
 cmake_minimum_required(VERSION 3.20)
 if(APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
@@ -30,6 +30,26 @@ if(APPLE)
     ${BT_TP}/curldeps/lib/libnghttp2.a ${BT_TP}/curldeps/lib/libbrotlidec.a ${BT_TP}/curldeps/lib/libbrotlicommon.a z
     ${BT_TP}/mbedtls/lib/libmbedtls.a ${BT_TP}/mbedtls/lib/libmbedx509.a ${BT_TP}/mbedtls/lib/libtfpsacrypto.a
     "-framework CoreFoundation" "-framework SystemConfiguration" "-framework Security" "-framework CoreServices" "-framework CoreGraphics" sqlite3)
+elseif(UNIX)
+  # Linux: the system's curl and FFmpeg; QuickJS-NG from its source, as on macOS (scripts/fetch-deps-linux.sh)
+  enable_language(C)
+  set(BT_QJS_SRC "${BT_ROOT}/engines/quickjs-ng" CACHE PATH "QuickJS-NG's source")
+  if(NOT EXISTS ${BT_QJS_SRC}/quickjs.h)
+    message(FATAL_ERROR "QuickJS-NG is not in ${BT_QJS_SRC}: run scripts/fetch-deps-linux.sh")
+  endif()
+  set(BUILD_SHARED_LIBS OFF)
+  set(QJS_BUILD_LIBC OFF CACHE BOOL "" FORCE)
+  set(QJS_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+  add_subdirectory(${BT_QJS_SRC} ${CMAKE_CURRENT_BINARY_DIR}/quickjs-ng EXCLUDE_FROM_ALL)
+  find_package(PkgConfig REQUIRED)
+  find_package(Threads REQUIRED)
+  pkg_check_modules(BT_CORE REQUIRED IMPORTED_TARGET libcurl libavformat libavcodec libswresample libavutil)
+  add_library(boxtube_core STATIC
+    src/bt_core.cpp src/bt_http.cpp src/bt_secret.cpp src/bt_chrome.cpp src/bt_net.cpp src/bt_download.cpp src/bt_sabr.cpp src/bt_sponsor.cpp
+    ${BT_ROOT}/harness/native/adapter_quickjs.cpp ${BT_ROOT}/harness/native/platform_posix.cpp)
+  target_include_directories(boxtube_core PUBLIC include PRIVATE ${BT_ROOT}/harness/native)
+  target_compile_definitions(boxtube_core PRIVATE NDEBUG)
+  target_link_libraries(boxtube_core PRIVATE qjs PUBLIC PkgConfig::BT_CORE Threads::Threads)
 else()
 set(BT_QJS_LIB "${BT_ROOT}/build/quickjs-ng/x64-clang/qjs.lib" CACHE FILEPATH "QuickJS-NG static library")
 

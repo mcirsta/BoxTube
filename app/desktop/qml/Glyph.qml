@@ -3,11 +3,11 @@ import QtQuick.Controls.Basic
 import BoxTube
 
 // A line icon from Windows' own icon font (Segoe MDL2 Assets, on Windows 10 and 11); `code` is its character, e.g. ""
-// (home). On macOS the matching system symbol is drawn instead (src/macos.mm); other systems need another font here.
+// (home). Elsewhere the matching symbol is drawn instead: the system's on macOS (src/macos.mm), ours on Linux (src/symbols_linux.cpp).
 Label {
     id: root
     property string code
-    readonly property bool symbols: Qt.platform.os === "osx"
+    readonly property bool symbols: Qt.platform.os !== "windows"
     text: symbols ? "" : code
     leftPadding: symbols ? font.pixelSize : 0   // an icon is as wide as its size, as in the font
     font.family: symbols ? Application.font.family : "Segoe MDL2 Assets"

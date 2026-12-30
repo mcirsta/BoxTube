@@ -1,0 +1,15 @@
+# The Linux player on its own: a test window (boxtube_native video.mp4 audio.m4a). scripts/build-native-linux.sh
+cmake_minimum_required(VERSION 3.21)
+project(boxtube_native LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Quick GuiPrivate)
+qt_standard_project_setup(REQUIRES 6.5)
+include(protocols.cmake)
+qt_add_executable(boxtube_native main.cpp videoitem.h nativeplayer.cpp nativeplayer.h nativesurface.cpp nativesurface.h glvideo.cpp glvideo.h wayland.cpp wayland.h screen.cpp screen.h sound.cpp sound.h
+  ../player/reader.h ../player/log.cpp ../player/tempo.cpp ../player/tempo.h ../player/videodecoder.cpp ../player/videodecoder.h)
+qt_add_qml_module(boxtube_native URI BoxTubeNative VERSION 1.0 QML_FILES Prototype.qml)
+bt_wayland_protocols(boxtube_native)
+target_include_directories(boxtube_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_options(boxtube_native PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-Wall>)
+target_link_libraries(boxtube_native PRIVATE Qt6::Quick Qt6::GuiPrivate)

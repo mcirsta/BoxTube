@@ -2,6 +2,12 @@
 #include "playeritem.h"
 #include "videolist.h"
 #include <QClipboard>
+#ifdef Q_OS_LINUX
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDesktopServices>
+#endif
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -132,14 +138,12 @@ void Downloads::setVideo(std::shared_ptr<bt_video> video, const QString& audioLa
     }
     if (aac >= 0) add(-1, aac, tr("Audio"));
     if (opus >= 0) add(-1, opus, tr("Audio"));
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)   // where there is an MP3 encoder: Windows' own, LAME
     if (aac >= 0 || opus >= 0) {   // MP3: re-encoded at 192 kbps from the better source (Opus, else AAC)
       const int src = opus >= 0 ? opus : aac;
       m_choices.push_back({-1, src, true});
       m_choiceList << QVariantMap{{"label", tr("Audio") + QStringLiteral(" · MP3")},
                                   {"detail", QStringLiteral("192 kbps · ") + QLocale().formattedDataSize(qint64(192000 * secs / 8), 0)}};
     }
-#endif
   }
   emit videoChanged();
 }
@@ -223,6 +227,17 @@ void Downloads::showFile() {
   if (m_file.isEmpty() || !QFileInfo::exists(m_file)) return;
 #ifdef Q_OS_MACOS
   QProcess::startDetached(QStringLiteral("/usr/bin/open"), QFileInfo(m_file).isDir() ? QStringList{m_file} : QStringList{QStringLiteral("-R"), m_file});   // in Finder
+#elif defined(Q_OS_LINUX)
+  // The file manager shows a file in its folder when asked over D-Bus; without one that can, the folder is opened.
+  const QString file = m_file;
+  if (QFileInfo(file).isDir()) { QDesktopServices::openUrl(QUrl::fromLocalFile(file)); return; }
+  QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("/org/freedesktop/FileManager1"), QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("ShowItems"));
+  ask << QStringList{QUrl::fromLocalFile(file).toString(QUrl::FullyEncoded)} << QString();
+  auto* answer = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(ask), this);
+  connect(answer, &QDBusPendingCallWatcher::finished, this, [file](QDBusPendingCallWatcher* w) {
+    if (w->isError()) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath()));
+    w->deleteLater();
+  });
 #else
   if (QFileInfo(m_file).isDir()) { QProcess::startDetached(QStringLiteral("explorer.exe"), {QDir::toNativeSeparators(m_file)}); return; }   // a list's folder
   // Explorer reads /select,"<path>" only as one argument with the quotes around the path alone: Qt's own quoting of
@@ -246,9 +261,7 @@ QVariantList Downloads::listChoices() const {
           QVariantMap{{"label", tr("Videos · best quality")}, {"detail", tr("MKV (MP4 when H.264)")}},
           QVariantMap{{"label", tr("Audio · M4A")}, {"detail", QStringLiteral("AAC")}},
           QVariantMap{{"label", tr("Audio · OPUS")}, {"detail", QStringLiteral("Opus")}},
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
           QVariantMap{{"label", tr("Audio · MP3")}, {"detail", QStringLiteral("192 kbps")}},
-#endif
   };
 }
 

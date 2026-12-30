@@ -1,4 +1,4 @@
-// PlayerItem on Windows' own parts (app/native-win).
+// PlayerItem over our own player: on Windows' parts (app/native-win) or Linux's (app/native-linux), which have the same interface.
 #include "nativeplayer.h"
 #include "nativesurface.h"
 #include "screen.h"
@@ -7,7 +7,11 @@
 #include <algorithm>
 #include <cmath>
 #include <thread>
+#ifdef Q_OS_WIN
 #include <windows.h>
+#else
+#include <QScreen>
+#endif
 
 struct PlayerItem::Backend {
   PlayerItem* item;
@@ -38,7 +42,13 @@ void PlayerItem::releaseResources() {}
 bool PlayerItem::hdrPossible() const { return m_caps.vp9TenBitHardware || m_caps.av1Hardware || qEnvironmentVariableIsSet("BOXTUBE_TEST_SCREEN"); }
 double PlayerItem::screenHeadroom() const {
   if (!window()) return 1;
+#ifdef Q_OS_WIN
   const ScreenLight l = screenLight(MonitorFromWindow(reinterpret_cast<HWND>(window()->winId()), MONITOR_DEFAULTTONEAREST));
+#else
+  const auto* screen = window()->screen() ? window()->screen()->nativeInterface<QNativeInterface::QWaylandScreen>() : nullptr;
+  if (!screen) return 1;
+  const ScreenLight l = screenLight(screen->output());
+#endif
   return l.hdr ? std::max(1.0, l.peak / l.white) : 1;
 }
 
@@ -51,7 +61,7 @@ void PlayerItem::openStreams(std::shared_ptr<Playing> p, double start, bool same
   setStatus(tr("Loading"));
   if (p->live) {
     const auto both = std::make_shared<Opening>(); both->p = p;
-    std::thread([both, height = m_caps.maxHeight] { both->openLive(height); }).detach();
+    std::thread([both, height = std::min(m_caps.maxHeight, screenRows())] { both->openLive(height); }).detach();
     player.openLive(std::make_unique<CoreSource>(both), paused);
     m_b->timer.start(); playerEvents();
     return;

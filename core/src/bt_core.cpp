@@ -1639,6 +1639,7 @@ static std::string secs(double s) { char b[32]; snprintf(b, sizeof b, "%.3f", s 
 // ---------------------------------------------------------------- account (opt-in sign-in)
 struct bt_signin { std::string pending, code, url; int interval = 5; };
 
+}  // extern "C" (GCC takes no C++ function declared before as a C one)
 static bool runAccountJs(bt_core* c, const std::string& expr, std::string& out) {
   std::lock_guard<std::recursive_mutex> lock(c->mu);
   Runtime rt;
@@ -1654,6 +1655,7 @@ static std::string jsonField(const std::string& json, const std::string& key) { 
   size_t e = json.find_first_of(",}", p); return json.substr(p, e == std::string::npos ? std::string::npos : e - p);
 }
 
+extern "C" {
 int bt_signin_start(bt_core* c, bt_signin** out) {
   if (!c || !out) return 1;
   *out = nullptr; t_err.clear();
@@ -1688,6 +1690,7 @@ int bt_signin_poll(bt_core* c, bt_signin* s) {
 void bt_signin_free(bt_signin* s) { delete s; }
 
 // ---------------------------------------------------------------- web sign-in (bt_chrome.cpp, account.js)
+}  // extern "C"
 static bool useWebAccount(bt_core* c, Runtime& rt) {
   std::string acc, v;
   { std::lock_guard<std::mutex> l(c->stateMu); if (!secret_load(webAccountFile(c), acc)) return false; }
@@ -1715,6 +1718,7 @@ static void renewWebIfDue(bt_core* c, Runtime& rt) {
   if (!why.empty()) c->log("web account: renewal: " + why);
   saveWebAccount(c, rt);
 }
+extern "C" {
 int bt_web_signin(bt_core* c) {
   if (!c) return 1;
   t_err.clear();

@@ -1,6 +1,6 @@
 # Desktop build: third-party libraries (Windows x64)
 
-**Since 2026-12-30 Windows plays with our own player and mpv is no longer built: see the last section.** What is said of mpv
+**Since 2026-12-30 Windows and Linux play with our own player and mpv is no longer built: see the last two sections.** What is said of mpv
 before it is kept as the record of how it was; its scripts and patches are in the git history (before that date).
 
 Decided 2026-12-11: libmpv for playback, libcurl + mbedTLS for networking in the core, GPL v3 for the project
@@ -136,7 +136,7 @@ A cube with a play sign on its face, chosen from four drafts. The source is `app
 
 - Windows: `app/desktop/boxtube.rc` puts the .ico into boxtube.exe (Explorer, shortcuts). `main.cpp` sets the window icon from the PNGs, which the title bar, taskbar and Alt+Tab use. Checked: the .exe's icon, and the window's 24 px and 48 px icons read back with `WM_GETICON`.
 - The header shows the logo before the name.
-- Linux: `app/icons/boxtube.desktop` and the hicolor PNGs and SVG, installed by `cmake --install`; `setDesktopFileName("boxtube")` ties the window to the menu entry. Not built on Linux yet.
+- Linux: `app/icons/boxtube.desktop` and the hicolor PNGs and SVG, installed by `cmake --install`; `setDesktopFileName("boxtube")` ties the window to the menu entry.
 
 ## Cost against Chrome with youtube.com (2026-12-11)
 
@@ -281,7 +281,7 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
 ## Our own player instead of mpv (2026-12-30)
 
 - `app/native-win` (Direct3D 11, WASAPI) with `app/player` (reader, decoders, playback speed) is the only player on Windows;
-  `playeritem_win.cpp` ties it to the app. `playeritem_mpv.cpp` and `videorenderer.*` stay for Linux, OpenGL only.
+  `playeritem_native.cpp` ties it to the app (on Linux too).
 - The picture is a layer of its own under Qt's (DirectComposition), H.264, VP9 and AV1 by the graphics card or in software
   (FFmpeg, dav1d), 8 and 10 bits.
 - HDR (PQ and HLG, BT.2020): on a screen with "Use HDR" on in Windows (`screen.cpp`) the layer is 10-bit PQ, the brightest parts
@@ -296,3 +296,25 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
   (`packaging/windows/code-from-mpv-and-Chromium.txt`).
 - Test: `boxtube_native --test video.mp4 audio.m4a` (36 steps) and `--test --live broadcast.ts video.mp4` (11), built by
   `scripts/build-native-win.cmd`.
+
+## Linux: our own player, Wayland only (2026-12-30)
+
+- `scripts/fetch-deps-linux.sh` (QuickJS-NG 0.18.0, the only thing not taken from the system), then `scripts/build-desktop-linux.sh`;
+  `cmake --install build/desktop-linux --prefix <prefix>` puts the scripts in `share/boxtube`, and an installed app keeps its data in
+  `~/.local/share/BoxTube`. The system's FFmpeg, curl, dav1d, PipeWire, libva, libdrm, Wayland, EGL and Qt (Svg, DBus, private headers).
+- No X11 and no mpv: without a Wayland session the app says so and ends.
+- `app/native-linux` has the interface of `app/native-win`. The picture is a `wl_subsurface` under Qt's own surface, which has a hole there;
+  it goes on top when it fills the window and nothing covers it. Drawn with OpenGL ES; VA-API pictures are used where they are (DRM PRIME),
+  software ones uploaded. Timed by the compositor's presentation times. HDR goes out as PQ/BT.2020 where the compositor takes it and the
+  screen can show it, and is fitted to an ordinary screen otherwise.
+- No more than two pictures wait to be shown. A third would make Mesa wait for a buffer inside `eglSwapBuffers`, and with it the player's
+  thread, for as long as the compositor has none to give back.
+- The system's FFmpeg lacks `patches/ffmpeg/mov-seek-last-fragment.py`. The tests' steps past the end pass without it.
+- Qt gives a screen's scale only as a whole number on Wayland (2 for 1.5); the window's is the true one, and is what quality goes by.
+- Icons: `app/icons/symbols`, from Lucide 1.8.0 (ISC), named by their characters in Windows' icon font, which Linux does not have.
+- Test window: `scripts/build-native-linux.sh`, then `build/native-linux/boxtube_native --test [--mute] video.mp4 audio.m4a`; `--colours` checks
+  the shader against the standards' formulas. In a KWin drawn nowhere: `kwin_wayland --virtual --width 3840 --height 2160 --socket x`.
+  Its `--scale` was not applied here; `kscreen-doctor output.Virtual-0.scale.1.5` in it was. Give each its own `XDG_CACHE_HOME`: several
+  starting at once wait for each other's lock on the service cache, seconds during which nothing is shown.
+- Not tried: VP9 and AV1 decoded by the graphics card, a real HDR screen (this PC, an RX 550, has neither), and other desktops than KDE.
+- Missing against Windows and macOS: the web sign-in, "Save logs...", tabs in the title bar, encrypted account files.

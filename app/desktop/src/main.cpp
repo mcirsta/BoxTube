@@ -18,6 +18,10 @@
 #ifdef Q_OS_MACOS
 #include "macos.h"
 #endif
+#ifdef Q_OS_LINUX
+#include "symbols_linux.h"
+#include <wayland-client.h>
+#endif
 #include <clocale>
 #include "boxtube.h"
 #include "videolist.h"
@@ -29,12 +33,15 @@ static void coreLog(void*, const char* line) { qInfo("core: %s", line); }
 // The core reads its scripts from <root>/harness/js and <root>/core/js. Development layout: the executable sits
 // somewhere below the source tree; its data then goes to <root>/build/btdata. Installed (packaging/windows): the
 // scripts sit beside the executable (macOS: in the bundle's Resources), and the data goes to the user's own folder (%LOCALAPPDATA%\BoxTube,
-// ~/Library/Application Support/BoxTube).
+// ~/Library/Application Support/BoxTube). Linux: bin/boxtube, share/boxtube and ~/.local/share/BoxTube.
 static QString findRoot() {
   QDir d(QCoreApplication::applicationDirPath());
 #ifdef Q_OS_MACOS
   const QDir res(d.absoluteFilePath("../Resources"));
   if (QFileInfo::exists(res.filePath("core/js/session.js"))) return QDir::cleanPath(res.absolutePath());
+#elif defined(Q_OS_LINUX)
+  const QDir share(d.absoluteFilePath("../share/boxtube"));
+  if (QFileInfo::exists(share.filePath("core/js/session.js"))) return QDir::cleanPath(share.absolutePath());
 #endif
   for (int i = 0; i < 8; i++) {
     if (QFileInfo::exists(d.filePath("core/js/session.js"))) return d.absolutePath();
@@ -46,6 +53,12 @@ static QString findRoot() {
 int main(int argc, char* argv[]) {
   // The pages draw their own controls; the native Windows style would ignore that.
   if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE")) qputenv("QT_QUICK_CONTROLS_STYLE", "Basic");
+#ifdef Q_OS_LINUX
+  // The player shows the video on a Wayland surface of its own: there is no X11 version.
+  if (wl_display* d = wl_display_connect(nullptr)) wl_display_disconnect(d);
+  else { fprintf(stderr, "BoxTube needs a Wayland session, and there is none here (X11 is not supported).\n"); return 1; }
+  qputenv("QT_QPA_PLATFORM", "wayland");
+#endif
   QGuiApplication app(argc, argv);
 #ifdef Q_OS_WIN
   CreateMutexW(nullptr, FALSE, L"BoxTube.running");   // the installer and uninstaller wait while it exists (boxtube.iss)
@@ -57,13 +70,15 @@ int main(int argc, char* argv[]) {
 #ifndef Q_OS_MACOS   // the bundle's icon is the Dock's
   QGuiApplication::setWindowIcon(icon);
 #endif
-  std::setlocale(LC_NUMERIC, "C");   // numbers in text have a point: for the core, and libmpv (Linux) requires it
+  std::setlocale(LC_NUMERIC, "C");   // numbers in text have a point: for the core
 
   const QString root = findRoot();
   if (root.isEmpty()) qFatal("cannot find the BoxTube scripts (core/js) above %s", qPrintable(QCoreApplication::applicationDirPath()));
   // Session, account and caches; BOXTUBE_DATA points elsewhere (a second, logged-out profile for testing).
 #ifdef Q_OS_MACOS
   const bool installed = root.endsWith("/Contents/Resources");
+#elif defined(Q_OS_LINUX)
+  const bool installed = root.endsWith("/share/boxtube");
 #else
   const bool installed = QDir(root) == QDir(QCoreApplication::applicationDirPath());
 #endif
@@ -79,9 +94,7 @@ int main(int argc, char* argv[]) {
   QGuiApplication::setOrganizationName("BoxTube");
   QSettings::setDefaultFormat(QSettings::IniFormat);
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data);
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
   QQuickWindow::setDefaultAlphaBuffer(true);   // the picture lies under what Qt draws (nativesurface.h)
-#endif
   const QByteArray rootU = QDir::toNativeSeparators(root).toUtf8(), dataU = QDir::toNativeSeparators(data).toUtf8();
   bt_config cfg{};
   cfg.root_dir = rootU.constData(); cfg.data_dir = dataU.constData(); cfg.log = coreLog;
@@ -94,7 +107,7 @@ int main(int argc, char* argv[]) {
   {
     QQmlApplicationEngine engine;
     engine.addImageProvider("bt", new ThumbnailProvider);
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_MACOS) || defined(Q_OS_LINUX)
     engine.addImageProvider("symbol", new SymbolProvider);
 #endif
     const QStringList args = app.arguments();

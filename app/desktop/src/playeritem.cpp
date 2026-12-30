@@ -16,6 +16,7 @@
 #include <QLocale>
 #include <cstdlib>
 #include <algorithm>
+#include <cmath>
 #include <QtGlobal>
 #include <cstring>
 #include <thread>
@@ -337,7 +338,8 @@ std::vector<Rung> PlayerItem::ladder(const bt_video* v) const {
 bool PlayerItem::screenGlows() const { return testScreen(1, screenHeadroom()) > 1; }
 int PlayerItem::screenRows() const {
   const QScreen* s = window() ? window()->screen() : nullptr;
-  return std::max(720, int(testScreen(0, s ? s->size().height() * s->devicePixelRatio() : m_caps.maxHeight)));
+  // (The window's scale: on Wayland Qt gives a screen's own only as a whole number, 2 for 1.5.)
+  return std::max(720, int(testScreen(0, s ? std::round(s->size().height() * window()->devicePixelRatio()) : m_caps.maxHeight)));
 }
 
 // For the log: what can be chosen for this video and why.
