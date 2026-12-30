@@ -1,11 +1,11 @@
 #!/bin/bash
 # Packs BoxTube.app into a disk image for one kind of Mac, with a .sha256 beside it: dist/macos-packages/BoxTube-<version>-macos-<kind>.dmg
 # Usage: [ARCH=arm64|x86_64] [LABEL=alpha.1] scripts/package-mac.sh    Build first: build-deps-mac.sh and build-desktop-mac.sh with the same ARCH.
-# LABEL is added to the version in the file name. Signed ad hoc (no Apple developer certificate): macOS asks before the first start.
+# FROM=<folder>: the app from there (build-desktop-mac.sh's OUT).   LABEL is added to the version in the file name. Signed ad hoc (no Apple developer certificate): macOS asks before the first start.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 HOST=$(uname -m); ARCH=${ARCH:-$HOST}; SUF=; [ "$ARCH" = "$HOST" ] || SUF=-$ARCH
-ROOT=$PWD; SRC=$ROOT/dist/macos$SUF/BoxTube.app; OUT=$ROOT/dist/macos-packages; STAGE=$ROOT/build/package-mac-$ARCH
+ROOT=$PWD; SRC=${FROM:-$ROOT/dist/macos$SUF}/BoxTube.app; OUT=$ROOT/dist/macos-packages; STAGE=$ROOT/build/package-mac-$ARCH
 case $ARCH in arm64) KIND=apple-silicon;; x86_64) KIND=intel;; *) echo "unknown ARCH: $ARCH" >&2; exit 1;; esac
 [ -d "$SRC" ] || { echo "$SRC does not exist: build it first" >&2; exit 1; }
 VERSION=$(plutil -extract CFBundleShortVersionString raw "$SRC/Contents/Info.plist")${LABEL:+-$LABEL}
