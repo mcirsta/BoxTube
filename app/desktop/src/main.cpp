@@ -79,8 +79,8 @@ int main(int argc, char* argv[]) {
   QGuiApplication::setOrganizationName("BoxTube");
   QSettings::setDefaultFormat(QSettings::IniFormat);
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data);
-#ifdef Q_OS_MACOS
-  QQuickWindow::setDefaultAlphaBuffer(true);   // the picture lies under what Qt draws (app/native-mac/nativesurface.h)
+#if defined(Q_OS_MACOS) || defined(BOXTUBE_NATIVE_PLAYER)
+  QQuickWindow::setDefaultAlphaBuffer(true);   // the picture lies under what Qt draws (nativesurface.h)
 #endif
   const QByteArray rootU = QDir::toNativeSeparators(root).toUtf8(), dataU = QDir::toNativeSeparators(data).toUtf8();
   bt_config cfg{};
