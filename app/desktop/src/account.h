@@ -67,6 +67,7 @@ class Account : public QObject {
   Q_INVOKABLE void cancel();    // stops waiting (an open browser window still finishes the web sign-in; on macOS it is closed)
   Q_INVOKABLE void chooseStorage(bool keychain);   // answers "storage"; if it fails, error says why and it is asked still
   Q_INVOKABLE void signOut();
+  Q_INVOKABLE void allowCookies();   // the person accepts YouTube's cookies, for their web sign-in here; the pages load again
   Q_INVOKABLE void watch(const QString& videoId);   // reads the like and subscription for the watch page's video
   Q_INVOKABLE void setLike(int like);               // 1 like, -1 dislike, 0 neither (the current video)
   Q_INVOKABLE void setSubscribed(bool on, const QString& channelId);
@@ -75,6 +76,7 @@ class Account : public QObject {
 
  signals:
   void changed();
+  void cookiesRefused(const QString& why);   // allowCookies() did not work
   void accountChanged();        // signed in or out: pages that depend on the account reload
   void videoChanged();
 

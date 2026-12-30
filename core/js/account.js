@@ -110,6 +110,14 @@
   // Renews the web session's cookies now (btcli webrenew); "" when renewed, else why not.
   g.bt_web_renew = function () { return g.__bt.rotateWeb(); };
 
+  // The person accepts YouTube's cookies (bt_web_allow_cookies): kept with the web sign-in, for BoxTube only.
+  g.bt_web_allow_cookies = function () {
+    var w = g.__bt.webAuth();
+    if (!w) throw new Error("not signed in on the web");
+    w.jar.SOCS = "CAI"; w.changed = true; (w.touched = w.touched || {}).SOCS = "CAI";
+    return "ok";
+  };
+
   g.bt_account_info = function () {   // signed in with the code: the TV client; in the browser only: the web client
     var body;
     if (account) {

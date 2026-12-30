@@ -256,6 +256,21 @@ void Account::cancel() {
   emit changed();
 }
 
+void Account::allowCookies() {
+  QPointer<Account> self(this);
+  std::thread([self] {
+    const int rc = bt_web_allow_cookies(PlayerItem::core());
+    const QString err = rc ? u8(bt_last_error(PlayerItem::core())) : QString();
+    if (rc) qWarning("account: cookies: %s", qPrintable(err));
+    QMetaObject::invokeMethod(qApp, [self, err] {
+      if (!self) return;
+      if (!err.isEmpty()) { emit self->cookiesRefused(err); return; }
+      self->loadInfo();   // the channels too
+      emit self->accountChanged();
+    }, Qt::QueuedConnection);
+  }).detach();
+}
+
 void Account::signOut() {
   cancel();
   QPointer<Account> self(this);

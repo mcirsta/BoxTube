@@ -330,6 +330,9 @@ int bt_web_signin_reading(bt_core* c);
    RotateCookies). The lists do this by themselves once a day and when YouTube answers as if signed out; this is for
    checking it. 0 renewed, 1 failed (bt_last_error). */
 int bt_web_renew(bt_core* c);
+/* The person accepts YouTube's cookies, which their web sign-in has no yes for: an empty home page then says so with
+   bt_list_field "cookies" ("none", "undecided", "rejected", "unknown"). Kept with the sign-in; load the page again. */
+int bt_web_allow_cookies(bt_core* c);
 /* 1 when a web session is saved. */
 int bt_web_signed_in(bt_core* c);
 /* Deletes the saved web session (Google keeps it valid until it expires or is signed out at myaccount.google.com). */

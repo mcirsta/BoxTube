@@ -490,7 +490,14 @@
     try { saved = savedJson ? JSON.parse(savedJson) : null; } catch (e) {}
     var S = webSession(saved);
     if (kind === "search") collect(call(S, "search", { query: String(arg) }).contents, "search", lines);
-    else if (kind === "home") collect(call(S, "browse", { browseId: "FEwhat_to_watch" }).contents, "browse", lines);
+    else if (kind === "home") {
+      collect(call(S, "browse", { browseId: "FEwhat_to_watch" }).contents, "browse", lines);
+      var answer = B.cookieAnswer();
+      if (answer) {
+        __host_log("web session: YouTube's cookies are not accepted (" + answer + ")");
+        if (lines.length && lines.every(function (l) { return l.charAt(0) !== "i"; })) lines.push("w\tcookies\t" + answer);
+      }
+    }
     else if (kind === "watch") watch(S, String(arg), lines);
     else if (kind === "channel") channel(S, arg, lines);
     else if (kind === "playlist") playlist(S, String(arg), lines);

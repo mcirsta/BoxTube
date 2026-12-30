@@ -167,7 +167,7 @@ struct Runtime {
 };
 static bool useAccount(bt_core* c, Runtime& rt);   // the signed-in account, if any (below)
 static bool useWebAccount(bt_core* c, Runtime& rt);
-static void saveWebAccount(bt_core* c, Runtime& rt);
+static bool saveWebAccount(bt_core* c, Runtime& rt);
 static void renewWebIfDue(bt_core* c, Runtime& rt);
 extern "C" int bt_web_signed_in(bt_core* c);
 static std::string accountFile(bt_core* c);
@@ -1696,11 +1696,12 @@ static bool useWebAccount(bt_core* c, Runtime& rt) {
 }
 // Saves what this call changed in the web session onto the file as it is now (other calls may have saved meanwhile);
 // nothing if the session was removed meanwhile (signed out).
-static void saveWebAccount(bt_core* c, Runtime& rt) {
+static bool saveWebAccount(bt_core* c, Runtime& rt) {
   std::lock_guard<std::mutex> l(c->stateMu);
   std::string cur, now;
-  if (!secret_load(webAccountFile(c), cur)) return;
-  if (rt.run("bt_web_account_state(" + jstr(cur) + ")", now) && !now.empty() && !secret_save(webAccountFile(c), now)) c->log("web account: could not save the renewed cookies");
+  if (!secret_load(webAccountFile(c), cur)) return false;
+  if (rt.run("bt_web_account_state(" + jstr(cur) + ")", now) && !now.empty() && !secret_save(webAccountFile(c), now)) { c->log("web account: could not save the renewed cookies"); return false; }
+  return true;
 }
 // The daily renewal of the web session's cookies, before a call uses them: once for all the calls starting together
 // (the first renews; the others wait, then take its cookies).
@@ -1748,6 +1749,18 @@ int bt_web_renew(bt_core* c) {
   saveWebAccount(c, rt);
   if (!ok) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
   if (!v.empty()) { t_err = v; return 1; }
+  return 0;
+}
+int bt_web_allow_cookies(bt_core* c) {
+  if (!c) return 1;
+  t_err.clear();
+  std::lock_guard<std::mutex> lock(c->renewMu);
+  Runtime rt; std::string v;
+  if (!rt.boot(SESSION_JS)) { t_err = "engine: " + rt.err; return 1; }
+  if (!useWebAccount(c, rt)) { t_err = "not signed in on the web"; return 1; }
+  if (!rt.run("bt_web_allow_cookies()", v)) { t_err = rt.err.substr(0, rt.err.find('\n')); return 1; }
+  if (!saveWebAccount(c, rt)) { t_err = "the choice could not be saved"; return 1; }
+  c->log("web session: YouTube's cookies accepted in BoxTube");
   return 0;
 }
 int bt_web_signed_in(bt_core* c) { std::string a; return c && secret_load(webAccountFile(c), a) ? 1 : 0; }

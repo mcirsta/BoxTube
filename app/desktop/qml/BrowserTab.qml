@@ -313,20 +313,54 @@ Item {
                     }
                 }
                 Column {
+                    id: emptyHome
                     anchors.centerIn: parent
+                    width: Math.min(parent.width - 48, 640)
                     spacing: 8
                     visible: !homeList.busy && homeList.count === 0 && (homeList.message.length > 0 || homeList.error.length > 0)
+                    readonly property bool cookies: homeList.cookiesWanted && !homeList.error
+                    property string refused: ""
+                    onVisibleChanged: refused = ""
+                    Connections { target: Account; function onCookiesRefused(why) { emptyHome.refused = why } }
                     Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: homeList.error || homeList.message.split("\n")[0]
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        text: emptyHome.cookies ? qsTr("YouTube needs your answer about cookies") : homeList.error || homeList.message.split("\n")[0]
                         color: Theme.text
                         font.pixelSize: 24
                         font.weight: Font.Bold
                     }
                     Label {
-                        anchors.horizontalCenter: parent.horizontalCenter
-                        text: homeList.error ? "" : homeList.message.split("\n").slice(1).join(" ")
+                        width: parent.width
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        text: emptyHome.cookies ? qsTr("YouTube fills your Home only if you accept its cookies, which it also uses to personalise what you see. Your sign-in in BoxTube has no yes saved: the question was not answered, or you rejected them. Allowing them here changes only BoxTube, not your browser.")
+                                                : homeList.error ? "" : homeList.message.split("\n").slice(1).join(" ")
                         color: Theme.secondary
+                        font.pixelSize: 14
+                    }
+                    Item { width: 1; height: 8; visible: emptyHome.cookies }
+                    AbstractButton {
+                        id: allowCookies
+                        visible: emptyHome.cookies
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        height: 36
+                        leftPadding: 16
+                        rightPadding: 16
+                        hoverEnabled: true
+                        onClicked: { emptyHome.refused = ""; Account.allowCookies() }
+                        background: Rectangle { radius: 18; color: allowCookies.hovered ? Theme.linkHover : "transparent"; border.color: Theme.border }
+                        contentItem: Label { text: qsTr("Allow YouTube cookies"); color: Theme.link; font.pixelSize: 14; font.weight: Font.Medium; verticalAlignment: Text.AlignVCenter }
+                        HoverHandler { cursorShape: Qt.PointingHandCursor }
+                    }
+                    Label {
+                        width: parent.width
+                        visible: emptyHome.refused.length > 0
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                        text: qsTr("That did not work: %1").arg(emptyHome.refused)
+                        color: Theme.progress
                         font.pixelSize: 14
                     }
                 }

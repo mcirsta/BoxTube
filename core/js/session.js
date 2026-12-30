@@ -223,8 +223,16 @@
 
   g.bt_state = function () { var o = { visitorData: S.visitorData, jar: S.jar }; if (S.web) o.web = S.web; if (S.tv) o.tv = S.tv; return JSON.stringify(o); };
 
+  // The person's answer to YouTube's cookie question, as the web sign-in's cookies have it (SOCS): "" accepted (or no web
+  // sign-in: the logged-out session starts with it), else "none", "undecided", "rejected" or "unknown". Without a yes
+  // YouTube gives no home page ("Your YouTube history is off").
+  function cookieAnswer() {
+    var v = webAuth ? webAuth.jar.SOCS || "" : "CAI";
+    return /^CAI/.test(v) ? "" : !v ? "none" : /^CAA/.test(v) ? "undecided" : /^CAE/.test(v) ? "rejected" : "unknown";
+  }
+
   // Shared with web.js.
-  g.__bt = { http: http, webHttp: webHttp, rotateWeb: rotateWeb, why: why,
+  g.__bt = { cookieAnswer: cookieAnswer, http: http, webHttp: webHttp, rotateWeb: rotateWeb, why: why,
     setWebAuth: function (a) { webAuth = a; }, webAuth: function () { return webAuth; }, sha1: sha1, cookieHeader: cookieHeader, clean: clean, UA_WEB: UA_WEB, setAuth: function (a) { auth = a || ""; },
     session: function (saved) { S = { C: CLIENTS.tv_simply, key: "tv_simply", jar: saved && saved.jar ? saved.jar : { SOCS: "CAI" }, visitorData: saved && saved.visitorData ? saved.visitorData : "", web: saved && saved.web ? saved.web : null, tv: saved && saved.tv ? saved.tv : null }; return S; },
     // One list line: i id title channel channelId avatar lengthSeconds duration views published thumbnail live snippet

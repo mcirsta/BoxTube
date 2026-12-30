@@ -40,6 +40,7 @@ class VideoList : public QAbstractListModel {
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
   Q_PROPERTY(QString error READ error NOTIFY changed)
   Q_PROPERTY(QString message READ message NOTIFY changed)   // the page's own text when it has no videos
+  Q_PROPERTY(bool cookiesWanted READ cookiesWanted NOTIFY changed)   // an empty home, for want of a yes to YouTube's cookies (Account::allowCookies)
   Q_PROPERTY(bool hasMore READ hasMore NOTIFY changed)
   Q_PROPERTY(int count READ count NOTIFY changed)
   Q_PROPERTY(QStringList chips READ chips NOTIFY changed)        // home page topics: "All", "Music", ...
@@ -68,6 +69,7 @@ class VideoList : public QAbstractListModel {
   bool busy() const { return m_busy; }
   QString error() const { return m_error; }
   QString message() const { return m_message; }
+  bool cookiesWanted() const { return *bt_list_field(m_last, "cookies") != 0; }
   bool hasMore() const { return m_last && bt_list_has_more(m_last); }
   int count() const { return m_items.size(); }
   QStringList chips() const { return m_chips; }
