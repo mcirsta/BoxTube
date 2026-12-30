@@ -1,4 +1,4 @@
-// PlayerItem on libmpv: Windows and Linux (macOS: playeritem_mac.cpp). mpv draws into a texture on the window's graphics
+// PlayerItem on libmpv: Linux. mpv draws into a texture on the window's graphics
 // device (videorenderer.h) and reads the media through the core, as "bt://" streams.
 #include "playeritem.h"
 #include "playing.h"
@@ -12,23 +12,8 @@
 #include <cstring>
 #include <mpv/client.h>
 #include <mpv/stream_cb.h>
-#ifdef Q_OS_WIN
-#define NOMINMAX
-#include <objbase.h>
-#endif
 
-MpvCore::~MpvCore() {
-  if (!handle) return;
-#ifdef Q_OS_WIN
-  // mpv 0.42 closes an open audio output on the thread that destroys the player, and its WASAPI output then ends COM
-  // there (CoUninitialize) though it began it on a thread of mpv's own. That took away COM from this thread, which Qt
-  // uses: after two players the system unloaded libraries Qt still held, and the app crashed on closing. So COM is
-  // begun once more here for mpv to end. With no audio output open nothing ends it, which costs nothing. (Asking mpv
-  // whether one is open would wait for a player busy opening its video: 8 s on closing in the first second.)
-  if (CoInitializeEx(nullptr, COINIT_MULTITHREADED) == RPC_E_CHANGED_MODE) CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
-#endif
-  mpv_terminate_destroy(handle);
-}
+MpvCore::~MpvCore() { if (handle) mpv_terminate_destroy(handle); }
 
 struct PlayerItem::Backend {
   std::shared_ptr<MpvCore> core;
@@ -190,7 +175,7 @@ int PlayerItem::Backend::openStream(void* user, char* uri, mpv_stream_cb_info* i
   { std::lock_guard<std::mutex> lk(self->m_lock); p = self->m_current; }
   if (!p || p->seq != seq) return MPV_ERROR_LOADING_FAILED;
   if (u.endsWith("/live")) {   // endless and not seekable: no seek or size callbacks
-    bt_stream* s = bt_live_open(core(), p->video, self->m_caps.maxHeight);
+    bt_stream* s = bt_live_open(PlayerItem::core(), p->video, self->m_caps.maxHeight);
     if (!s) return MPV_ERROR_LOADING_FAILED;
     info->cookie = new Cookie{p, s, nullptr};
     info->read_fn = readFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;
@@ -199,9 +184,9 @@ int PlayerItem::Backend::openStream(void* user, char* uri, mpv_stream_cb_info* i
   const bool video = !u.endsWith("/a");
   const bt_format* f = bt_video_format(p->video, video ? p->videoIndex : p->audioIndex);
   if (!f) return MPV_ERROR_LOADING_FAILED;
-  bt_stream* s = p->sabr ? bt_sabr_stream_open(core(), p->video, bt_video_format(p->video, p->videoIndex), bt_video_format(p->video, p->audioIndex), video ? 0 : 1, 4 << 20)
-                         : bt_stream_open(core(), p->video, f, 4 << 20);
-  if (!s) { qWarning("media stream: %s", bt_last_error(core())); return MPV_ERROR_LOADING_FAILED; }
+  bt_stream* s = p->sabr ? bt_sabr_stream_open(PlayerItem::core(), p->video, bt_video_format(p->video, p->videoIndex), bt_video_format(p->video, p->audioIndex), video ? 0 : 1, 4 << 20)
+                         : bt_stream_open(PlayerItem::core(), p->video, f, 4 << 20);
+  if (!s) { qWarning("media stream: %s", bt_last_error(PlayerItem::core())); return MPV_ERROR_LOADING_FAILED; }
   if (video) self->m_net->add(s);
   info->cookie = new Cookie{p, s, video ? self->m_net : nullptr};
   info->read_fn = readFn; info->seek_fn = seekFn; info->size_fn = sizeFn; info->close_fn = closeFn; info->cancel_fn = cancelFn;

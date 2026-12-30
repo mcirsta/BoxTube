@@ -46,7 +46,7 @@ double testScreen(int part, double real) { static const QByteArray s = qgetenv("
 
 }  // namespace
 
-// The part of the constructor every system shares; the constructor itself is the player's (playeritem_mpv.cpp, playeritem_mac.cpp).
+// The part of the constructor every system shares; the constructor itself is the player's (playeritem_win.cpp, playeritem_mac.cpp, playeritem_mpv.cpp).
 void PlayerItem::init() {
   setFlag(ItemHasContents);
   static const DecodeCaps caps = [] {   // once for the app: every tab's player makes its own PlayerItem

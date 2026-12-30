@@ -912,7 +912,7 @@ struct SabrFeed {
   std::string fatal;
   std::atomic<long long> netMs{0};
   std::thread worker;
-  static const long long kBehind = 1 << 20;   // kept behind the reader: mpv steps back a little now and then
+  static const long long kBehind = 1 << 20;   // kept behind the reader: players step back a little now and then
 
   long long timeOf(int k, long long byte) const {   // the start of the segment holding byte (0 before the index)
     const std::vector<sabr::Cue>& ix = t[k].index;

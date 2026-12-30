@@ -12,8 +12,10 @@
 #define NOMINMAX
 #include <windows.h>
 #endif
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #include "diagnostics.h"
+#endif
+#ifdef Q_OS_MACOS
 #include "macos.h"
 #endif
 #include <clocale>
@@ -55,7 +57,7 @@ int main(int argc, char* argv[]) {
 #ifndef Q_OS_MACOS   // the bundle's icon is the Dock's
   QGuiApplication::setWindowIcon(icon);
 #endif
-  std::setlocale(LC_NUMERIC, "C");   // numbers in text have a point: for the core, and libmpv requires it
+  std::setlocale(LC_NUMERIC, "C");   // numbers in text have a point: for the core, and libmpv (Linux) requires it
 
   const QString root = findRoot();
   if (root.isEmpty()) qFatal("cannot find the BoxTube scripts (core/js) above %s", qPrintable(QCoreApplication::applicationDirPath()));
@@ -70,13 +72,15 @@ int main(int argc, char* argv[]) {
   QDir().mkpath(data);
 #ifdef Q_OS_MACOS
   diagnosticsStart(qEnvironmentVariableIsEmpty("BOXTUBE_DATA") ? QDir::homePath() + "/Library/Logs/BoxTube" : data + "/logs");
+#elif defined(Q_OS_WIN)
+  diagnosticsStart(data + "/logs");
 #endif
   // Settings kept between runs (appearance, window, player) go to <data>/BoxTube/BoxTube.ini, with the profile.
   QGuiApplication::setOrganizationName("BoxTube");
   QSettings::setDefaultFormat(QSettings::IniFormat);
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data);
-#ifdef Q_OS_MACOS
-  QQuickWindow::setDefaultAlphaBuffer(true);   // the picture lies under what Qt draws (app/native-mac/nativesurface.h)
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
+  QQuickWindow::setDefaultAlphaBuffer(true);   // the picture lies under what Qt draws (nativesurface.h)
 #endif
   const QByteArray rootU = QDir::toNativeSeparators(root).toUtf8(), dataU = QDir::toNativeSeparators(data).toUtf8();
   bt_config cfg{};
@@ -101,7 +105,7 @@ int main(int argc, char* argv[]) {
   }   // the pages and players end here, and with them their media streams, while the core is still there
   // The core is not closed: threads that cannot be waited for (a list loading, the last viewing report) may still
   // be in it, and it holds nothing to save. Closing it first, with the players still fetching, crashed on exit.
-#ifdef Q_OS_MACOS
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
   diagnosticsEnd();
 #endif
   return rc;

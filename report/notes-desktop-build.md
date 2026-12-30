@@ -1,5 +1,8 @@
 # Desktop build: third-party libraries (Windows x64)
 
+**Since 2026-12-30 Windows plays with our own player and mpv is no longer built: see the last section.** What is said of mpv
+before it is kept as the record of how it was; its scripts and patches are in the git history (before that date).
+
 Decided 2026-12-11: libmpv for playback, libcurl + mbedTLS for networking in the core, GPL v3 for the project
 (`LICENSE`). Front-ends: Qt 6 (Qt Quick) on the desktop, SDL3 + RmlUi for the TV client, over one C/C++ core.
 
@@ -31,10 +34,10 @@ on Windows).
 ```
 scripts\vsenv.cmd x64 scripts\build-mbedtls-win.cmd     -> build\third_party\mbedtls-x64
 scripts\vsenv.cmd x64 scripts\build-curl-win.cmd        -> build\third_party\curl-x64 (static libcurl, curl.exe)
-node patches/mpv/apply-rc-codepage.mjs third_party/mpv-0.42.0
-node patches/mpv/apply-d3d11-helpers.mjs third_party/mpv-0.42.0
-scripts\vsenv.cmd x64 scripts\build-shaders-win.cmd     -> build\third_party\shaders-x64 (static shaderc, SPIRV-Cross)
-scripts\vsenv.cmd x64 scripts\build-mpv-win.cmd         -> build\third_party\mpv-x64-build (mpv-2.dll, mpv-2.lib, mpv.exe)
+scripts\vsenv.cmd x64 scripts\build-ffmpeg-dl-win.cmd   -> build\third_party\ffmpeg-dl-x64 (static, for downloads and the player)
+scripts\vsenv.cmd x64 scripts\build-dav1d-win.cmd       -> build\third_party\dav1d-x64 (static)
+scripts\vsenv.cmd x64 scripts\build-webp-win.cmd        -> Qt's WebP plugin
+scripts\vsenv.cmd x64 scripts\build-desktop-win.cmd     -> build\desktop-x64\boxtube.exe
 ```
 
 mbedTLS and curl build with MSVC; mpv and its dependencies with clang-cl from the VS build tools
@@ -129,7 +132,7 @@ Checked in the app (logged out, input posted to the window): search results with
 
 ## Icon (2026-12-11)
 
-A cube with a play sign on its face, chosen from four drafts. The source is `app/icons/boxtube.svg`, flat polygons only. `tools/node/node scripts/make-icons.mjs` draws it into `app/icons/png/boxtube-<N>.png` (16 to 512 px) and `app/icons/boxtube.ico` (16 to 256 px, PNG entries); it needs no libraries and takes about 10 s. The outputs are committed, so a build doesn't need Node.
+A cube with a play sign on its face, chosen from four drafts. The source is `app/icons/boxtube.svg`, flat polygons only. `python -I scripts/make-icons.py` draws it into `app/icons/png/boxtube-<N>.png` (16 to 512 px) and `app/icons/boxtube.ico` (16 to 256 px, PNG entries); it needs no libraries and takes about 10 s. The outputs are committed, so a build does not run it.
 
 - Windows: `app/desktop/boxtube.rc` puts the .ico into boxtube.exe (Explorer, shortcuts). `main.cpp` sets the window icon from the PNGs, which the title bar, taskbar and Alt+Tab use. Checked: the .exe's icon, and the window's 24 px and 48 px icons read back with `WM_GETICON`.
 - The header shows the logo before the name.
@@ -274,3 +277,22 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
 - Checked: `btcli home` signed in gave 42 videos with 21 personal chips; chip "Electric vehicles" gave 24 videos.
 - Not done yet: RotateCookies renewal (only cookies YouTube sets on answers are kept), a sign-in entry in the app,
   Firefox (it has no DevTools pipe).
+
+## Our own player instead of mpv (2026-12-30)
+
+- `app/native-win` (Direct3D 11, WASAPI) with `app/player` (reader, decoders, playback speed) is the only player on Windows;
+  `playeritem_win.cpp` ties it to the app. `playeritem_mpv.cpp` and `videorenderer.*` stay for Linux, OpenGL only.
+- The picture is a layer of its own under Qt's (DirectComposition), H.264, VP9 and AV1 by the graphics card or in software
+  (FFmpeg, dav1d), 8 and 10 bits.
+- HDR (PQ and HLG, BT.2020): on a screen with "Use HDR" on in Windows (`screen.cpp`) the layer is 10-bit PQ, the brightest parts
+  bent down to what the screen says it can show (BT.2390); on any other the same shader fits the picture to white at 203 cd/m2 and
+  BT.709. The menu offers HDR where the graphics card decodes 10-bit VP9 or AV1. Checked on a PC without an HDR screen and
+  without such a card: 88 colours against figures worked out separately, the fitted picture by eye beside YouTube's ordinary
+  version, and with `BOXTUBE_TEST_SCREEN=2160x3.0` (taken as an HDR screen, three times white) that Windows accepts the HDR
+  layer. Not seen on an HDR screen yet, and 10-bit decoding by the card not tried.
+- FFmpeg, dav1d and zlib are still built from `third_party/mpv-0.42.0/subprojects`, where they were unpacked for mpv, and with
+  `scripts/mpv-clang-cl.ini`. mpv's own source beside them is not used.
+- Taken from mpv: parts of `sound.cpp` (LGPL 2.1+) and of `tempo.cpp` (Chromium's, BSD); the notices ship with the app
+  (`packaging/windows/code-from-mpv-and-Chromium.txt`).
+- Test: `boxtube_native --test video.mp4 audio.m4a` (36 steps) and `--test --live broadcast.ts video.mp4` (11), built by
+  `scripts/build-native-win.cmd`.

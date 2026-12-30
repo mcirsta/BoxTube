@@ -21,7 +21,7 @@ set OUT=%ROOT%\build\quickjs-ng\%ARCH%-%COMP%
 if "%ARCH%"=="x86" (set VCARCH=x64_x86) else (set VCARCH=x64)
 call "C:\Program Files (x86)\Microsoft Visual Studio\18\BuildTools\VC\Auxiliary\Build\vcvarsall.bat" %VCARCH% >nul 2>nul
 if errorlevel 1 (echo vcvarsall failed & exit /b 1)
-set PATH=%ROOT%\tools\node;%ROOT%\tools\python;%PATH%
+set PATH=%ROOT%\tools\python;%PATH%
 rem clang-cl ships with the VS Build Tools (x64-hosted, cross-targets i686 with -m32)
 if exist "%VCINSTALLDIR%Tools\Llvm\x64\bin\clang-cl.exe" set PATH=%VCINSTALLDIR%Tools\Llvm\x64\bin;%PATH%
 

@@ -2,11 +2,12 @@ import QtQuick
 import QtQuick.Dialogs
 import BoxTube
 
-// macOS, for the menus: BoxTube's logs in one zip, to send with a report (src/diagnostics.h). Finder then shows it.
+// macOS and Windows, for the menus: BoxTube's logs in one zip, to send with a report (src/diagnostics.h). Finder or
+// Explorer then shows it.
 MenuEntry {
     id: root
     signal chosen()   // the menu closes
-    visible: Qt.platform.os === "osx"
+    visible: Qt.platform.os === "osx" || Qt.platform.os === "windows"
     glyph: "\uE9D9"
     label: qsTr("Save logs…")
     detail: qsTr("In a zip, to send with a report")

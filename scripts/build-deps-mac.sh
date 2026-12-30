@@ -53,6 +53,7 @@ do_lame() {
 # The small FFmpeg of downloads (core/src/bt_download.cpp: joining, MP3 through LAME) and
 # of the native player (app/native-mac: reading the files, sound, and VP9 and H.264 where the hardware does not decode them).
 do_ffmpeg() {   # after LAME
+  python3 -I patches/ffmpeg/mov-seek-last-fragment.py third_party/ffmpeg   # seeking near the end of a video, twice
   local asm=(); [ "$ARCH" = x86_64 ] && asm=(-Dx86asm=enabled)
   setup "$TP/ffmpeg-dl" third_party/ffmpeg --buildtype=release --auto-features=disabled -Ddefault_library=static -Dprograms=disabled -Dtests=disabled -Dpthreads=enabled \
     -Davcodec=enabled -Davformat=enabled -Dswresample=enabled -Davdevice=disabled -Davfilter=disabled -Dswscale=disabled -Dfile_protocol=enabled \

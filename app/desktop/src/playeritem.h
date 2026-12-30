@@ -1,5 +1,6 @@
 // Video surface + player: resolves a video with the core, picks formats and plays them. What plays them is the system's
-// own: libmpv on Windows and Linux (playeritem_mpv.cpp), the native player on macOS (playeritem_mac.cpp, app/native-mac).
+// own: our players on Windows (playeritem_win.cpp, app/native-win) and macOS (playeritem_mac.cpp, app/native-mac), libmpv on
+// Linux (playeritem_mpv.cpp).
 #pragma once
 #include <QPointer>
 #include <QQuickItem>
@@ -54,7 +55,7 @@ class PlayerItem : public QQuickItem {
   // How far up subtitles keep clear of the bottom, as a share of the picture's height (the controls, while shown).
   Q_PROPERTY(double subtitleLift READ subtitleLift WRITE setSubtitleLift NOTIFY speedChanged)
   Q_PROPERTY(bool muted READ muted WRITE setMuted NOTIFY volumeChanged)
-  // The text to show now, where the player leaves subtitles to the page (macOS; "" with mpv, which draws its own).
+  // The text to show now, where the player leaves subtitles to the page ("" with mpv, which draws its own).
   Q_PROPERTY(QString subtitleText READ subtitleText NOTIFY subtitleTextChanged)
   // Kept between runs (Main.qml's Settings): the quality chosen in the menu (a height; 0 Auto), the subtitle language
   // last chosen and whether subtitles are wanted on later videos.
@@ -169,7 +170,7 @@ class PlayerItem : public QQuickItem {
   void geometryChange(const QRectF& now, const QRectF& before) override;
   void releaseResources() override;
 
-  // The player underneath (playeritem_mpv.cpp or playeritem_mac.cpp), with the constructor, the destructor and what the
+  // The player underneath (playeritem_win.cpp, playeritem_mac.cpp or playeritem_mpv.cpp), with the constructor, the destructor and what the
   // page asks of it (togglePause, setSpeed, frameStep, ...).
   struct Backend;
   void init();              // the constructor's shared part (playeritem.cpp)

@@ -3,18 +3,15 @@
 #   boxtube      build\desktop-x64\boxtube.exe [video]
 #   chrome       a separate Chrome with youtube.com (scripts\bench\chrome-yt.mjs), the player asked for 1080p
 #   chrome-h264  the same, VP9 and AV1 hidden from the page so it streams H.264 as BoxTube does here
-#   mpv          the standalone mpv of the build playing a local file (-File, looped, -MpvArgs added), without Qt
 # The window is put at 100,100 with -Width x -Height pixels (1600x1000). After the client has settled (Chrome: playing, no ad) it
 # samples for -Seconds and appends one JSON line to -Out.
 param(
-  [ValidateSet("boxtube", "chrome", "chrome-h264", "mpv")][string]$Client = "boxtube",
+  [ValidateSet("boxtube", "chrome", "chrome-h264")][string]$Client = "boxtube",
   [ValidateSet("home", "watch")][string]$Page = "watch",
   [string]$Video = "aqz-KE-bpKQ",
   [int]$Settle = 20,
   [int]$Seconds = 60,
   [string]$Out = "",
-  [string]$File = "",
-  [string]$MpvArgs = "",
   [int]$Width = 1600,
   [int]$Height = 1000
 )
@@ -42,10 +39,6 @@ if ($Client -eq "boxtube") {
   $argList = @(); if ($Page -eq "watch") { $argList += $Video }
   $env:QT_FORCE_STDERR_LOGGING = "1"
   $proc = Start-Process -FilePath build\desktop-x64\boxtube.exe -ArgumentList $argList -RedirectStandardError build\work\bench-boxtube.log -PassThru
-  $rootPid = $proc.Id
-} elseif ($Client -eq "mpv") {
-  $argList = @("--no-config", "--loop-file=inf", "--volume=0", "--force-window=yes") + @($MpvArgs -split " " | Where-Object { $_ }) + @("`"$((Resolve-Path $File).Path)`"")
-  $proc = Start-Process -FilePath build\third_party\mpv-x64-build\mpv.exe -ArgumentList $argList -PassThru
   $rootPid = $proc.Id
 } else {
   Remove-Item $state -ErrorAction SilentlyContinue
@@ -108,7 +101,7 @@ $avg = { param($f) [math]::Round((($samples | Measure-Object $f -Average).Averag
 $max = { param($f) [math]::Round((($samples | Measure-Object $f -Maximum).Maximum), 1) }
 $MB = 1MB
 $r = [ordered]@{
-  at = (Get-Date -Format s); client = $(if ($Client -eq "mpv") { "mpv $MpvArgs".Trim() } else { $Client }); window = "$($Width)x$($Height)"; page = $Page; video = $(if ($Page -eq "watch") { $Video } else { $null }); seconds = [math]::Round($wall)
+  at = (Get-Date -Format s); client = $Client; window = "$($Width)x$($Height)"; page = $Page; video = $(if ($Page -eq "watch") { $Video } else { $null }); seconds = [math]::Round($wall)
   cpu_core_pct = [math]::Round(100 * $cpu / $wall, 1); cpu_machine_pct = [math]::Round(100 * $cpu / $wall / $cores, 2)
   processes = & $max "n"
   private_mb = [math]::Round((($samples | Measure-Object priv -Average).Average) / $MB); private_mb_max = [math]::Round((($samples | Measure-Object priv -Maximum).Maximum) / $MB)

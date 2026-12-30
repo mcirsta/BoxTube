@@ -6,7 +6,7 @@
 struct DecodeCaps {
   bool av1Hardware = false;
   bool vp9Hardware = false;
-  bool av1Software = true;    // dav1d is always there (in libmpv; on macOS its own)
+  bool av1Software = true;    // dav1d is always there (on Linux in libmpv)
   bool tenBit = false;        // the player shows 10-bit pictures: HDR formats can be played, if need be in software
   bool vp9TenBitHardware = false;
   bool hdr = false;           // HDR formats go before the others (PlayerItem::hdr)
