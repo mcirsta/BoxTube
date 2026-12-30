@@ -12,7 +12,7 @@ class SoundOut {
  public:
   // On the output's own thread, never with a lock of its held:
   std::function<double(double t)> clock;              // where the player will be at t (seconds of the performance counter)
-  std::function<void(double t, double media)> heard;  // at t, `media` is heard
+  std::function<void(double t, double media, double speed)> heard;   // at t, `media` is heard, at that speed
   std::function<void()> low;                          // it has little left
   SoundOut();
   ~SoundOut();
@@ -23,6 +23,7 @@ class SoundOut {
   void clear();                       // another position or file: what was pushed is forgotten, at once
   void run(bool on);
   void setVolume(double gain, bool muted);
+  void setSpeed(double speed);        // its pitch stays; what Windows already has is played out as it is
   void changeDevice();                // tests: as if the default device had changed
   void loseDevice(bool on);           // tests: there is none
   struct Stats { int opened = 0; double buffer = 0; bool device = false; };

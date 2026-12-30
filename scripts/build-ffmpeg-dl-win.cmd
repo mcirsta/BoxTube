@@ -8,6 +8,7 @@ rem The player: H.264, VP9 and AV1 by the graphics card (d3d11va), H.264 and VP9
 rem and MPEG-TS for broadcasts.
 rem What each writer needs is listed too (mov: rtp, ac3 parser; matroska: pgs merge): the port does not add it by itself.
 set PATH=C:\proj\BoxTube\tools\nasm\nasm-3.02;%PATH%
+node patches\ffmpeg\apply-mov-seek-last-fragment.mjs third_party\mpv-0.42.0\subprojects\ffmpeg || exit /b 1
 set MESON=python -I -m mesonbuild.mesonmain
 set B=build\third_party\ffmpeg-dl-x64
 if "%1"=="build" goto build

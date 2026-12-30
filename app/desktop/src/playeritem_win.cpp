@@ -1,5 +1,5 @@
 // PlayerItem on Windows' own parts (app/native-win), in place of playeritem_mpv.cpp: BOXTUBE_NATIVE_PLAYER in CMakeLists.txt.
-// Not yet: another speed, live broadcasts, HDR.
+// Not yet: live broadcasts, HDR.
 #include "nativeplayer.h"
 #include "nativesurface.h"
 #include "mediasource.h"
@@ -49,7 +49,7 @@ void PlayerItem::openStreams(std::shared_ptr<Playing> p, double start, bool same
   // One after the other: over SABR the second joins the session of the first.
   std::thread([v, a] { if (v) v->open(true, 4 << 20); if (a) a->open(false, 4 << 20); }).detach();
   setStatus(tr("Loading"));
-  player.setLoop(m_loop); applyMute();
+  player.setSpeed(m_speed); player.setLoop(m_loop); applyMute();
   player.open(v ? std::make_unique<CoreSource>(v) : nullptr, a ? std::make_unique<CoreSource>(a) : nullptr, std::max(0.0, start), paused, same && v);
   m_b->timer.start();
   playerEvents();
@@ -118,7 +118,12 @@ void PlayerItem::setSubtitleLift(double f) {
   emit speedChanged();
 }
 
-void PlayerItem::setSpeed(double) {}   // not yet
+void PlayerItem::setSpeed(double s) {
+  if (s < 0.25 || s > 2 || s == m_speed) return;
+  m_speed = s;
+  emit speedChanged();
+  m_b->player.setSpeed(s);
+}
 
 void PlayerItem::setLoop(bool on) {
   if (on == m_loop) return;

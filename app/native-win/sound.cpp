@@ -3,6 +3,7 @@
 // author Jonathan Yong <10walls@gmail.com>, GNU Lesser General Public License 2.1 or later.
 #include "sound.h"
 #include "../player/reader.h"
+#include "../player/tempo.h"
 #include <algorithm>
 #include <deque>
 #include <mutex>
@@ -48,18 +49,19 @@ struct SoundOut::Impl {
 
   mutable std::mutex lock;   // all of these
   std::deque<SoundPiece> pieces; int used = 0;   // used: frames of the first already given
-  bool quit = false, on = false, flush = false, again = false, none = false; float gain = 1; Stats st;
+  bool quit = false, on = false, flush = false, again = false, none = false; float gain = 1; double speed = 1; Stats st;
 
   // The output's thread only.
   Com<IMMDeviceEnumerator> devices; Changes* changes = nullptr;
   Com<IAudioClient> client; Com<IAudioRenderClient> render; Com<IAudioClock> position;
   UINT64 hz = 0; UINT32 size = 0; int rate = 0, channels = 0; float last = 1;
   bool filled = false, runs = false; UINT64 written = 0;   // filled: something was written since the last reset
-  struct Mark { UINT64 frame; double media; }; std::deque<Mark> marks;   // from this frame on, the sound is of that time
+  struct Mark { UINT64 frame; double media, speed; }; std::deque<Mark> marks;   // from this frame on, the sound is of that time, and goes on at that speed
+  Tempo tempo; bool stretching = false;   // the sound goes through it: at another speed, and until it is empty again
   double retryAt = 0;
 
-  void close() { if (client && runs) client->Stop(); position.Reset(); render.Reset(); client.Reset(); filled = runs = false; written = 0; marks.clear(); std::lock_guard<std::mutex> g(lock); st.device = false; }
-  void reset() { if (!client) return; if (runs) client->Stop(); runs = false; if (filled) client->Reset(); filled = false; written = 0; marks.clear(); }
+  void close() { if (client && runs) client->Stop(); position.Reset(); render.Reset(); client.Reset(); filled = runs = stretching = false; written = 0; marks.clear(); std::lock_guard<std::mutex> g(lock); st.device = false; }
+  void reset() { stretching = false; if (!client) return; if (runs) client->Stop(); runs = false; if (filled) client->Reset(); filled = false; written = 0; marks.clear(); }
 
   bool open(int r, int ch) {
     close();
@@ -93,7 +95,7 @@ struct SoundOut::Impl {
     if (marks.empty() || frame < marks[0].frame) return;
     const double t = double(at) / 1e7, late = now() - t;
     if (frame >= written || late < -0.001 || late > 0.2) return;   // run dry, or an answer that came too late to be used
-    q->heard(t, marks[0].media + double(frame - marks[0].frame) / rate);
+    q->heard(t, marks[0].media + double(frame - marks[0].frame) / rate * marks[0].speed, marks[0].speed);
   }
 
   bool feed() {   // false: the device is gone
@@ -105,33 +107,51 @@ struct SoundOut::Impl {
     if (!filled) join = q->clock(now() + 0.02);   // the clock may be running already: from where it will be when this is heard
     std::unique_lock<std::mutex> g(lock);
     if (flush) return true;
+    if (join >= 0) stretching = false;
     if (join >= 0) while (!pieces.empty()) {      // what is over by then is left out
       const SoundPiece& p = pieces.front(); const int skip = int(std::max(0.0, std::ceil((join - p.at) * p.rate - 0.5)));
       if (skip < p.frames()) { used = std::max(used, skip); break; }
       pieces.pop_front(); used = 0;
     }
-    if (pieces.empty() || pieces.front().rate != rate || pieces.front().channels != channels) return true;
-    // Its own beginning is still to come: silence until then.
-    double silent = join >= 0 ? pieces.front().at + double(used) / rate - join : 0; const UINT32 quiet = silent > 0.001 ? UINT32(std::min<double>(n, silent * rate)) : 0;
-    UINT32 have = quiet; for (size_t i = 0; i < pieces.size() && have < n; i++) { if (pieces[i].rate != rate || pieces[i].channels != channels) break; have += UINT32(pieces[i].frames() - (i ? 0 : used)); }
-    n = std::min(n, have);
+    const double sp = speed;
+    const auto more = [&] { return !pieces.empty() && pieces.front().rate == rate && pieces.front().channels == channels; };
+    const auto time = [&] { return pieces.front().at + double(used) / rate; };
+    const auto use = [&](int k) { used += k; if (used >= pieces.front().frames()) { pieces.pop_front(); used = 0; } };
+    if (!more() && !stretching) return true;
     BYTE* b = nullptr;
-    if (!n) return true;
     if (FAILED(render->GetBuffer(n, &b))) return false;
-    float* o = reinterpret_cast<float*>(b); memset(o, 0, size_t(quiet) * size_t(channels) * 4);
-    if (quiet) marks.push_back({written, join});
-    const float to = gain, step = (to - last) / float(std::max<UINT32>(n, 1)); float v = last;
-    for (UINT32 done = quiet; done < n;) {
-      SoundPiece& p = pieces.front(); const int k = std::min(p.frames() - used, int(n - done)); const double at = p.at + double(used) / rate;
+    float* o = reinterpret_cast<float*>(b); UINT32 done = 0;
+    const auto mark = [&](double at) {   // where the time does not go on as it did
       const Mark* m = marks.empty() ? nullptr : &marks.back();
-      if (!m || std::abs(m->media + double(written + done - m->frame) / rate - at) > 0.002) marks.push_back({written + done, at});   // the file's time jumps
-      const float* s = p.samples.data() + size_t(used) * size_t(channels); float* e = o + size_t(done) * size_t(channels);
-      for (int i = 0; i < k; i++) { v += step; for (int c = 0; c < channels; c++) *e++ = *s++ * v; }
-      done += UINT32(k); used += k; if (used >= p.frames()) { pieces.pop_front(); used = 0; }
+      if (!m || m->speed != sp || std::abs(m->media + double(written + done - m->frame) / rate * sp - at) > 0.002) marks.push_back({written + done, at, sp});
+    };
+    // Its own beginning is still to come: silence until then.
+    if (const double silent = join >= 0 ? (time() - join) / sp : 0; silent > 0.001) {
+      const UINT32 k = UINT32(std::min<double>(n, silent * rate)); mark(join); memset(o, 0, size_t(k) * size_t(channels) * 4); done = k;
     }
-    last = to; const bool few = pieces.size() < 8; g.unlock();
-    written += n; filled = true;
-    if (FAILED(render->ReleaseBuffer(n, 0))) return false;
+    while (done < n) {
+      float* e = o + size_t(done) * size_t(channels); int k = 0;
+      if (sp != 1 && !stretching) { if (!more()) break; tempo.begin(channels, rate, time()); stretching = true; }
+      if (stretching) {
+        for (int want; sp != 1 && (want = tempo.needed(sp)) > 0 && more();) {
+          if (std::abs(time() - tempo.end()) > 0.02) tempo.begin(channels, rate, time());   // the file's time jumps
+          want = std::min(want, pieces.front().frames() - used); tempo.add(pieces.front().samples.data() + size_t(used) * size_t(channels), want); use(want);
+        }
+        const double at = tempo.at(sp); k = tempo.take(e, int(n - done), sp);
+        if (!k) { if (sp == 1) { stretching = false; if (more()) continue; } break; }
+        mark(at);
+      } else {
+        if (!more()) break;
+        k = std::min(pieces.front().frames() - used, int(n - done)); mark(time()); memcpy(e, pieces.front().samples.data() + size_t(used) * size_t(channels), size_t(k) * size_t(channels) * 4); use(k);
+      }
+      done += UINT32(k);
+    }
+    const float to = gain, step = (to - last) / float(std::max<UINT32>(done, 1)); float v = last;
+    for (UINT32 i = 0; i < done; i++) { v += step; for (int c = 0; c < channels; c++) *o++ *= v; }
+    if (done) last = to;
+    const bool few = pieces.size() < 8; g.unlock();
+    written += done; filled = filled || done;
+    if (FAILED(render->ReleaseBuffer(done, 0))) return false;
     if (few) q->low();
     return true;
   }
@@ -184,6 +204,7 @@ double SoundOut::held() const { std::lock_guard<std::mutex> g(d->lock); double s
 void SoundOut::clear() { { std::lock_guard<std::mutex> g(d->lock); d->pieces.clear(); d->used = 0; d->flush = true; } SetEvent(d->wake); }
 void SoundOut::run(bool on) { { std::lock_guard<std::mutex> g(d->lock); if (d->on == on) return; d->on = on; } SetEvent(d->wake); }
 void SoundOut::setVolume(double gain, bool muted) { std::lock_guard<std::mutex> g(d->lock); d->gain = muted ? 0.f : float(gain); }
+void SoundOut::setSpeed(double s) { std::lock_guard<std::mutex> g(d->lock); d->speed = s; }
 void SoundOut::changeDevice() { { std::lock_guard<std::mutex> g(d->lock); d->again = true; } SetEvent(d->wake); }
 void SoundOut::loseDevice(bool on) { { std::lock_guard<std::mutex> g(d->lock); d->none = on; d->again = true; } SetEvent(d->wake); }
 SoundOut::Stats SoundOut::stats() const { std::lock_guard<std::mutex> g(d->lock); return d->st; }

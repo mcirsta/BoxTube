@@ -42,11 +42,13 @@ struct NativePlayer::Impl {
   bool isOpen = false, isPaused = false, isWaiting = false, isStarted = false, isEnded = false, loop = false, refill = false;
   bool fresh = false;                                      // the next picture is shown at once: the first after opening or seeking
   bool vall = false, aall = false; double vend = 0, aend = 0;   // all: no more will come; end: how far there is something to show, or hear
-  double at = 0, since = 0; bool runs = false;             // the clock: `at` seconds, plus the time since if it runs
+  double at = 0, since = 0, speed = 1; bool runs = false;  // the clock: `at` seconds, plus the time since, at this speed, if it runs
+  double wanted = 1, wantedAt = 0;                         // the speed asked for: taken when it is heard, or soon where there is no sound
+  double refresh = 1.0 / 60;                               // of the screen, in seconds
   bool redraw = false, seen = false; int width = 0, height = 0;
   Feed vin, ain; Stats st; bool software = false;
 
-  double clock(double t) const { return runs ? at + std::max(0.0, t - since) : at; }
+  double clock(double t) const { return runs ? at + std::max(0.0, t - since) * speed : at; }
   void go(double t) { since = t; runs = true; st.syncWorst = 0; sound.run(true); }
   void hold(double t) { at = clock(t); runs = false; sound.run(false); }
   void tell() { if (q->changed) q->changed(); }
@@ -54,11 +56,13 @@ struct NativePlayer::Impl {
     gen++; target = at = vend = aend = t; runs = false; isWaiting = fresh = true; isEnded = vall = aall = refill = false; queue.clear();
     sound.run(false); sound.clear(); room.notify_all(); SetEvent(wake);
   }
+  void setSpeed(double t, double s) { if (runs) { at = clock(t); since = std::max(since, t); } speed = s; }
   // The sound's time: small differences are taken in little by little, so that the picture does not jump.
-  void heard(double t, double media) {
+  void heard(double t, double media, double heardSpeed) {
     std::lock_guard<std::mutex> g(lock);
     if (!runs) return;
-    const double off = media - (at + (t - since)), a = std::abs(off) * 1000;
+    if (heardSpeed != speed) { setSpeed(t, heardSpeed); SetEvent(wake); }
+    const double off = media - (at + (t - since) * speed), a = std::abs(off) * 1000;
     st.syncMs = st.syncMs * 0.95 + a * 0.05;
     if (a > 40) { at += off; st.corrected++; SetEvent(wake); } else { at += off * 0.05; if (t > since + 1) st.syncWorst = std::max(st.syncWorst, a); }
   }
@@ -105,11 +109,15 @@ struct NativePlayer::Impl {
       const bool pictureReady = !v || (!fresh && (queue.size() >= kResume || vall)), soundReady = !a || aall || aend - at >= kSoundResume;
       if (pictureReady && soundReady && !(refill && buffered(at) < kRefill)) { isWaiting = refill = false; isStarted = news = true; if (!isPaused) go(on); }
     }
+    if (speed != wanted && (!a || t > wantedAt + 0.3)) setSpeed(t, wanted);
     if (!runs) return draw;
-    const double pos = clock(on); int passed = 0;
-    while (!queue.empty() && queue.front()->picture.pts <= pos + period / 4) { current = std::move(queue.front()); queue.pop_front(); passed++; }
-    if (passed) { room.notify_all(); st.shown++; st.late += passed - 1; draw = true; if (seen && shownAt > 0) st.refreshes += std::llround((on - shownAt) / period); shownAt = on; }
-    if (!queue.empty()) next = std::min(next, queue.front()->picture.pts - pos - period / 2);
+    const double pos = clock(on); int passed = 0; refresh = period;
+    while (!queue.empty() && queue.front()->picture.pts <= pos + period / 4 * speed) { current = std::move(queue.front()); queue.pop_front(); passed++; }
+    if (passed) {
+      const int could = shownAt > 0 ? int(std::llround((on - shownAt) / period)) : 1;   // as many as the screen had room for
+      room.notify_all(); st.shown++; st.late += std::max(0, std::min(passed, could) - 1); draw = true; if (seen && shownAt > 0) st.refreshes += could; shownAt = on;
+    }
+    if (!queue.empty()) next = std::min(next, (queue.front()->picture.pts - pos) / speed - period / 2);
     const double heardTo = clock(t);
     const bool noPicture = v && !vall && queue.empty() && pos > vend + frame / 2, noSound = a && !aall && heardTo > aend - 0.02;
     if (noPicture || noSound) {
@@ -164,9 +172,12 @@ struct NativePlayer::Impl {
 
   // ---- pictures: a thread for each file
   void fail(const std::string& why) { { std::lock_guard<std::mutex> g(lock); if (stop || !err.empty()) return; err = why; hold(now()); isWaiting = false; } tell(); }
+  double kept = -1;   // the last picture taken to the card since the seek; the pictures' thread only
   bool push(Picture p, D3D11Video& to, int mine) {
     const int w = p.width, h = p.height; const double pts = p.pts;
-    { std::lock_guard<std::mutex> g(lock); if (stop || gen != mine) return true; if (runs && pts < clock(now()) - frame) { st.late++; vend = pts + frame; return true; } }   // too late to be shown
+    { std::lock_guard<std::mutex> g(lock); if (stop || gen != mine) return true; if (runs && pts < clock(now()) - frame) { st.late++; vend = pts + frame; return true; }   // too late to be shown
+      if (speed > 1 && kept >= 0 && pts < kept + refresh * speed - frame * 0.75) { vend = pts + frame; return true; } }   // more than the screen can show
+    kept = pts;
     const double t = now(); auto c = to.bring(std::move(p)); const double ms = (now() - t) * 1000;
     std::lock_guard<std::mutex> g(lock);
     if (stop || gen != mine) return true;
@@ -192,7 +203,7 @@ struct NativePlayer::Impl {
     auto count = [&] { if (dec) { st.decoded = decoded + dec->decoded; st.failed = failed + dec->failed; st.hardware = dec->hardware(); } };
     while (!stop) {
       if (mine != gen) {
-        const bool first = mine < 0; mine = gen; from = last = target; any = bad = false;
+        const bool first = mine < 0; mine = gen; from = last = target; any = bad = false; kept = -1;
         room.wait(g, [&] { return stop || !err.empty() || video; });
         if (stop || !err.empty()) break;
         const bool other = card != video; card = video; const bool move = !first || from > 0;
@@ -235,7 +246,7 @@ struct NativePlayer::Impl {
     AVCodecContext* x = c ? avcodec_alloc_context3(c) : nullptr;
     if (x) { avcodec_parameters_to_context(x, par); x->pkt_timebase = ain.st()->time_base; }
     if (!x || avcodec_open2(x, c, nullptr) < 0) { avcodec_free_context(&x); fail(std::string("sound: no decoder for ") + avcodec_get_name(par->codec_id)); return; }
-    AVFrame* f = av_frame_alloc(); std::deque<AVPacket*> packets; int mine = -1, hz = 0; double from = 0; int64_t next = -1;   // next: the sample the next piece begins at
+    AVFrame* f = av_frame_alloc(); std::deque<AVPacket*> packets; int mine = -1, hz = 0, heardChannels = 0; double from = 0; int64_t next = -1;   // next: the sample the next piece begins at
     const auto take = [&] {
       while (avcodec_receive_frame(x, f) >= 0) {
         const int n = f->nb_samples, ch = f->ch_layout.nb_channels; const bool planar = f->format == AV_SAMPLE_FMT_FLTP;
@@ -244,7 +255,7 @@ struct NativePlayer::Impl {
         if (!timed && next < 0) continue;
         const int64_t t = timed ? std::llround(ain.time(f->best_effort_timestamp) * f->sample_rate) : next;
         if (next < 0 || hz != f->sample_rate) next = t; else if (std::llabs(t - next) > f->sample_rate / 50) { next = t; gap = true; }   // the file's times are rounded: samples are counted instead
-        hz = f->sample_rate; SoundPiece p; p.at = double(next) / hz; p.rate = hz; p.channels = ch; next += n; const double end = double(next) / hz;
+        hz = f->sample_rate; heardChannels = ch; SoundPiece p; p.at = double(next) / hz; p.rate = hz; p.channels = ch; next += n; const double end = double(next) / hz;
         if (end <= from) continue;
         p.samples.resize(size_t(n) * size_t(ch));
         if (planar) for (int k = 0; k < ch; k++) { const float* s = reinterpret_cast<const float*>(f->extended_data[k]); for (int i = 0; i < n; i++) p.samples[size_t(i * ch + k)] = s[i]; }
@@ -267,7 +278,9 @@ struct NativePlayer::Impl {
       const bool end = ain.take(packets, 4);
       if (packets.empty()) {
         if (end) { avcodec_send_packet(x, nullptr); take(); }
-        g.lock(); if (end) { if (mine == gen) aall = true; SetEvent(wake); } else room.wait_for(g, std::chrono::milliseconds(10));
+        g.lock();
+        // (A little silence after the end: at another speed the sound's last moments come out only when more follows.)
+        if (end) { if (mine == gen && !aall) { if (hz) { SoundPiece q; q.at = aend; q.rate = hz; q.channels = heardChannels; q.samples.resize(size_t(hz / 5 * heardChannels)); sound.push(std::move(q)); } aall = true; } SetEvent(wake); } else room.wait_for(g, std::chrono::milliseconds(10));
         continue;
       }
       AVPacket* p = packets.front(); packets.pop_front();
@@ -280,7 +293,7 @@ struct NativePlayer::Impl {
 NativePlayer::NativePlayer() : d(new Impl) {
   Impl* i = d.get(); i->q = this;
   i->sound.clock = [i](double t) { std::lock_guard<std::mutex> g(i->lock); return i->clock(t); };
-  i->sound.heard = [i](double t, double media) { i->heard(t, media); };
+  i->sound.heard = [i](double t, double media, double speed) { i->heard(t, media, speed); };
   i->sound.low = [i] { i->room.notify_all(); };
 }
 NativePlayer::~NativePlayer() {
@@ -338,6 +351,10 @@ void NativePlayer::step(int direction) {
   seek(to);
 }
 void NativePlayer::setVolume(double v, bool muted) { d->sound.setVolume(v, muted); }
+void NativePlayer::setSpeed(double s) {
+  { std::lock_guard<std::mutex> g(d->lock); if (s == d->wanted || s < 0.25 || s > 2) return; d->wanted = s; d->wantedAt = now(); d->sound.setSpeed(s); if (!d->runs) d->speed = s; }
+  SetEvent(d->wake);
+}
 void NativePlayer::setLoop(bool on) { std::lock_guard<std::mutex> g(d->lock); d->loop = on; }
 bool NativePlayer::isOpen() const { std::lock_guard<std::mutex> g(d->lock); return d->isOpen; }
 double NativePlayer::position() const { std::lock_guard<std::mutex> g(d->lock); return d->isOpen ? d->clock(now()) : 0; }

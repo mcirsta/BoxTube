@@ -12,7 +12,7 @@ class NativePlayer {
  public:
   struct Stats {
     int width = 0, height = 0, decoded = 0, shown = 0, failed = 0, stalls = 0, soundGaps = 0;
-    int late = 0;                      // pictures passed over: not there, or not drawn, in time
+    int late = 0;                      // pictures passed over: not there, or not drawn, in time (not those beyond what the screen can show)
     const char* codec = ""; bool hardware = false;
     double drawMs = 0;                 // the card's time for one picture, without bringing it there (BOXTUBE_ABR_LOG)
     double bringMs = 0;                // the decoder thread's time to take one to the card
@@ -37,6 +37,7 @@ class NativePlayer {
   void step(int direction);            // a picture on (1) or back (-1); pauses
   void setVolume(double gain, bool muted);  // 0 to 1
   void setLoop(bool on);
+  void setSpeed(double speed);         // 0.25 to 2, the sound's pitch kept; stays for the next file
   double position() const;
   double duration() const;
   bool paused() const;                 // also at the end

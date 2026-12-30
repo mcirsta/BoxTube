@@ -10,7 +10,7 @@ set(BT_FFMPEG ${BT_TP}/ffmpeg-dl-x64)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Quick QuickPrivate GuiPrivate)
 qt_standard_project_setup(REQUIRES 6.5)
 qt_add_executable(boxtube_native main.cpp videoitem.h nativeplayer.cpp nativeplayer.h nativesurface.cpp nativesurface.h d3d11video.cpp d3d11video.h sound.cpp sound.h
-  ../player/reader.h ../player/log.cpp ../player/videodecoder.cpp ../player/videodecoder.h)
+  ../player/reader.h ../player/log.cpp ../player/tempo.cpp ../player/tempo.h ../player/videodecoder.cpp ../player/videodecoder.h)
 qt_add_qml_module(boxtube_native URI BoxTubeNative VERSION 1.0 QML_FILES Prototype.qml)
 target_include_directories(boxtube_native PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${BT_FFMPEG} ${BT_ROOT}/third_party/mpv-0.42.0/subprojects/ffmpeg
   ${BT_ROOT}/third_party/mpv-0.42.0/subprojects/dav1d-1.5.5/include ${BT_TP}/dav1d-x64/include)
