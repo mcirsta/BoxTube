@@ -1,4 +1,4 @@
-// The Windows player's test window: boxtube_native [--test [--from step]] [--software] [--full] [--bare] [--seconds n] [--seek s] [--still s] [--rate bytes/s] [--speed x] video [audio]
+// The Windows player's test window: boxtube_native [--test [--from step]] [--software] [--full] [--bare] [--seconds n] [--seek s] [--still s] [--rate bytes/s] [--speed x] [--live] video [audio]
 #include <QGuiApplication>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -27,7 +27,7 @@ struct SlowSource : FileSource {   // --rate: as a network that brings so many b
 
 // Steps on the player, one after the other, each looked at after a while. The file: at least 10 s, 24 pictures a second or more.
 struct Step { const char* name; int ms; std::function<void()> act; std::function<bool()> ok; };
-void selfTest(QQuickWindow* w, VideoItem* v, const QString& file, const QString& audio, int from) {
+void selfTest(QQuickWindow* w, VideoItem* v, const QString& file, const QString& audio, int from, bool live) {
   auto sound = [=] { return audio.isEmpty() ? nullptr : std::make_unique<FileSource>(audio); };
   auto* p = &v->player; auto* t0 = new double(0); auto* shown = new int(0); auto* page = w->findChild<QQuickItem*>("page");
   auto mark = [=] { *t0 = p->position(); *shown = p->stats().shown; };
@@ -71,6 +71,21 @@ void selfTest(QQuickWindow* w, VideoItem* v, const QString& file, const QString&
     {"and at 1 again", 700, [=] { p->setLoop(false); p->setSpeed(1); mark(); }, plays},
     {"sought back and on", 1200, [=] { p->setPaused(false); p->seek(1); }, [=] { return near(1.2, 2.3) && !p->ended(); }},
   };
+  // A recorded piece of a broadcast, 25 s or more.
+  auto synced = [=] { const auto s = p->stats(); return s.sound && s.syncMs < 20; }; auto again = [=] { p->openLive(std::make_unique<FileSource>(file)); mark(); };
+  if (live) *steps = {
+    {"joined, it plays", 2000, mark, [=] { return plays() && synced() && p->duration() == 0; }},
+    {"paused, it stands", 1500, [=] { p->setPaused(true); mark(); }, [=] { return p->position() - *t0 < 0.05; }},
+    {"goes on from there", 1000, [=] { mark(); p->setPaused(false); }, [=] { return plays() && p->position() < *t0 + 1.1; }},
+    {"no seeking, no steps", 700, [=] { mark(); p->seek(1); p->seek(1e6); p->step(-1); p->setPaused(false); }, [=] { return plays() && p->position() < *t0 + 0.8; }},
+    {"the sound's device changes", 1000, [=] { p->sound().changeDevice(); mark(); }, [=] { return plays() && synced(); }},
+    {"the graphics card opened again: on at the next key picture", 3000, [=] { *t0 = p->position(); *shown = p->stats().devices; p->loseCard(); }, [=] { return p->stats().devices == *shown + 1 && p->position() > *t0 + 0.5 && !p->waiting() && p->error().empty() && synced(); }},
+    {"joined again while it plays", 2000, again, [=] { return plays() && synced(); }},
+    {"joined and left twenty times", 2000, [=] { for (int i = 0; i < 20; i++) again(); }, plays},
+    {"joined paused: the picture there", 1000, [=] { p->openLive(std::make_unique<FileSource>(file), true); }, [=] { return p->started() && p->paused() && p->position() < 0.6 && p->stats().shown == 1; }},
+    {"a video after it", 1500, [=] { p->open(std::make_unique<FileSource>(audio), nullptr, 3); }, [=] { return near(3.3, 4.6) && p->duration() > 0; }},
+    {"and the broadcast again", 2000, again, [=] { return plays() && synced() && p->duration() == 0; }},
+  };
   auto* n = new int(from); auto* bad = new int(0); auto* next = new std::function<void()>;
   *next = [=] {
     if (*n == steps->size()) { printf("%s\n%s\n", qPrintable(v->line()), *bad ? "FAILED" : "all passed"); fflush(stdout); QCoreApplication::exit(*bad ? 1 : 0); return; }
@@ -88,15 +103,19 @@ int main(int argc, char** argv) {
   QStringList a = app.arguments().mid(1);
   auto flag = [&](const char* n) { return a.removeAll(QLatin1String(n)) > 0; };
   auto value = [&](const char* n) { const int i = int(a.indexOf(QLatin1String(n))); if (i < 0 || i + 1 >= a.size()) return 0.0; const double v = a[i + 1].toDouble(); a.remove(i, 2); return v; };
-  const bool soft = flag("--software"), full = flag("--full"), bare = flag("--bare"), test = flag("--test"); const double seconds = value("--seconds"), seek = value("--seek"), still = value("--still"), rate = value("--rate"), speed = value("--speed"), first = value("--from");   // still: paused there
+  const bool soft = flag("--software"), full = flag("--full"), bare = flag("--bare"), test = flag("--test"), live = flag("--live");   // live: the file as a broadcast (MPEG-TS, both tracks)
+  const double seconds = value("--seconds"), seek = value("--seek"), still = value("--still"), rate = value("--rate"), speed = value("--speed"), first = value("--from");   // still: paused there
   QQmlApplicationEngine engine;
   engine.loadFromModule("BoxTubeNative", "Prototype");
   if (engine.rootObjects().isEmpty() || a.isEmpty()) return 1;
   QObject* w = engine.rootObjects().first(); auto* v = w->findChild<VideoItem*>("video");
   w->setProperty("full", full); w->setProperty("controls", !bare);
   const QString audio = a.value(1);
+  if (live) { v->player.software = soft; v->player.openLive(rate > 0 ? [&]() -> std::unique_ptr<ByteSource> { auto s = std::make_unique<SlowSource>(a[0]); s->rate = rate; return s; }() : std::make_unique<FileSource>(a[0])); }
+  else {
   v->player.software = soft; if (speed > 0) v->player.setSpeed(speed); v->player.open(a[0] == "-" ? nullptr : rate > 0 ? [&]() -> std::unique_ptr<ByteSource> { auto s = std::make_unique<SlowSource>(a[0]); s->rate = rate; return s; }() : std::make_unique<FileSource>(a[0]), audio.isEmpty() ? nullptr : std::make_unique<FileSource>(audio), still, still > 0);
-  if (test) selfTest(qobject_cast<QQuickWindow*>(w), v, a[0], audio, int(first));
+  }
+  if (test) selfTest(qobject_cast<QQuickWindow*>(w), v, a[0], audio, int(first), live);
   if (seek > 0) QTimer::singleShot(3000, v, [=] { v->player.seek(seek); });
   if (seconds > 0) {
     auto say = [v] { const auto s = v->player.stats(); printf("%s  refreshes %lld\n", qPrintable(v->line()), (long long)s.refreshes); fflush(stdout); };

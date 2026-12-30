@@ -1,5 +1,5 @@
 // PlayerItem on Windows' own parts (app/native-win), in place of playeritem_mpv.cpp: BOXTUBE_NATIVE_PLAYER in CMakeLists.txt.
-// Not yet: live broadcasts, HDR.
+// Not yet: HDR.
 #include "nativeplayer.h"
 #include "nativesurface.h"
 #include "mediasource.h"
@@ -42,14 +42,20 @@ void PlayerItem::openStreams(std::shared_ptr<Playing> p, double start, bool same
   const bool paused = same ? m_paused : m_openPaused;
   m_openPaused = false; m_eof = false; m_cacheStalled = false; m_cacheSec = 0; m_dropVo = m_dropDec = 0;
   if (!same) { m_duration = 0; emit durationChanged(); }
-  if (p->live) { player.close(); setStatus(tr("Live broadcasts cannot be played yet")); return; }
+  player.setSpeed(m_live ? 1 : m_speed); player.setLoop(m_loop); applyMute();
+  setStatus(tr("Loading"));
+  if (p->live) {
+    const auto both = std::make_shared<Opening>(); both->p = p;
+    std::thread([both, height = m_caps.maxHeight] { both->openLive(height); }).detach();
+    player.openLive(std::make_unique<CoreSource>(both), paused);
+    m_b->timer.start(); playerEvents();
+    return;
+  }
   std::shared_ptr<Opening> v, a;
   if (!p->audioOnly) { v = std::make_shared<Opening>(); v->p = p; v->net = m_net; }
   if (p->audioIndex >= 0) { a = std::make_shared<Opening>(); a->p = p; }
   // One after the other: over SABR the second joins the session of the first.
   std::thread([v, a] { if (v) v->open(true, 4 << 20); if (a) a->open(false, 4 << 20); }).detach();
-  setStatus(tr("Loading"));
-  player.setSpeed(m_speed); player.setLoop(m_loop); applyMute();
   player.open(v ? std::make_unique<CoreSource>(v) : nullptr, a ? std::make_unique<CoreSource>(a) : nullptr, std::max(0.0, start), paused, same && v);
   m_b->timer.start();
   playerEvents();
@@ -122,7 +128,7 @@ void PlayerItem::setSpeed(double s) {
   if (s < 0.25 || s > 2 || s == m_speed) return;
   m_speed = s;
   emit speedChanged();
-  m_b->player.setSpeed(s);
+  if (!m_live) m_b->player.setSpeed(s);
 }
 
 void PlayerItem::setLoop(bool on) {

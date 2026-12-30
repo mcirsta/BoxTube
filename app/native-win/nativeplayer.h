@@ -30,6 +30,9 @@ class NativePlayer {
   ~NativePlayer();
   // Any thread but the player's own. Either source may be null. keepPicture: the last picture stays until the new one comes.
   void open(std::unique_ptr<ByteSource> video, std::unique_ptr<ByteSource> audio, double start = 0, bool paused = false, bool keepPicture = false);
+  // A broadcast, picture and sound in one endless stream: from where it begins, no seeking, no steps, no length; paused, it goes
+  // on later from the same place.
+  void openLive(std::unique_ptr<ByteSource> both, bool paused = false);
   void close(bool keepPicture = false);
   bool isOpen() const;
   void setPaused(bool on);             // off at the end: from the beginning again
@@ -55,6 +58,7 @@ class NativePlayer {
   void* swapChain() const;             // IDXGISwapChain*, which the caller releases; null while there is none
   void setArea(int width, int height, bool seen);   // in the screen's pixels; not seen: nothing is drawn
  private:
+  void begin(double start, bool paused, bool keepPicture, std::function<void()> feeds);
   struct Impl;
   std::unique_ptr<Impl> d;
 };

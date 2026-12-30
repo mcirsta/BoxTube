@@ -39,7 +39,7 @@ struct NativePlayer::Impl {
   std::string err; double length = 0, frame = 1.0 / 30;
   std::deque<std::shared_ptr<CardPicture>> queue; std::shared_ptr<CardPicture> current;
   int gen = 0; double target = 0;                          // each seek
-  bool isOpen = false, isPaused = false, isWaiting = false, isStarted = false, isEnded = false, loop = false, refill = false;
+  bool isOpen = false, isPaused = false, isWaiting = false, isStarted = false, isEnded = false, loop = false, refill = false, live = false;
   bool fresh = false;                                      // the next picture is shown at once: the first after opening or seeking
   bool vall = false, aall = false; double vend = 0, aend = 0;   // all: no more will come; end: how far there is something to show, or hear
   double at = 0, since = 0, speed = 1; bool runs = false;  // the clock: `at` seconds, plus the time since, at this speed, if it runs
@@ -129,7 +129,7 @@ struct NativePlayer::Impl {
     } else if ((!v || (vall && queue.empty())) && (!a || aall) && heardTo >= std::max(v ? vend : 0, a ? aend : 0) - 0.02) {
       hold(t); news = true; shownAt = 0;
       if ((v && vin.broken()) || (a && ain.broken())) err = "the connection was lost";
-      else if (loop) seekTo(0);
+      else if (loop && !live) seekTo(0);
       else isEnded = isPaused = true;
     }
     return draw;
@@ -194,7 +194,7 @@ struct NativePlayer::Impl {
     if (const AVRational r = s->avg_frame_rate.num ? s->avg_frame_rate : s->r_frame_rate; r.num && r.den) frame = av_q2d(av_inv_q(r));
     st.codec = s->codecpar->codec_id == AV_CODEC_ID_VP9 ? "VP9" : s->codecpar->codec_id == AV_CODEC_ID_H264 ? "H.264" : s->codecpar->codec_id == AV_CODEC_ID_AV1 ? "AV1" : "?";
     soft = software;
-    std::unique_ptr<VideoDecoder> dec; std::deque<AVPacket*> packets; Picture before; bool any = false, bad = false;
+    std::unique_ptr<VideoDecoder> dec; std::deque<AVPacket*> packets; Picture before; bool any = false, bad = false, waitKey = live;   // waitKey: a broadcast is joined, and joined again, at a key picture
     const VideoDecoder::Show got = [&](Picture p) {
       if (p.pts < from - 0.001) { before = std::move(p); return; }   // before the time sought: only decoded
       before = {}; last = p.pts; any = true; if (!push(std::move(p), *card, mine)) bad = true;
@@ -203,7 +203,7 @@ struct NativePlayer::Impl {
     auto count = [&] { if (dec) { st.decoded = decoded + dec->decoded; st.failed = failed + dec->failed; st.hardware = dec->hardware(); } };
     while (!stop) {
       if (mine != gen) {
-        const bool first = mine < 0; mine = gen; from = last = target; any = bad = false; kept = -1;
+        const bool first = mine < 0; mine = gen; from = last = target; any = bad = false; kept = -1; waitKey = live;
         room.wait(g, [&] { return stop || !err.empty() || video; });
         if (stop || !err.empty()) break;
         const bool other = card != video; card = video; const bool move = !first || from > 0;
@@ -224,6 +224,9 @@ struct NativePlayer::Impl {
         continue;
       }
       AVPacket* p = packets.front(); packets.pop_front();
+      if (waitKey && !(p->flags & AV_PKT_FLAG_KEY)) { av_packet_free(&p); g.lock(); continue; }
+      waitKey = false;
+      if (live && !packets.empty()) if (const double d = vin.time(packets.front()->dts) - vin.time(p->dts); d > 0.005 && d < 0.5) { g.lock(); frame = d; g.unlock(); }   // (it does not say how many a second)
       const auto r = dec->decode(p, got); av_packet_free(&p);
       if ((bad || r != VideoDecoder::Ok) && card->lost()) { g.lock(); if (mine == gen) { lost = true; SetEvent(wake); room.wait(g, [&] { return stop || mine != gen || !err.empty(); }); if (!err.empty()) break; } continue; }
       if (r == VideoDecoder::UseSoftware) {
@@ -231,7 +234,8 @@ struct NativePlayer::Impl {
         decoded += dec->decoded; failed += dec->failed; soft = true;
         dec = makeVideoDecoder(s->codecpar, s->time_base, nullptr, why);
         if (!dec) { fail(why); g.lock(); break; }
-        drop(packets); before = {}; if (any) from = last + frame / 2; vin.seek(from);
+        before = {}; if (any) from = last + frame / 2;
+        if (live) waitKey = true; else { drop(packets); vin.seek(from); }
       }
       g.lock(); count();
     }
@@ -303,14 +307,23 @@ NativePlayer::~NativePlayer() {
   for (HANDLE h : {d->ready, d->wake, d->timer}) if (h) CloseHandle(h);
 }
 void NativePlayer::open(std::unique_ptr<ByteSource> v, std::unique_ptr<ByteSource> a, double start, bool paused, bool keepPicture) {
+  begin(start, paused, keepPicture, [&] {
+    d->live = false;
+    if (v) d->vin = {std::make_shared<Reader>(std::move(v), true, false, 64 << 20), 0};
+    if (a) d->ain = {std::make_shared<Reader>(std::move(a), false, true, 8 << 20), 1};
+  });
+}
+void NativePlayer::openLive(std::unique_ptr<ByteSource> both, bool paused) {
+  begin(0, paused, false, [&] { const auto r = std::make_shared<Reader>(std::move(both), true, true, 64 << 20, true); d->vin = {r, 0}; d->ain = {r, 1}; d->live = true; d->frame = 1.0 / 30; });
+}
+void NativePlayer::begin(double start, bool paused, bool keepPicture, std::function<void()> feeds) {
   close(keepPicture);
-  Impl* i = d.get(); const bool picture = bool(v), sound = bool(a);
+  Impl* i = d.get(); bool picture, sound;
   {
     std::lock_guard<std::mutex> g(i->lock); const int devices = i->st.devices;
     if (i->video || !i->shower.joinable()) i->err.clear();   // (without a graphics card it stays as it is)
     i->length = 0; i->stop = i->isStarted = false; i->isOpen = true; i->isPaused = paused; i->software = software; i->st = {}; i->st.devices = devices;
-    if (v) i->vin = {std::make_shared<Reader>(std::move(v), true, false, 64 << 20), 0};
-    if (a) i->ain = {std::make_shared<Reader>(std::move(a), false, true, 8 << 20), 1};
+    feeds(); picture = bool(i->vin); sound = bool(i->ain);
     i->seekTo(std::max(0.0, start));
   }
   // The first video starts the player's own threads: a tab without one costs nothing.
@@ -333,7 +346,7 @@ void NativePlayer::close(bool keepPicture) {
 }
 void NativePlayer::setPaused(bool on) {
   {
-    std::lock_guard<std::mutex> g(d->lock); if (!d->isOpen || d->isPaused == on) return;
+    std::lock_guard<std::mutex> g(d->lock); if (!d->isOpen || d->isPaused == on || (d->live && d->isEnded)) return;
     d->isPaused = on;
     if (!on && d->isEnded) d->seekTo(0);
     else if (!d->isWaiting) { if (on) d->hold(now()); else d->go(now()); }
@@ -342,12 +355,12 @@ void NativePlayer::setPaused(bool on) {
   SetEvent(d->wake); if (changed) changed();
 }
 void NativePlayer::seek(double s) {
-  { std::lock_guard<std::mutex> g(d->lock); if (!d->isOpen) return; d->seekTo(std::max(0.0, d->length > 0 ? std::min(s, d->length - 0.1) : s)); d->shownAt = 0; }
+  { std::lock_guard<std::mutex> g(d->lock); if (!d->isOpen || d->live) return; d->seekTo(std::max(0.0, d->length > 0 ? std::min(s, d->length - 0.1) : s)); d->shownAt = 0; }
   if (changed) changed();
 }
 void NativePlayer::step(int direction) {
   setPaused(true); double to;
-  { std::lock_guard<std::mutex> g(d->lock); if (!d->isOpen || !d->vin || d->isWaiting || !d->current) return; to = d->current->picture.pts + direction * d->frame; }   // (waiting: still at the last step)
+  { std::lock_guard<std::mutex> g(d->lock); if (!d->isOpen || d->live || !d->vin || d->isWaiting || !d->current) return; to = d->current->picture.pts + direction * d->frame; }   // (waiting: still at the last step)
   seek(to);
 }
 void NativePlayer::setVolume(double v, bool muted) { d->sound.setVolume(v, muted); }
