@@ -319,8 +319,8 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
   starting at once wait for each other's lock on the service cache, seconds during which nothing is shown.
 - Not tried: VP9 and AV1 decoded by the graphics card, a real HDR screen (this PC, an RX 550, has neither), and other desktops than KDE.
 - The package: `packaging/arch/PKGBUILD` (`makepkg -si` there), `boxtube-git` from the main branch, with the system's libraries only:
-  `-DBT_SYSTEM_QUICKJS=ON` takes the installed QuickJS-NG, Arch's being newer (0.19.0) than the version pinned here. Tried with 0.18.0
-  built as a shared library, not yet with Arch's. Qt's private interfaces are used: to be built again after each Qt 6.x.
+  `-DBT_SYSTEM_QUICKJS=ON` takes the installed QuickJS-NG, Arch's being newer than the version pinned here. Tried with its 0.19.0:
+  playback, a live broadcast, PO tokens, search, comments, channels and an MP3 download. Qt's private interfaces are used: to be built again after each Qt 6.x.
 - The web sign-in is macOS's (`core/src/bt_chrome_posix.cpp`). Chrome, Chromium, Edge, Brave or Vivaldi, the default one first; not from
   Flatpak or Snap, which are closed off from the pipes and the profile's folder. A browser ends with its last window here, so its running is
   watched, not its windows. `--password-store=basic`: no key of the short-lived profile in the person's keyring.
