@@ -132,7 +132,7 @@ Checked in the app (logged out, input posted to the window): search results with
 
 ## Icon (2026-12-11)
 
-A cube with a play sign on its face, chosen from four drafts. The source is `app/icons/boxtube.svg`, flat polygons only. `tools/node/node scripts/make-icons.mjs` draws it into `app/icons/png/boxtube-<N>.png` (16 to 512 px) and `app/icons/boxtube.ico` (16 to 256 px, PNG entries); it needs no libraries and takes about 10 s. The outputs are committed, so a build doesn't need Node.
+A cube with a play sign on its face, chosen from four drafts. The source is `app/icons/boxtube.svg`, flat polygons only. `python -I scripts/make-icons.py` draws it into `app/icons/png/boxtube-<N>.png` (16 to 512 px) and `app/icons/boxtube.ico` (16 to 256 px, PNG entries); it needs no libraries and takes about 10 s. The outputs are committed, so a build does not run it.
 
 - Windows: `app/desktop/boxtube.rc` puts the .ico into boxtube.exe (Explorer, shortcuts). `main.cpp` sets the window icon from the PNGs, which the title bar, taskbar and Alt+Tab use. Checked: the .exe's icon, and the window's 24 px and 48 px icons read back with `WM_GETICON`.
 - The header shows the logo before the name.

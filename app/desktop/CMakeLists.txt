@@ -52,7 +52,7 @@ else()
   find_package(Qt6 6.5 REQUIRED COMPONENTS OpenGL)
   target_sources(boxtube PRIVATE src/playeritem_mpv.cpp src/videorenderer.cpp src/videorenderer.h)
 endif()
-# The icon at every size (app/icons, made by scripts/make-icons.mjs): window and taskbar icon, the header's logo.
+# The icon at every size (app/icons, made by scripts/make-icons.py): window and taskbar icon, the header's logo.
 set(BT_ICON_SIZES 16 20 24 32 40 48 64 128 256 512)
 list(TRANSFORM BT_ICON_SIZES REPLACE "(.+)" "${BT_ROOT}/app/icons/png/boxtube-\\1.png" OUTPUT_VARIABLE BT_ICON_PNGS)
 qt_add_resources(boxtube "icons" PREFIX "/icons" BASE "${BT_ROOT}/app/icons/png" FILES ${BT_ICON_PNGS})

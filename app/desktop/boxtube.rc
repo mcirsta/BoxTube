@@ -1,2 +1,2 @@
-// Windows resources: the program icon Explorer, shortcuts and the taskbar show. Made by scripts/make-icons.mjs.
+// Windows resources: the program icon Explorer, shortcuts and the taskbar show. Made by scripts/make-icons.py.
 1 ICON "../icons/boxtube.ico"
