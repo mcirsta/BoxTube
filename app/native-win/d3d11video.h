@@ -31,8 +31,9 @@ class D3D11Video {
   const HardwareDecoding* hardware() const { return m_hw.device ? &m_hw : nullptr; }
   ID3D11Device* device() const { return m_dev.Get(); }
   std::shared_ptr<CardPicture> bring(Picture p);    // decoder's thread
-  // Shows it whole, as large as it fits, black around; null: black. One thread.
-  void draw(ID3D11RenderTargetView* to, int width, int height, const CardPicture* c);
+  // Shows it whole, as large as it fits, black around; null: black. One thread. peak: `to` takes PQ in BT.2020 and the screen
+  // goes that bright (cd/m2); 0: an ordinary screen, to which an HDR picture is fitted.
+  void draw(ID3D11RenderTargetView* to, int width, int height, const CardPicture* c, double peak = 0);
   bool lost() const { return m_dev && m_dev->GetDeviceRemovedReason() != S_OK; }   // the driver has started again: all on the card is gone
   double drawMs() const { return m_ms; }            // the card's time for drawing one, lately (with BOXTUBE_ABR_LOG set)
 

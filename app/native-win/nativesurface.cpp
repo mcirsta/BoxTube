@@ -57,12 +57,12 @@ class Host : public QObject {
   void look() {
     m_next.clear(); m_alone = false;
     const qreal r = m_w->effectiveDevicePixelRatio();
-    const QRectF all(QPointF(0, 0), QSizeF(m_w->size()));
+    const QRectF all(QPointF(0, 0), QSizeF(m_w->size())); void* const monitor = MonitorFromWindow(reinterpret_cast<HWND>(m_w->winId()), MONITOR_DEFAULTTONEAREST);
     for (const LayerPtr& l : layers) {
       const QRectF a = l->item->mapRectToScene(l->item->boundingRect());
       const bool seen = l->item->isVisible() && a.intersects(all) && m_w->isExposed();
       const int x = qRound(a.x() * r), y = qRound(a.y() * r), w = qRound(a.right() * r) - x, h = qRound(a.bottom() * r) - y;
-      l->player->setArea(w, h, seen && w > 0 && h > 0);
+      l->player->setArea(w, h, seen && w > 0 && h > 0, monitor);
       Com<IUnknown> c; c.Attach(static_cast<IUnknown*>(l->player->swapChain()));
       if (c != l->chain) { l->chain = c; l->visual.Reset(); }
       if (!seen || !c) continue;

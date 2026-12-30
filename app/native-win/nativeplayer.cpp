@@ -1,10 +1,14 @@
 #include "nativeplayer.h"
 #include "d3d11video.h"
+#include "screen.h"
 #include "sound.h"
 #include <algorithm>
 #include <chrono>
 #include <dwmapi.h>
-#include <dxgi1_3.h>
+#include <dxgi1_4.h>
+extern "C" {
+#include <libavutil/mastering_display_metadata.h>
+}
 
 namespace {
 constexpr size_t kReady = 8;                 // pictures decoded ahead (4K: 12 MB each)
@@ -26,6 +30,12 @@ double nextShown(double t, double& period) {
   const double v = double(i.qpcVBlank) / double(q.QuadPart);
   return v + (std::floor((t - v) / period) + 2) * period;
 }
+// How bright an HDR file says it gets: its brightest pixel, else the screen it was made on; 0: it does not say.
+double peakOf(const AVCodecParameters* p) {
+  if (const AVPacketSideData* s = av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_CONTENT_LIGHT_LEVEL)) if (const auto* c = reinterpret_cast<const AVContentLightMetadata*>(s->data); c->MaxCLL) return c->MaxCLL;
+  if (const AVPacketSideData* s = av_packet_side_data_get(p->coded_side_data, p->nb_coded_side_data, AV_PKT_DATA_MASTERING_DISPLAY_METADATA)) if (const auto* m = reinterpret_cast<const AVMasteringDisplayMetadata*>(s->data); m->has_luminance) return av_q2d(m->max_luminance);
+  return 0;
+}
 }
 
 struct NativePlayer::Impl {
@@ -45,7 +55,7 @@ struct NativePlayer::Impl {
   double at = 0, since = 0, speed = 1; bool runs = false;  // the clock: `at` seconds, plus the time since, at this speed, if it runs
   double wanted = 1, wantedAt = 0;                         // the speed asked for: taken when it is heard, or soon where there is no sound
   double refresh = 1.0 / 60;                               // of the screen, in seconds
-  bool redraw = false, seen = false; int width = 0, height = 0;
+  bool redraw = false, seen = false; int width = 0, height = 0; void* monitor = nullptr;
   Feed vin, ain; Stats st; bool software = false;
 
   double clock(double t) const { return runs ? at + std::max(0.0, t - since) * speed : at; }
@@ -81,15 +91,24 @@ struct NativePlayer::Impl {
     if (!why.empty()) { playerSay("player: %s", why.c_str()); return false; }
     if (ready) CloseHandle(ready);
     ready = h;
-    { std::lock_guard<std::mutex> g(lock); video = v; chain = s2; redraw = true; st.devices++; room.notify_all(); }
+    { std::lock_guard<std::mutex> g(lock); video = v; chain = s2; redraw = true; noGlow = false; st.devices++; room.notify_all(); }
     return true;
   }
-  bool present(D3D11Video& v, IDXGISwapChain2* to, int w, int h, const CardPicture* c) {   // false: the card is lost
-    DXGI_SWAP_CHAIN_DESC1 s; to->GetDesc1(&s);
-    if (int(s.Width) != w || int(s.Height) != h) to->ResizeBuffers(0, UINT(w), UINT(h), DXGI_FORMAT_UNKNOWN, s.Flags);
+  bool noGlow = false, glows = false;   // the showing thread's: Windows does not take HDR pictures; the swap chain is for them now
+  bool present(D3D11Video& v, IDXGISwapChain2* to, int w, int h, const CardPicture* c, void* screen) {   // false: the card is lost
+    DXGI_SWAP_CHAIN_DESC1 s; to->GetDesc1(&s); glows = s.Format == DXGI_FORMAT_R10G10B10A2_UNORM;
+    const bool hdr = c && c->picture.hdr(); const ScreenLight light = hdr ? screenLight(screen) : ScreenLight{};
+    const bool glow = c ? hdr && light.hdr && !noGlow : glows;
+    if (glow != glows) {
+      // PQ in BT.2020 for an HDR picture on a screen that takes it, else as ordinary windows are.
+      Com<IDXGISwapChain3> c3; to->QueryInterface(IID_PPV_ARGS(&c3));
+      const auto turn = [&](bool on) { return c3 && SUCCEEDED(to->ResizeBuffers(0, UINT(w), UINT(h), on ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_B8G8R8A8_UNORM, s.Flags)) && SUCCEEDED(c3->SetColorSpace1(on ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709)); };
+      if (turn(glow)) glows = glow; else if (glow) { noGlow = true; turn(false); }
+      if (glow) playerSay(glows ? "player: shown as HDR, up to %.0f cd/m2" : "player: Windows does not take the HDR picture; fitted to an ordinary screen (%.0f cd/m2)", light.peak);
+    } else if (int(s.Width) != w || int(s.Height) != h) to->ResizeBuffers(0, UINT(w), UINT(h), DXGI_FORMAT_UNKNOWN, s.Flags);
     Com<ID3D11Texture2D> b; Com<ID3D11RenderTargetView> r;
     if (FAILED(to->GetBuffer(0, IID_PPV_ARGS(&b))) || FAILED(v.device()->CreateRenderTargetView(b.Get(), nullptr, &r))) return !v.lost();
-    v.draw(r.Get(), w, h, c);
+    v.draw(r.Get(), w, h, c, glows ? (hdr ? light.peak : 1000) : 0);
     return SUCCEEDED(to->Present(1, 0));
   }
   void pause(double seconds) {   // until then, or until something changes
@@ -160,10 +179,10 @@ struct NativePlayer::Impl {
       if (isPaused && !isWaiting) next = 60;
       draw = (draw || redraw) && seen && width > 0 && height > 0;
       if (draw) {
-        redraw = false; const int w = width, h = height; const auto c = current; const auto v = video; const auto to = chain;
+        redraw = false; const int w = width, h = height; const auto c = current; const auto v = video; const auto to = chain; void* const on1 = monitor;
         g.unlock(); if (news) tell();
-        const bool ok = present(*v, to.Get(), w, h, c.get()); mayPresent = false;
-        g.lock(); if (!ok) lost = true;
+        const bool ok = present(*v, to.Get(), w, h, c.get(), on1); mayPresent = false;
+        g.lock(); st.glows = glows; if (!ok) lost = true;
         continue;
       }
       g.unlock(); if (news) tell(); pause(next); g.lock();
@@ -172,9 +191,10 @@ struct NativePlayer::Impl {
 
   // ---- pictures: a thread for each file
   void fail(const std::string& why) { { std::lock_guard<std::mutex> g(lock); if (stop || !err.empty()) return; err = why; hold(now()); isWaiting = false; } tell(); }
+  double peak = 0;    // the file's, for its HDR pictures
   double kept = -1;   // the last picture taken to the card since the seek; the pictures' thread only
   bool push(Picture p, D3D11Video& to, int mine) {
-    const int w = p.width, h = p.height; const double pts = p.pts;
+    const int w = p.width, h = p.height; const double pts = p.pts; const bool hdr = p.hdr(); p.peak = peak;
     { std::lock_guard<std::mutex> g(lock); if (stop || gen != mine) return true; if (runs && pts < clock(now()) - frame) { st.late++; vend = pts + frame; return true; }   // too late to be shown
       if (speed > 1 && kept >= 0 && pts < kept + refresh * speed - frame * 0.75) { vend = pts + frame; return true; } }   // more than the screen can show
     kept = pts;
@@ -182,7 +202,7 @@ struct NativePlayer::Impl {
     std::lock_guard<std::mutex> g(lock);
     if (stop || gen != mine) return true;
     if (!c) { st.failed++; return false; }
-    st.width = w; st.height = h; st.bringMs = st.bringMs > 0 ? st.bringMs * 0.95 + ms * 0.05 : ms;
+    st.width = w; st.height = h; st.hdr = hdr; st.bringMs = st.bringMs > 0 ? st.bringMs * 0.95 + ms * 0.05 : ms;
     queue.push_back(std::move(c)); vend = pts + frame; SetEvent(wake); return true;
   }
   void decodePictures() {
@@ -193,7 +213,7 @@ struct NativePlayer::Impl {
     if (vin.r->ic->duration > 0) length = double(vin.r->ic->duration) / AV_TIME_BASE;
     if (const AVRational r = s->avg_frame_rate.num ? s->avg_frame_rate : s->r_frame_rate; r.num && r.den) frame = av_q2d(av_inv_q(r));
     st.codec = s->codecpar->codec_id == AV_CODEC_ID_VP9 ? "VP9" : s->codecpar->codec_id == AV_CODEC_ID_H264 ? "H.264" : s->codecpar->codec_id == AV_CODEC_ID_AV1 ? "AV1" : "?";
-    soft = software;
+    soft = software; peak = peakOf(s->codecpar);
     std::unique_ptr<VideoDecoder> dec; std::deque<AVPacket*> packets; Picture before; bool any = false, bad = false, waitKey = live;   // waitKey: a broadcast is joined, and joined again, at a key picture
     const VideoDecoder::Show got = [&](Picture p) {
       if (p.pts < from - 0.001) { before = std::move(p); return; }   // before the time sought: only decoded
@@ -388,7 +408,7 @@ NativePlayer::Stats NativePlayer::stats() const {
 void NativePlayer::loseCard() { { std::lock_guard<std::mutex> g(d->lock); if (d->video) d->lost = true; } SetEvent(d->wake); }
 SoundOut& NativePlayer::sound() { return d->sound; }
 void* NativePlayer::swapChain() const { std::lock_guard<std::mutex> g(d->lock); IUnknown* c = d->chain.Get(); if (c) c->AddRef(); return c; }
-void NativePlayer::setArea(int w, int h, bool seen) {
-  { std::lock_guard<std::mutex> g(d->lock); if (d->width == w && d->height == h && d->seen == seen) return; d->width = w; d->height = h; d->seen = seen; d->redraw = true; }
+void NativePlayer::setArea(int w, int h, bool seen, void* monitor) {
+  { std::lock_guard<std::mutex> g(d->lock); if (d->width == w && d->height == h && d->seen == seen && d->monitor == monitor) return; d->monitor = monitor; d->width = w; d->height = h; d->seen = seen; d->redraw = true; }
   SetEvent(d->wake);
 }

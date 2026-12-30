@@ -17,8 +17,8 @@ class VideoItem : public QQuickItem {   // the test window's
   NativePlayer player;
   QString line() const {
     const auto s = player.stats();
-    return QString::asprintf("%.1f / %.1f s%s  %dx%d %s %s  shown %d, late %d, stalls %d, failed %d  upload %.1f ms, ready %d  sound %s ahead %.1f s, off %.1f ms (worst %.1f, set %d) %s", player.position(), player.duration(), player.waiting() ? " (waiting)" : player.ended() ? " (ended)" : player.paused() ? " (paused)" : "",
-      s.width, s.height, s.codec, s.hardware ? "on the card" : "in software", s.shown, s.late, s.stalls, s.failed, s.bringMs, s.queued, s.sound ? "on" : "none", s.soundAhead, s.syncMs, s.syncWorst, s.corrected, player.error().c_str());
+    return QString::asprintf("%.1f / %.1f s%s  %dx%d %s%s %s  shown %d, late %d, stalls %d, failed %d  upload %.1f ms, ready %d  sound %s ahead %.1f s, off %.1f ms (worst %.1f, set %d) %s", player.position(), player.duration(), player.waiting() ? " (waiting)" : player.ended() ? " (ended)" : player.paused() ? " (paused)" : "",
+      s.width, s.height, s.codec, s.glows ? " HDR" : s.hdr ? " HDR, fitted" : "", s.hardware ? "on the card" : "in software", s.shown, s.late, s.stalls, s.failed, s.bringMs, s.queued, s.sound ? "on" : "none", s.soundAhead, s.syncMs, s.syncWorst, s.corrected, player.error().c_str());
   }
   Q_INVOKABLE void toggle() { player.setPaused(!player.paused()); }
   Q_INVOKABLE void skip(double s) { player.seek(player.position() + s); }

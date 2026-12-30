@@ -1,12 +1,13 @@
 // PlayerItem on Windows' own parts (app/native-win).
-// Not yet: HDR.
 #include "nativeplayer.h"
 #include "nativesurface.h"
+#include "screen.h"
 #include "mediasource.h"
 #include <QQuickWindow>
 #include <algorithm>
 #include <cmath>
 #include <thread>
+#include <windows.h>
 
 struct PlayerItem::Backend {
   PlayerItem* item;
@@ -34,8 +35,12 @@ QSGNode* PlayerItem::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) { retur
 
 void PlayerItem::releaseResources() {}
 
-bool PlayerItem::hdrPossible() const { return false; }   // the picture is drawn in 8 bits so far
-double PlayerItem::screenHeadroom() const { return 1; }
+bool PlayerItem::hdrPossible() const { return m_caps.vp9TenBitHardware || m_caps.av1Hardware || qEnvironmentVariableIsSet("BOXTUBE_TEST_SCREEN"); }
+double PlayerItem::screenHeadroom() const {
+  if (!window()) return 1;
+  const ScreenLight l = screenLight(MonitorFromWindow(reinterpret_cast<HWND>(window()->winId()), MONITOR_DEFAULTTONEAREST));
+  return l.hdr ? std::max(1.0, l.peak / l.white) : 1;
+}
 
 void PlayerItem::openStreams(std::shared_ptr<Playing> p, double start, bool same) {
   NativePlayer& player = m_b->player;
@@ -101,7 +106,7 @@ void PlayerItem::measure() {
   static const bool log = qEnvironmentVariableIsSet("BOXTUBE_ABR_LOG");
   if (log) qInfo("player: pos %.1f, %dx%d, buffered %.1f s, shown %d, late %d, stalls %d, sound gaps %d, off %.1f ms (worst %.1f, set right %d), failed %d, card %.1f ms", m_position, s.width, s.height, s.buffered, s.shown, s.late, s.stalls, s.soundGaps, s.syncMs, s.syncWorst, s.corrected, s.failed, s.drawMs);
   const QString d = !m_fileLoaded || !*s.codec ? QString() : s.hardware ? QStringLiteral("hardware decoding") : QStringLiteral("software decoding");
-  if (d != m_decoder) { m_decoder = d; qInfo("decoder: %s, %s", s.codec, qPrintable(d)); updateStreamInfo(); }
+  if (d != m_decoder) { m_decoder = d; qInfo("decoder: %s%s, %s", s.codec, s.hdr ? " HDR" : "", qPrintable(d)); updateStreamInfo(); }
 }
 
 void PlayerItem::addSubtitle() {

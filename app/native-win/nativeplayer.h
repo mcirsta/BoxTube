@@ -13,7 +13,7 @@ class NativePlayer {
   struct Stats {
     int width = 0, height = 0, decoded = 0, shown = 0, failed = 0, stalls = 0, soundGaps = 0;
     int late = 0;                      // pictures passed over: not there, or not drawn, in time (not those beyond what the screen can show)
-    const char* codec = ""; bool hardware = false;
+    const char* codec = ""; bool hardware = false, hdr = false, glows = false;   // glows: shown as HDR, not fitted to an ordinary screen
     double drawMs = 0;                 // the card's time for one picture, without bringing it there (BOXTUBE_ABR_LOG)
     double bringMs = 0;                // the decoder thread's time to take one to the card
     double buffered = 0;               // seconds read beyond now (of the shorter of picture and sound)
@@ -56,7 +56,7 @@ class NativePlayer {
 
   // For the surface.
   void* swapChain() const;             // IDXGISwapChain*, which the caller releases; null while there is none
-  void setArea(int width, int height, bool seen);   // in the screen's pixels; not seen: nothing is drawn
+  void setArea(int width, int height, bool seen, void* monitor = nullptr);   // in the screen's pixels; not seen: nothing is drawn. monitor: HMONITOR
  private:
   void begin(double start, bool paused, bool keepPicture, std::function<void()> feeds);
   struct Impl;

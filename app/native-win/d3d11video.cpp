@@ -14,7 +14,7 @@ namespace {
 // of four texels (the sampler's), so that every texel counts when the picture is made smaller. Made larger, the picture is
 // drawn with a sharper curve (Catmull-Rom, in five looks instead of sixteen).
 const char kShader[] = R"(
-cbuffer C : register(b0) { float4 r, g, b; float2 size; float2 perPixel; int taps; int chromaTaps; int nv12; float chromaShift; float2 crop; float2 pad; };
+cbuffer C : register(b0) { float4 r, g, b; float2 size; float2 perPixel; int taps; int chromaTaps; int nv12; float chromaShift; float2 crop; int curve; int glow; float from; float to; float2 pad; };
 Texture2D py : register(t0); Texture2D pu : register(t1); Texture2D pv : register(t2); SamplerState s : register(s0);
 struct V { float4 at : SV_Position; float2 uv : TEXCOORD; };
 V vs(uint i : SV_VertexID) { V o; o.uv = float2((i << 1) & 2, i & 2); o.at = float4(o.uv * float2(2, -2) + float2(-1, 1), 0, 1); return o; }
@@ -32,9 +32,32 @@ float2 chroma(float2 uv) {
   for (int y = 0; y < chromaTaps; y++) for (int x = 0; x < chromaTaps; x++) { float2 q = uv + (float2(x, y) + 0.5 - chromaTaps * 0.5) / chromaTaps * perPixel; t += nv12 ? pu.SampleLevel(s, q, 0).rg : float2(pu.SampleLevel(s, q, 0).r, pv.SampleLevel(s, q, 0).r); }
   return t / (chromaTaps * chromaTaps);
 }
-float4 ps(V i) : SV_Target { float2 uv = i.uv * crop; float4 c = float4(luma(uv), chroma(uv), 1); return float4(dot(r, c), dot(g, c), dot(b, c), 1); }
+// HDR. PQ (SMPTE ST 2084): 1 is 10000 cd/m2. HLG (ARIB STD-B67): as BT.2100 has it for a screen of 1000 cd/m2.
+float3 pq(float3 l) { float3 p = pow(saturate(l / 10000), 0.1593017578125); return pow((0.8359375 + 18.8515625 * p) / (1 + 18.6875 * p), 78.84375); }
+float3 unpq(float3 e) { float3 p = pow(saturate(e), 1 / 78.84375); return 10000 * pow(max(p - 0.8359375, 0) / (18.8515625 - 18.6875 * p), 1 / 0.1593017578125); }
+float3 unhlg(float3 e) {
+  e = saturate(e); float3 s = e <= 0.5 ? e * e / 3 : (exp((e - 0.55991073) / 0.17883277) + 0.28466892) / 12;
+  return 1000 * pow(max(dot(s, float3(0.2627, 0.6780, 0.0593)), 1e-6), 0.2) * s;
+}
+// What is brighter than the screen can show is bent down under it, the rest left alone (BT.2390), by the brightest of the
+// three so that colours keep their hue. from, to: the brightest in the picture and on the screen, as PQ.
+float3 fit(float3 l) {
+  float m = max(max(l.r, l.g), max(l.b, 1e-4)), top = to / from, k = 1.5 * top - 0.5, e = min(pq(m.xxx).x / from, 1);
+  if (top >= 1 || e <= k) return l;
+  float t = (e - k) / (1 - k), t2 = t * t, t3 = t2 * t;
+  return l * (unpq((((2 * t3 - 3 * t2 + 1) * k + (t3 - 2 * t2 + t) * (1 - k) + (3 * t2 - 2 * t3) * top) * from).xxx).x / m);
+}
+float4 ps(V i) : SV_Target {
+  float2 uv = i.uv * crop; float4 c = float4(luma(uv), chroma(uv), 1); float3 o = float3(dot(r, c), dot(g, c), dot(b, c));
+  if (curve == 0) return float4(o, 1);
+  o = fit(curve == 1 ? unpq(o) : unhlg(o));
+  if (glow) return float4(pq(o), 1);
+  o = float3(dot(o, float3(1.6605, -0.5876, -0.0728)), dot(o, float3(-0.1246, 1.1329, -0.0083)), dot(o, float3(-0.0182, -0.1006, 1.1187)));   // BT.2020 to BT.709
+  return float4(pow(saturate(o / 203), 1 / 2.2), 1);   // 203 cd/m2: white in HDR (BT.2408)
+}
 )";
-struct Constants { float r[4], g[4], b[4]; float size[2], perPixel[2]; int taps, chromaTaps, nv12; float chromaShift; float crop[2], pad[2]; };
+struct Constants { float r[4], g[4], b[4]; float size[2], perPixel[2]; int taps, chromaTaps, nv12; float chromaShift; float crop[2]; int curve, glow; float from, to, pad[2]; };
+double pq(double l) { const double p = std::pow(l / 10000, 0.1593017578125); return std::pow((0.8359375 + 18.8515625 * p) / (1 + 18.6875 * p), 78.84375); }
 
 // YUV to RGB with the levels taken in; `scale` makes the samples' largest value 1.
 void matrix(Constants& c, const Picture& p, double scale) {
@@ -160,7 +183,7 @@ void D3D11Video::timing(bool begin) {
   m_ctx->Begin(t.disjoint.Get()); m_ctx->End(t.begin.Get());
 }
 
-void D3D11Video::draw(ID3D11RenderTargetView* to, int width, int height, const CardPicture* c) {
+void D3D11Video::draw(ID3D11RenderTargetView* to, int width, int height, const CardPicture* c, double peak) {
   timing(true);
   const float black[4] = {0, 0, 0, 1};
   m_ctx->ClearRenderTargetView(to, black);
@@ -179,6 +202,8 @@ void D3D11Video::draw(ID3D11RenderTargetView* to, int width, int height, const C
     k.taps = smaller > 1.02 ? std::clamp(int(std::ceil(smaller / 2 + 0.49)), 1, 6) : fit == 1 ? 1 : 0;
     k.chromaTaps = std::clamp(int(std::ceil(smaller / 4)), 1, 3);
     k.nv12 = c->views == 2; k.chromaShift = 0.5f / float(c->width);   // colour is sampled at the left of its two pixels
+    k.curve = !p.hdr() ? 0 : p.transfer == AVCOL_TRC_SMPTE2084 ? 1 : 2; k.glow = peak > 0;
+    k.from = float(pq(k.curve == 1 && p.peak > 0 ? std::clamp(p.peak, 203.0, 10000.0) : 1000)); k.to = float(pq(peak > 0 ? peak : 203));
     D3D11_MAPPED_SUBRESOURCE m;
     if (SUCCEEDED(m_ctx->Map(m_constants.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &m))) { memcpy(m.pData, &k, sizeof k); m_ctx->Unmap(m_constants.Get(), 0); }
     ID3D11ShaderResourceView* views[3] = {c->view[0].Get(), c->view[1].Get(), c->view[2].Get()};

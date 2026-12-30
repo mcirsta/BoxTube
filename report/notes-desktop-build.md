@@ -283,7 +283,13 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
 - `app/native-win` (Direct3D 11, WASAPI) with `app/player` (reader, decoders, playback speed) is the only player on Windows;
   `playeritem_win.cpp` ties it to the app. `playeritem_mpv.cpp` and `videorenderer.*` stay for Linux, OpenGL only.
 - The picture is a layer of its own under Qt's (DirectComposition), H.264, VP9 and AV1 by the graphics card or in software
-  (FFmpeg, dav1d), 8-bit so far: no HDR.
+  (FFmpeg, dav1d), 8 and 10 bits.
+- HDR (PQ and HLG, BT.2020): on a screen with "Use HDR" on in Windows (`screen.cpp`) the layer is 10-bit PQ, the brightest parts
+  bent down to what the screen says it can show (BT.2390); on any other the same shader fits the picture to white at 203 cd/m2 and
+  BT.709. The menu offers HDR where the graphics card decodes 10-bit VP9 or AV1. Checked on a PC without an HDR screen and
+  without such a card: 88 colours against figures worked out separately, the fitted picture by eye beside YouTube's ordinary
+  version, and with `BOXTUBE_TEST_SCREEN=2160x3.0` (taken as an HDR screen, three times white) that Windows accepts the HDR
+  layer. Not seen on an HDR screen yet, and 10-bit decoding by the card not tried.
 - FFmpeg, dav1d and zlib are still built from `third_party/mpv-0.42.0/subprojects`, where they were unpacked for mpv, and with
   `scripts/mpv-clang-cl.ini`. mpv's own source beside them is not used.
 - Taken from mpv: parts of `sound.cpp` (LGPL 2.1+) and of `tempo.cpp` (Chromium's, BSD); the notices ship with the app

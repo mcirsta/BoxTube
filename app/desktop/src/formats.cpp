@@ -13,14 +13,15 @@
 // Profiles from d3d11.h, spelled out in case the SDK headers predate them.
 DEFINE_GUID(BT_PROFILE_AV1_VLD_PROFILE0, 0xb8be4ccb, 0xcf53, 0x46ba, 0x8d, 0x59, 0xd6, 0xb8, 0xa6, 0xda, 0x5d, 0x2a);
 DEFINE_GUID(BT_PROFILE_VP9_VLD_PROFILE0, 0x463707f8, 0xa1d0, 0x4585, 0x87, 0x6d, 0x83, 0xaa, 0x6d, 0x60, 0xb8, 0x9e);
+DEFINE_GUID(BT_PROFILE_VP9_VLD_10BIT_PROFILE2, 0xa4c749ef, 0x6ecf, 0x48aa, 0x84, 0x48, 0x50, 0xa7, 0xa1, 0x16, 0x5f, 0xf7);
 
-static bool hasProfile(ID3D11VideoDevice* vd, const GUID& want) {
+static bool hasProfile(ID3D11VideoDevice* vd, const GUID& want, DXGI_FORMAT pictures = DXGI_FORMAT_NV12) {
   const UINT n = vd->GetVideoDecoderProfileCount();
   for (UINT i = 0; i < n; i++) {
     GUID g;
     if (FAILED(vd->GetVideoDecoderProfile(i, &g)) || g != want) continue;
     BOOL ok = FALSE;
-    return SUCCEEDED(vd->CheckVideoDecoderFormat(&want, DXGI_FORMAT_NV12, &ok)) && ok;
+    return SUCCEEDED(vd->CheckVideoDecoderFormat(&want, pictures, &ok)) && ok;
   }
   return false;
 }
@@ -36,10 +37,12 @@ DecodeCaps probeDecodeCaps(int screenPixelHeight) {
     if (SUCCEEDED(dev->QueryInterface(__uuidof(ID3D11VideoDevice), (void**)&vd))) {
       c.av1Hardware = hasProfile(vd, BT_PROFILE_AV1_VLD_PROFILE0);
       c.vp9Hardware = hasProfile(vd, BT_PROFILE_VP9_VLD_PROFILE0);
+      c.vp9TenBitHardware = hasProfile(vd, BT_PROFILE_VP9_VLD_10BIT_PROFILE2, DXGI_FORMAT_P010);
       vd->Release();
     }
     dev->Release();
   }
+  c.tenBit = true;
 #endif
 #ifdef __APPLE__
   c.av1Hardware = macDecodesAv1(); c.vp9Hardware = macDecodesVp9(); c.vp9TenBitHardware = macDecodesVp9TenBit(); c.tenBit = true;
