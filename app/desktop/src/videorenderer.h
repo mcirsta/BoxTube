@@ -1,5 +1,5 @@
 // Draws libmpv's video into a texture on the Qt Quick window's own graphics device, which the scene graph then shows
-// as is. Direct3D 11 (Windows default) or OpenGL (Linux default). Lives on Qt's render thread.
+// as is. OpenGL, Qt's default on Linux. Lives on Qt's render thread.
 #pragma once
 #include <QObject>
 #include <QSize>

@@ -1,4 +1,4 @@
-// PlayerItem on Windows' own parts (app/native-win), in place of playeritem_mpv.cpp: BOXTUBE_NATIVE_PLAYER in CMakeLists.txt.
+// PlayerItem on Windows' own parts (app/native-win).
 // Not yet: HDR.
 #include "nativeplayer.h"
 #include "nativesurface.h"

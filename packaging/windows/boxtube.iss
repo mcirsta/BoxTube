@@ -2,7 +2,7 @@
 ; scripts/package-windows.ps1, which stages the files and passes:
 ;   /DAppVersion=0.1.0     the version in app/desktop/CMakeLists.txt
 ;   /DFileVersion=0.1.0.0  the numeric version and the build number
-;   /DStageDir=<path>      boxtube.exe, Qt, mpv, the scripts, the runtime DLLs, licenses
+;   /DStageDir=<path>      boxtube.exe, Qt, the scripts, the runtime DLLs, licenses
 ;   /DOutputDir=<path>     where the installer is written
 ; It installs under %LOCALAPPDATA%\Programs\BoxTube without an administrator
 ; prompt. Uninstalling leaves the user's data and settings (%LOCALAPPDATA%\BoxTube).
@@ -53,6 +53,8 @@ Source: "{#StageDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Type: filesandordirs; Name: "{app}\qml"
 Type: filesandordirs; Name: "{app}\core"
 Type: filesandordirs; Name: "{app}\harness"
+Type: filesandordirs; Name: "{app}\licenses"
+Type: files; Name: "{app}\mpv-2.dll"
 
 [Icons]
 Name: "{autoprograms}\BoxTube"; Filename: "{app}\boxtube.exe"

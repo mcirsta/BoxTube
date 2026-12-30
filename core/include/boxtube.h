@@ -103,7 +103,7 @@ const char* bt_download_error(void);
 /* "mp4" for H.264 video, "mkv" for VP9 and AV1; the audio alone: "m4a" (AAC) or "opus". */
 const char* bt_download_ext(const bt_format* video, const bt_format* audio);
 
-/* Read-ahead reader over one format, for players that pull bytes (libmpv stream callbacks). It downloads 1 MiB
+/* Read-ahead reader over one format, for players that pull bytes (app/player/reader.h; libmpv's stream callbacks). It downloads 1 MiB
    ranges ahead of the read position on its own thread and drops what lies behind. One thread reads; cancel may be
    called from any thread. The bt_video must outlive its streams. readahead_bytes 0 = 8 MiB.
    bt_fetch and the streams may run on several threads at once; bt_resolve serialises with them where needed. */

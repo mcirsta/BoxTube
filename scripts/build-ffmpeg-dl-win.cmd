@@ -1,7 +1,7 @@
 @echo off
 rem Usage: vsenv.cmd x64 scripts\build-ffmpeg-dl-win.cmd [setup|reconfigure|wipe|build]
-rem A small static FFmpeg for downloads (core/src/bt_download.cpp) and our own player (app/native-win), from the same source as mpv's
-rem (third_party\mpv-0.42.0\subprojects\ffmpeg, the Meson port) into build\third_party\ffmpeg-dl-x64.
+rem A small static FFmpeg for downloads (core/src/bt_download.cpp) and our own player (app/native-win), from the Meson port
+rem (third_party\mpv-0.42.0\subprojects\ffmpeg: the folder is from when BoxTube played with mpv) into build\third_party\ffmpeg-dl-x64.
 rem Everything off, then only what joining and MP3 need: reading MP4/WebM parts, writing MP4, M4A, MKV, MP3 and Opus,
 rem the AAC and Opus decoders and Windows' own MP3 encoder (Media Foundation, which needs d3d11va). LGPL (no GPL parts).
 rem The player: H.264, VP9 and AV1 by the graphics card (d3d11va), H.264 and VP9 also in software (AV1: dav1d, build-dav1d-win.cmd),

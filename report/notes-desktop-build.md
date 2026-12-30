@@ -1,5 +1,8 @@
 # Desktop build: third-party libraries (Windows x64)
 
+**Since 2026-12-30 Windows plays with our own player and mpv is no longer built: see the last section.** What is said of mpv
+before it is kept as the record of how it was; its scripts and patches are in the git history (before that date).
+
 Decided 2026-12-11: libmpv for playback, libcurl + mbedTLS for networking in the core, GPL v3 for the project
 (`LICENSE`). Front-ends: Qt 6 (Qt Quick) on the desktop, SDL3 + RmlUi for the TV client, over one C/C++ core.
 
@@ -31,10 +34,10 @@ on Windows).
 ```
 scripts\vsenv.cmd x64 scripts\build-mbedtls-win.cmd     -> build\third_party\mbedtls-x64
 scripts\vsenv.cmd x64 scripts\build-curl-win.cmd        -> build\third_party\curl-x64 (static libcurl, curl.exe)
-node patches/mpv/apply-rc-codepage.mjs third_party/mpv-0.42.0
-node patches/mpv/apply-d3d11-helpers.mjs third_party/mpv-0.42.0
-scripts\vsenv.cmd x64 scripts\build-shaders-win.cmd     -> build\third_party\shaders-x64 (static shaderc, SPIRV-Cross)
-scripts\vsenv.cmd x64 scripts\build-mpv-win.cmd         -> build\third_party\mpv-x64-build (mpv-2.dll, mpv-2.lib, mpv.exe)
+scripts\vsenv.cmd x64 scripts\build-ffmpeg-dl-win.cmd   -> build\third_party\ffmpeg-dl-x64 (static, for downloads and the player)
+scripts\vsenv.cmd x64 scripts\build-dav1d-win.cmd       -> build\third_party\dav1d-x64 (static)
+scripts\vsenv.cmd x64 scripts\build-webp-win.cmd        -> Qt's WebP plugin
+scripts\vsenv.cmd x64 scripts\build-desktop-win.cmd     -> build\desktop-x64\boxtube.exe
 ```
 
 mbedTLS and curl build with MSVC; mpv and its dependencies with clang-cl from the VS build tools
@@ -274,3 +277,16 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
 - Checked: `btcli home` signed in gave 42 videos with 21 personal chips; chip "Electric vehicles" gave 24 videos.
 - Not done yet: RotateCookies renewal (only cookies YouTube sets on answers are kept), a sign-in entry in the app,
   Firefox (it has no DevTools pipe).
+
+## Our own player instead of mpv (2026-12-30)
+
+- `app/native-win` (Direct3D 11, WASAPI) with `app/player` (reader, decoders, playback speed) is the only player on Windows;
+  `playeritem_win.cpp` ties it to the app. `playeritem_mpv.cpp` and `videorenderer.*` stay for Linux, OpenGL only.
+- The picture is a layer of its own under Qt's (DirectComposition), H.264, VP9 and AV1 by the graphics card or in software
+  (FFmpeg, dav1d), 8-bit so far: no HDR.
+- FFmpeg, dav1d and zlib are still built from `third_party/mpv-0.42.0/subprojects`, where they were unpacked for mpv, and with
+  `scripts/mpv-clang-cl.ini`. mpv's own source beside them is not used.
+- Taken from mpv: parts of `sound.cpp` (LGPL 2.1+) and of `tempo.cpp` (Chromium's, BSD); the notices ship with the app
+  (`packaging/windows/code-from-mpv-and-Chromium.txt`).
+- Test: `boxtube_native --test video.mp4 audio.m4a` (36 steps) and `--test --live broadcast.ts video.mp4` (11), built by
+  `scripts/build-native-win.cmd`.

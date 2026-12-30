@@ -57,7 +57,7 @@ int main(int argc, char* argv[]) {
 #ifndef Q_OS_MACOS   // the bundle's icon is the Dock's
   QGuiApplication::setWindowIcon(icon);
 #endif
-  std::setlocale(LC_NUMERIC, "C");   // numbers in text have a point: for the core, and libmpv requires it
+  std::setlocale(LC_NUMERIC, "C");   // numbers in text have a point: for the core, and libmpv (Linux) requires it
 
   const QString root = findRoot();
   if (root.isEmpty()) qFatal("cannot find the BoxTube scripts (core/js) above %s", qPrintable(QCoreApplication::applicationDirPath()));
@@ -79,7 +79,7 @@ int main(int argc, char* argv[]) {
   QGuiApplication::setOrganizationName("BoxTube");
   QSettings::setDefaultFormat(QSettings::IniFormat);
   QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, data);
-#if defined(Q_OS_MACOS) || defined(BOXTUBE_NATIVE_PLAYER)
+#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
   QQuickWindow::setDefaultAlphaBuffer(true);   // the picture lies under what Qt draws (nativesurface.h)
 #endif
   const QByteArray rootU = QDir::toNativeSeparators(root).toUtf8(), dataU = QDir::toNativeSeparators(data).toUtf8();

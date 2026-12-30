@@ -4,16 +4,10 @@
 #include <QSGSimpleTextureNode>
 #include <QtQuick/qsgtexture_platform.h>
 #include <mpv/render.h>
-#ifdef _WIN32
-#include <d3d11.h>
-#include <mpv/render_d3d11.h>
-#endif
-#if QT_CONFIG(opengl)
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
 #include <QtQuick/qquickopenglutils.h>
 #include <mpv/render_gl.h>
-#endif
 
 namespace {
 // mpv has a new frame (any thread): ask the window for one; beforeRendering then draws it.
@@ -59,49 +53,6 @@ void VideoRenderer::render() {
   m_window->endExternalCommands();
 }
 
-#ifdef _WIN32
-namespace {
-class D3D11Renderer : public VideoRenderer {
- public:
-  D3D11Renderer(QQuickWindow* w, std::shared_ptr<MpvCore> core, ID3D11Device* dev) : VideoRenderer(w, std::move(core)), m_dev(dev) {}
-  ~D3D11Renderer() override {
-    if (m_ctx) { mpv_render_context_free(m_ctx); m_ctx = nullptr; }
-    dropTarget();
-  }
-  bool init() {
-    mpv_d3d11_init_params init{m_dev};
-    mpv_render_param params[] = {{MPV_RENDER_PARAM_API_TYPE, const_cast<char*>(MPV_RENDER_API_TYPE_D3D11)},
-                                 {MPV_RENDER_PARAM_D3D11_INIT_PARAMS, &init},
-                                 {MPV_RENDER_PARAM_INVALID, nullptr}};
-    mpv_render_context* ctx = nullptr;
-    if (mpv_render_context_create(&ctx, m_core->handle, params) < 0) return false;
-    attach(ctx);
-    return true;
-  }
- protected:
-  bool makeTarget(QSize px) override {
-    D3D11_TEXTURE2D_DESC d{};
-    d.Width = UINT(px.width()); d.Height = UINT(px.height()); d.MipLevels = 1; d.ArraySize = 1;
-    d.Format = DXGI_FORMAT_R8G8B8A8_UNORM; d.SampleDesc.Count = 1; d.Usage = D3D11_USAGE_DEFAULT;
-    d.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    if (FAILED(m_dev->CreateTexture2D(&d, nullptr, &m_tex))) { m_tex = nullptr; return false; }
-    m_texture = QNativeInterface::QSGD3D11Texture::fromNative(m_tex, m_window, px);
-    return m_texture != nullptr;
-  }
-  void dropTarget() override { if (m_tex) { m_tex->Release(); m_tex = nullptr; } }
-  void renderTarget() override {
-    mpv_d3d11_fbo fbo{m_tex};
-    mpv_render_param params[] = {{MPV_RENDER_PARAM_D3D11_FBO, &fbo}, {MPV_RENDER_PARAM_INVALID, nullptr}};
-    mpv_render_context_render(m_ctx, params);
-  }
- private:
-  ID3D11Device* m_dev;   // Qt's
-  ID3D11Texture2D* m_tex = nullptr;
-};
-}  // namespace
-#endif
-
-#if QT_CONFIG(opengl)
 namespace {
 void* glProc(void*, const char* name) {
   QOpenGLContext* g = QOpenGLContext::currentContext();
@@ -143,27 +94,10 @@ class GLRenderer : public VideoRenderer {
   QOpenGLFramebufferObject* m_fbo = nullptr;
 };
 }  // namespace
-#endif
 
 VideoRenderer* VideoRenderer::create(QQuickWindow* window, std::shared_ptr<MpvCore> core) {
-  QSGRendererInterface* ri = window->rendererInterface();
-  switch (ri->graphicsApi()) {
-#ifdef _WIN32
-    case QSGRendererInterface::Direct3D11: {
-      auto* dev = static_cast<ID3D11Device*>(ri->getResource(window, QSGRendererInterface::DeviceResource));
-      auto* r = dev ? new D3D11Renderer(window, std::move(core), dev) : nullptr;
-      if (r && !r->init()) { delete r; r = nullptr; }
-      return r;
-    }
-#endif
-#if QT_CONFIG(opengl)
-    case QSGRendererInterface::OpenGL: {
-      auto* r = new GLRenderer(window, std::move(core));
-      if (!r->init()) { delete r; r = nullptr; }
-      return r;
-    }
-#endif
-    default:
-      return nullptr;
-  }
+  if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::OpenGL) return nullptr;
+  auto* r = new GLRenderer(window, std::move(core));
+  if (!r->init()) { delete r; r = nullptr; }
+  return r;
 }
