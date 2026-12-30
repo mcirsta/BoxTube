@@ -119,12 +119,16 @@ static size_t onHeader(char* p, size_t sz, size_t n, void* u) {
 bool Http::setTrust(void* easy, const std::string& caFile, std::string& err) {
   CURL* h = (CURL*)easy;
   if (!caFile.empty()) curl_easy_setopt(h, CURLOPT_CAINFO, caFile.c_str());
+#ifndef __linux__   // there curl knows the system's own
   else {
     const std::string& roots = trustedRootsPem();
     if (roots.empty()) { err = "no trusted root certificates (no system store, no bundle and no ca_file)"; return false; }
     curl_blob b; b.data = (void*)roots.data(); b.len = roots.size(); b.flags = CURL_BLOB_NOCOPY;
     curl_easy_setopt(h, CURLOPT_CAINFO_BLOB, &b);
   }
+#else
+  (void)err;
+#endif
   return true;
 }
 

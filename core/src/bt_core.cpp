@@ -446,7 +446,9 @@ bt_core* bt_open(const bt_config* cfg) {
   bt_core* c = new bt_core();
   c->cfg = *cfg; c->root = cfg->root_dir; c->data = cfg->data_dir;
   if (cfg->ca_file && *cfg->ca_file) c->http.setCaFile(cfg->ca_file);
+#ifndef __linux__   // there the system keeps its own up to date
   else if (fs::exists(c->root + "/core/certs/cacert.pem")) Http::setBundledRoots(c->root + "/core/certs/cacert.pem");
+#endif
   Http::globalInit();
   plat_init();
   std::error_code ec; fs::create_directories(c->data + "/players", ec);
@@ -1735,7 +1737,7 @@ int bt_web_signin(bt_core* c) {
   if (!saveNewSignin(c, webAccountFile(c), v)) { t_err = "could not save the web session"; return 1; }
   return 0;
 }
-#ifdef __APPLE__
+#ifndef _WIN32
 void bt_web_signin_end(bt_core*, int read) { chrome_signin_end(read != 0); }
 int bt_web_signin_reading(bt_core*) { return chrome_signin_reading() ? 1 : 0; }
 #else
@@ -1782,6 +1784,11 @@ int bt_signin_storage(bt_core* c) {
   const int a = secret_form(accountFile(c)), w = secret_form(webAccountFile(c));
   return a == 1 || w == 1 ? 1 : a > w ? a : w;
 }
+#ifdef __APPLE__
+static const char KEYRING_REFUSED[] = "macOS did not give BoxTube its keychain key";
+#else
+static const char KEYRING_REFUSED[] = "the system's keyring (KWallet, GNOME Keyring) did not give BoxTube a key";
+#endif
 int bt_set_signin_storage(bt_core* c, int encrypted) {
   if (!c) return 1;
   t_err.clear();
@@ -1790,7 +1797,7 @@ int bt_set_signin_storage(bt_core* c, int encrypted) {
     const int form = secret_form(f);
     std::string text;
     if (!form || form == (encrypted ? 2 : 1)) continue;
-    if (!secret_load(f, text) || !secret_save_as(f, text, encrypted != 0)) { t_err = encrypted ? "macOS did not give BoxTube its keychain key" : "could not save the sign-in"; return 1; }
+    if (!secret_load(f, text) || !secret_save_as(f, text, encrypted != 0)) { t_err = encrypted ? KEYRING_REFUSED : "could not save the sign-in"; return 1; }
   }
   return 0;
 }

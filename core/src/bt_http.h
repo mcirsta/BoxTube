@@ -1,4 +1,4 @@
-// HTTPS for the core: libcurl + mbedTLS on every platform.
+// HTTPS for the core: libcurl, with mbedTLS (on Linux the system's curl).
 #pragma once
 #include <functional>
 #include <string>
@@ -31,7 +31,7 @@ class Http {
   static void setBundledRoots(const std::string& pemPath);
   static void globalInit();                                          // mbedTLS threading + curl_global_init, once per process
   bool perform(const HttpRequest& rq, HttpResponse& rs);             // false = transport error (rs.err)
-  // The certificates to trust, on a curl handle of one's own: caFile, or (Windows) the store plus the bundled roots.
+  // The certificates to trust, on a curl handle of one's own: caFile, or (Windows) the store plus the bundled roots, or (Linux) the system's.
   static bool setTrust(void* curlEasy, const std::string& caFile, std::string& err);
  private:
   void* curl = nullptr;

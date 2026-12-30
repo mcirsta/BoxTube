@@ -20,9 +20,9 @@ Account::Account(QObject* parent) : QObject(parent) {
 
 Account::~Account() { if (m_cancel) *m_cancel = true; }
 
-// BoxTube in front again, after the browser's window (macOS leaves another program there).
+// BoxTube in front again, after the browser's window (macOS and Linux leave another program there; a Wayland compositor may only mark BoxTube as wanting attention).
 static void toFront() {
-#ifdef Q_OS_MACOS
+#ifndef Q_OS_WIN
   for (QWindow* w : QGuiApplication::topLevelWindows()) {
     if (w->type() != Qt::Window || !w->isVisible()) continue;
     if (w->windowStates() & Qt::WindowMinimized) w->setWindowStates(w->windowStates() & ~Qt::WindowMinimized);
@@ -149,9 +149,9 @@ void Account::createPlaylist(const QString& title) {
   });
 }
 
-// macOS: a sign-in kept in a plain file is asked about (not one that follows another into the keychain).
+// Not on Windows, which always encrypts: a sign-in kept in a plain file is asked about (not one that follows another into the keychain or keyring).
 QString Account::stateAfterSignIn() const {
-#ifdef Q_OS_MACOS
+#ifndef Q_OS_WIN
   if (bt_signin_storage(PlayerItem::core()) == 1) return QStringLiteral("storage");
 #endif
   return {};
@@ -160,7 +160,7 @@ QString Account::stateAfterSignIn() const {
 void Account::chooseStorage(bool keychain) {
   if (m_state != QLatin1String("storage")) return;
   QPointer<Account> self(this);
-  std::thread([self, keychain] {   // macOS may ask the person meanwhile
+  std::thread([self, keychain] {   // the system may ask the person meanwhile
     const QString err = bt_set_signin_storage(PlayerItem::core(), keychain) ? u8(bt_last_error(PlayerItem::core())) : QString();
     QMetaObject::invokeMethod(qApp, [self, err] {
       if (!self || self->m_state != QLatin1String("storage")) return;
@@ -216,7 +216,7 @@ void Account::signInWeb() {
   m_state = QStringLiteral("browser"); m_code.clear(); m_url.clear(); m_error.clear();
   emit changed();
   const int run = ++m_webRun;
-#ifdef Q_OS_MACOS
+#ifndef Q_OS_WIN
   auto* look = new QTimer(this);   // for the moment the window is closed
   connect(look, &QTimer::timeout, this, [this, look, run] {
     if (run != m_webRun || m_state != QLatin1String("browser")) { look->deleteLater(); return; }

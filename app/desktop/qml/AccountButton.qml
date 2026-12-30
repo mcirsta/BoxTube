@@ -91,7 +91,7 @@ Item {
                 }
                 MenuEntry {
                     width: parent.width
-                    visible: !Account.webSignedIn && (Qt.platform.os === "windows" || Qt.platform.os === "osx")   // bt_chrome.cpp, bt_chrome_mac.cpp
+                    visible: !Account.webSignedIn
                     glyph: "\uE774"
                     label: "Sign in in the browser too (your home's topics, your channels in the side menu)"
                     onClicked: { menu.close(); Account.signInWeb(); panel.open() }
@@ -158,10 +158,10 @@ Item {
         // Not by a click beside it while the browser is used (coming back to BoxTube would cancel the sign-in), nor
         // on the storage question (it would be answered unread).
         readonly property bool browserStep: Account.state === "browser" || Account.state === "reading"
-        closePolicy: Qt.platform.os === "osx" && (browserStep || Account.state === "storage") ? Popup.CloseOnEscape
+        closePolicy: Qt.platform.os !== "windows" && (browserStep || Account.state === "storage") ? Popup.CloseOnEscape
                                                                                              : Popup.CloseOnEscape | Popup.CloseOnPressOutside
         onClosed: if (Account.state !== "") Account.cancel()
-        property bool choosing: false   // the storage question is shown (macOS, after a sign-in)
+        property bool choosing: false   // the storage question is shown (macOS and Linux, after a sign-in)
         Connections {
             target: Account
             function onAccountChanged() { if (Account.state === "") panel.close() }
@@ -180,9 +180,9 @@ Item {
                 visible: Account.state === ""
                 Label { width: parent.width; wrapMode: Text.Wrap; color: Theme.secondary; font.pixelSize: 14; text: "Your password is entered at Google, never in BoxTube. You can use both ways." }
                 Way {
-                    visible: !Account.webSignedIn && (Qt.platform.os === "windows" || Qt.platform.os === "osx")   // bt_chrome.cpp, bt_chrome_mac.cpp
+                    visible: !Account.webSignedIn
                     title: "In your browser"
-                    detail: "Chrome or Edge opens on Google's sign-in page. Your home then shows the topics you know from the website."
+                    detail: (Qt.platform.os === "linux" ? "Chrome, Chromium or Edge" : "Chrome or Edge") + " opens on Google's sign-in page. Your home then shows the topics you know from the website."
                     onClicked: Account.signInWeb()
                 }
                 Way {
@@ -192,14 +192,14 @@ Item {
                     onClicked: Account.signIn()
                 }
             }
-            Column {   // macOS, signed in: how to keep it
+            Column {   // macOS and Linux, signed in: how to keep it
                 width: parent.width
                 spacing: 12
                 visible: Account.state === "storage"
-                Label { width: parent.width; wrapMode: Text.Wrap; color: Theme.secondary; font.pixelSize: 14; text: "How should BoxTube keep your sign-in on this Mac?" }
+                Label { width: parent.width; wrapMode: Text.Wrap; color: Theme.secondary; font.pixelSize: 14; text: "How should BoxTube keep your sign-in on this " + (Qt.platform.os === "osx" ? "Mac?" : "computer?") }
                 Way {
-                    title: "A. In the Keychain"
-                    detail: "Encrypted. macOS may ask for your permission after a BoxTube update."
+                    title: Qt.platform.os === "osx" ? "A. In the Keychain" : "A. Encrypted, with a key in your keyring"
+                    detail: Qt.platform.os === "osx" ? "Encrypted. macOS may ask for your permission after a BoxTube update." : "KWallet or GNOME Keyring keeps the key. It may ask you to unlock it."
                     onClicked: Account.chooseStorage(true)
                 }
                 Way {
@@ -217,7 +217,7 @@ Item {
                     width: parent.width; wrapMode: Text.Wrap; color: Theme.text; font.pixelSize: 15
                     visible: Account.state === "browser"
                     text: "A browser window opened on Google's sign-in page. Sign in there, choose your YouTube profile if Google asks"
-                          + (Qt.platform.os === "osx" ? ". The window then closes by itself, within about 40 seconds. To go on at once, click \"I'm signed in\" or close it."
+                          + (Qt.platform.os !== "windows" ? ". The window then closes by itself, within about 40 seconds. To go on at once, click \"I'm signed in\" or close it."
                                                       : ", then close that window.")
                 }
                 Label {
@@ -228,7 +228,7 @@ Item {
                 Row {
                     spacing: 10
                     BusyIndicator { width: 24; height: 24; running: panel.visible && panel.browserStep }
-                    Label { anchors.verticalCenter: parent.verticalCenter; color: Theme.secondary; font.pixelSize: 14; text: Account.state === "reading" ? "Finishing sign-in…" : Qt.platform.os === "osx" ? "Waiting for you to sign in…" : "Waiting for the browser window to close…" }
+                    Label { anchors.verticalCenter: parent.verticalCenter; color: Theme.secondary; font.pixelSize: 14; text: Account.state === "reading" ? "Finishing sign-in…" : Qt.platform.os !== "windows" ? "Waiting for you to sign in…" : "Waiting for the browser window to close…" }
                 }
             }
             Label {
@@ -273,7 +273,7 @@ Item {
                         id: codeText
                         anchors.centerIn: parent
                         readOnly: true; selectByMouse: true
-                        text: Account.code; color: Theme.text; font.pixelSize: 32; font.weight: Font.Bold; font.letterSpacing: 3; font.family: Qt.platform.os === "osx" ? "Menlo" : "Consolas"
+                        text: Account.code; color: Theme.text; font.pixelSize: 32; font.weight: Font.Bold; font.letterSpacing: 3; font.family: Qt.platform.os === "osx" ? "Menlo" : Qt.platform.os === "windows" ? "Consolas" : "monospace"
                     }
                 }
                 CopyButton { anchors.verticalCenter: parent.verticalCenter; value: Account.code }
@@ -298,7 +298,7 @@ Item {
                 spacing: 8
                 Button { text: "Back"; visible: Account.state === "error"; onClicked: Account.cancel() }
                 Button { text: "Cancel"; visible: Account.state !== "storage"; onClicked: panel.close() }
-                Button { text: "I'm signed in"; visible: Account.state === "browser" && Qt.platform.os === "osx"; onClicked: Account.finishWeb() }
+                Button { text: "I'm signed in"; visible: Account.state === "browser" && Qt.platform.os !== "windows"; onClicked: Account.finishWeb() }
             }
         }
     }

@@ -65,6 +65,7 @@ class Host : public QObject {
     const qreal r = m_w->effectiveDevicePixelRatio(); const QMargins m = m_w->frameMargins();   // (margins: a title bar Qt draws itself is on the same surface)
     const QRectF all(QPointF(0, 0), QSizeF(m_w->size()));
     for (Shown& s : m_shown) s.wanted = false;
+    bool moving = false;
     for (const LayerPtr& l : layers) {
       const QRectF a = l->item->mapRectToScene(l->item->boundingRect());
       const bool seen = l->item->isVisible() && a.intersects(all) && m_w->isExposed();
@@ -74,6 +75,7 @@ class Host : public QObject {
       l->player->setArea(qRound((x + w) * r) - qRound(x * r), qRound((y + h) * r) - qRound(y * r), w, h, shows);
       const auto surface = l->player->surface();
       if (!shows || !surface) continue;
+      moving = moving || l->player->moving();
       const bool top = a.contains(all.adjusted(1, 1, -1, -1)) && !covered(l->item);
       if (!m_black && way->pixels) black(way, parent);
       auto s = std::find_if(m_shown.begin(), m_shown.end(), [&](const Shown& k) { return k.layer == l && k.surface == surface; });
@@ -87,6 +89,10 @@ class Host : public QObject {
       if (s->top != top) { if (top) wl_subsurface_place_above(s->sub, parent); else wl_subsurface_place_below(s->sub, parent); s->top = top; }
       if (const QPoint at(x + m.left(), y + m.top()); at != s->at) { wl_subsurface_set_position(s->sub, at.x(), at.y()); s->at = at; }
     }
+    if (moving != !!m_awake && way->idle) {   // (the player has Qt draw when it begins, stops or ends)
+      if (moving) m_awake = zwp_idle_inhibit_manager_v1_create_inhibitor(way->idle, parent);
+      else { zwp_idle_inhibitor_v1_destroy(m_awake); m_awake = nullptr; }
+    }
     if (m_black && m_w->size() != m_size) {
       m_size = m_w->size(); wl_subsurface_set_position(m_blackSub, m.left(), m.top());
       wp_viewport_set_destination(m_blackView, std::max(1, m_size.width()), std::max(1, m_size.height())); wl_surface_commit(m_black);   // (taken with the parent's)
@@ -99,6 +105,7 @@ class Host : public QObject {
   void clear() {
     for (Shown& s : m_shown) wl_subsurface_destroy(s.sub);
     m_shown.clear(); m_size = {};
+    if (m_awake) { zwp_idle_inhibitor_v1_destroy(m_awake); m_awake = nullptr; }
     if (m_black) { wl_subsurface_destroy(m_blackSub); wp_viewport_destroy(m_blackView); wl_surface_destroy(m_black); wl_buffer_destroy(m_blackPixel); m_black = nullptr; }
   }
   void black(Way* way, wl_surface* parent) {   // one black pixel, as large as the window
@@ -112,6 +119,7 @@ class Host : public QObject {
   QQuickWindow* m_w; QPointer<QObject> m_native; std::atomic<bool> m_gone{false}; wl_surface* m_parent = nullptr;   // the parent is only compared
   std::vector<Shown> m_shown; QSize m_size;
   wl_surface* m_black = nullptr; wl_subsurface* m_blackSub = nullptr; wp_viewport* m_blackView = nullptr; wl_buffer* m_blackPixel = nullptr;
+  zwp_idle_inhibitor_v1* m_awake = nullptr;   // while a video plays in sight: the screen neither dims nor locks
 };
 }
 

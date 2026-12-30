@@ -477,6 +477,7 @@ double NativePlayer::position() const { std::lock_guard<std::mutex> g(d->lock); 
 double NativePlayer::duration() const { std::lock_guard<std::mutex> g(d->lock); return d->length; }
 bool NativePlayer::paused() const { std::lock_guard<std::mutex> g(d->lock); return d->isPaused; }
 bool NativePlayer::waiting() const { std::lock_guard<std::mutex> g(d->lock); return d->isWaiting; }
+bool NativePlayer::moving() const { std::lock_guard<std::mutex> g(d->lock); return d->isOpen && d->isStarted && !d->isPaused && !d->isEnded && d->err.empty() && d->st.width > 0; }
 bool NativePlayer::started() const { std::lock_guard<std::mutex> g(d->lock); return d->isStarted; }
 bool NativePlayer::ended() const { std::lock_guard<std::mutex> g(d->lock); return d->isEnded; }
 std::string NativePlayer::error() const { std::lock_guard<std::mutex> g(d->lock); return d->err; }

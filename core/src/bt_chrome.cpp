@@ -193,9 +193,4 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
   return true;
 }
 
-#elif !defined(__APPLE__)   // macOS: bt_chrome_mac.cpp
-bool chrome_signin(const std::string&, const std::string&, const std::function<void(const std::string&)>&, std::string&, std::string&, std::string& err) {
-  err = "the web sign-in is only on Windows and macOS so far";
-  return false;
-}
-#endif
+#endif   // macOS and Linux: bt_chrome_posix.cpp

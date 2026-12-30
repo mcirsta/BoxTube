@@ -302,10 +302,10 @@ int bt_account_info(bt_core* c, const char** name, const char** handle, const ch
 /* Revokes the account's token at Google and deletes the saved account; later calls are logged out again. */
 int bt_signout(bt_core* c);
 /* How the saved sign-ins (this one and the web sign-in) are kept: 0 none saved, 1 in files only their owner can read,
-   2 encrypted for the user (always so on Windows; on macOS with a key in the keychain, if chosen). A new sign-in is
-   kept like the other one; the first one on macOS as 1. */
+   2 encrypted for the user (always so on Windows; on macOS and Linux with a key in the keychain or keyring, if chosen). A
+   new sign-in is kept like the other one; the first one there as 1. */
 int bt_signin_storage(bt_core* c);
-/* macOS: changes it for both, 1 encrypted, 0 not. macOS may ask the person. 0 done, 1 failed (bt_last_error), as it was. */
+/* macOS and Linux: changes it for both, 1 encrypted, 0 not. The system may ask the person. 0 done, 1 failed (bt_last_error), as it was. */
 int bt_set_signin_storage(bt_core* c, int encrypted);
 /* Whether the account has a YouTube channel (known after bt_account_info): without one, YouTube refuses to create
    playlists. */

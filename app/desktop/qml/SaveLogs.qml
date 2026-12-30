@@ -2,16 +2,19 @@ import QtQuick
 import QtQuick.Dialogs
 import BoxTube
 
-// macOS and Windows, for the menus: BoxTube's logs in one zip, to send with a report (src/diagnostics.h). Finder or
-// Explorer then shows it.
+// For the menus: BoxTube's logs in one zip, to send with a report (src/diagnostics.h). The file manager then shows it.
 MenuEntry {
     id: root
     signal chosen()   // the menu closes
-    visible: Qt.platform.os === "osx" || Qt.platform.os === "windows"
     glyph: "\uE9D9"
     label: qsTr("Save logs…")
     detail: qsTr("In a zip, to send with a report")
-    onClicked: { saveDialog.selectedFile = Logs.suggestedFile(); saveDialog.open(); root.chosen() }
+    onClicked: {
+        const file = Logs.suggestedFile()
+        saveDialog.currentFolder = String(file).replace(/\/[^\/]*$/, "")   // Linux's portal does not take it from the file
+        saveDialog.selectedFile = file
+        saveDialog.open(); root.chosen()
+    }
 
     FileDialog {
         id: saveDialog
@@ -23,7 +26,7 @@ MenuEntry {
     }
     MessageDialog { id: failure; title: qsTr("Save logs"); buttons: MessageDialog.Ok }
     Connections {
-        target: root.visible ? Logs : null
+        target: Logs
         function onFailed(why) { if (saveDialog.asked) { saveDialog.asked = false; failure.text = qsTr("The logs could not be saved: %1").arg(why); failure.open() } }
     }
 }

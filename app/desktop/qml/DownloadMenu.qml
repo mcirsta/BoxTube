@@ -24,6 +24,7 @@ Popup {
         const file = Downloads.suggestedFile(index), name = String(file), ext = name.slice(name.lastIndexOf(".") + 1)
         saveDialog.choice = index
         saveDialog.nameFilters = [ext.toUpperCase() + " (*." + ext + ")"]
+        saveDialog.currentFolder = String(file).replace(/\/[^\/]*$/, "")   // as in SaveLogs.qml
         saveDialog.selectedFile = file
         saveDialog.open()
     }

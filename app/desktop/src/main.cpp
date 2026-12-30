@@ -3,6 +3,9 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
+#ifdef Q_OS_LINUX
+#include <QApplication>
+#endif
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
@@ -12,9 +15,7 @@
 #define NOMINMAX
 #include <windows.h>
 #endif
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
 #include "diagnostics.h"
-#endif
 #ifdef Q_OS_MACOS
 #include "macos.h"
 #endif
@@ -59,7 +60,15 @@ int main(int argc, char* argv[]) {
   else { fprintf(stderr, "BoxTube needs a Wayland session, and there is none here (X11 is not supported).\n"); return 1; }
   qputenv("QT_QPA_PLATFORM", "wayland");
 #endif
+#ifdef Q_OS_LINUX
+  // The desktop's own file dialogs: Plasma gives them only to a QApplication, GNOME to any; elsewhere they come from the portal.
+  // Without, Qt shows a plain one of its own that forgets the suggested name.
+  const QByteArray desktop = qgetenv("XDG_CURRENT_DESKTOP");
+  if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORMTHEME") && !desktop.contains("KDE") && !desktop.contains("GNOME")) qputenv("QT_QPA_PLATFORMTHEME", "xdgdesktopportal");
+  QApplication app(argc, argv);
+#else
   QGuiApplication app(argc, argv);
+#endif
 #ifdef Q_OS_WIN
   CreateMutexW(nullptr, FALSE, L"BoxTube.running");   // the installer and uninstaller wait while it exists (boxtube.iss)
 #endif
@@ -87,7 +96,7 @@ int main(int argc, char* argv[]) {
   QDir().mkpath(data);
 #ifdef Q_OS_MACOS
   diagnosticsStart(qEnvironmentVariableIsEmpty("BOXTUBE_DATA") ? QDir::homePath() + "/Library/Logs/BoxTube" : data + "/logs");
-#elif defined(Q_OS_WIN)
+#else
   diagnosticsStart(data + "/logs");
 #endif
   // Settings kept between runs (appearance, window, player) go to <data>/BoxTube/BoxTube.ini, with the profile.
@@ -118,8 +127,6 @@ int main(int argc, char* argv[]) {
   }   // the pages and players end here, and with them their media streams, while the core is still there
   // The core is not closed: threads that cannot be waited for (a list loading, the last viewing report) may still
   // be in it, and it holds nothing to save. Closing it first, with the players still fetching, crashed on exit.
-#if defined(Q_OS_WIN) || defined(Q_OS_MACOS)
   diagnosticsEnd();
-#endif
   return rc;
 }

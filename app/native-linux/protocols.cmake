@@ -6,7 +6,7 @@ pkg_get_variable(BT_PROTOCOLS wayland-protocols pkgdatadir)
 function(bt_wayland_protocols target)
   set(dir ${CMAKE_CURRENT_BINARY_DIR}/wayland-protocols)
   file(MAKE_DIRECTORY ${dir})
-  foreach(p staging/color-management/color-management-v1 stable/presentation-time/presentation-time staging/single-pixel-buffer/single-pixel-buffer-v1 stable/viewporter/viewporter)
+  foreach(p staging/color-management/color-management-v1 stable/presentation-time/presentation-time staging/single-pixel-buffer/single-pixel-buffer-v1 stable/viewporter/viewporter unstable/idle-inhibit/idle-inhibit-unstable-v1)
     get_filename_component(n ${p} NAME)
     set(xml ${BT_PROTOCOLS}/${p}.xml)
     add_custom_command(OUTPUT ${dir}/${n}-client-protocol.h ${dir}/${n}.c DEPENDS ${xml} VERBATIM

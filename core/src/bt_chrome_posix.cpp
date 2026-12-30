@@ -1,18 +1,27 @@
-// The web sign-in on macOS (bt_chrome.h; how it goes and why: bt_chrome.cpp, the Windows one). The same two steps: a
+// The web sign-in on macOS and Linux (bt_chrome.h; how it goes and why: bt_chrome.cpp, the Windows one). The same two steps: a
 // plain window on Google's page in an empty profile, then the profile opened headless and its cookies read over two pipes.
 // On the Mac a browser goes on running after its last window is closed, so here the windows are watched: once there
-// were some and there are none any more, the browser is asked to quit (it then writes its cookies).
+// were some and there are none any more, the browser is asked to quit (it then writes its cookies). On Linux it ends with
+// its last window, so there its running is watched.
 // The person need not close it: the browser writes its cookies to a file about every 30 s, with their names in clear, so
 // a finished sign-in is seen there without touching the browser (Google refuses one that is driven). GRACE later, time to
 // choose a YouTube profile, it is closed from here. Or at once, when the person says so in BoxTube (chrome_signin_end).
 #include "bt_chrome.h"
+#ifdef __APPLE__
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreServices/CoreServices.h>
+#include <dlfcn.h>
+#else
+#include <climits>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <sys/socket.h>
+#endif
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
@@ -30,12 +39,18 @@ extern char** environ;
 
 namespace {
 
+#ifdef __APPLE__
+#define FOUND_NOTE ""
+#else
+#define FOUND_NOTE ", not from Flatpak or Snap"
+#endif
 using Clock = std::chrono::steady_clock;
 constexpr auto GRACE = std::chrono::seconds(10);
 std::atomic<int> g_started{0}, g_readUpTo{0}, g_stopUpTo{0};   // sign-ins are numbered; what was asked for, up to which one
 std::atomic<bool> g_reading{false};
 void pauseMs(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
+#ifdef __APPLE__
 struct Browser { const char* id; const char* name; };
 const Browser BROWSERS[] = {{"com.google.Chrome", "Chrome"}, {"com.microsoft.edgemac", "Edge"}, {"com.brave.Browser", "Brave"}, {"com.vivaldi.Vivaldi", "Vivaldi"}};
 
@@ -79,6 +94,43 @@ std::string findBrowser(std::string& name) {
   return "";
 }
 
+#else
+// By the names their packages install them under; `id`: what the name of the default browser's menu entry then has in it.
+// Flatpak and Snap ones are left out: they run closed off, without the pipes and the profile's folder.
+struct Browser { const char* id; const char* name; const char* programs[3]; };
+const Browser BROWSERS[] = {{"google-chrome", "Chrome", {"google-chrome-stable", "google-chrome", "chrome"}}, {"chromium", "Chromium", {"chromium", "chromium-browser", nullptr}},
+                            {"microsoft-edge", "Edge", {"microsoft-edge-stable", "microsoft-edge", nullptr}}, {"brave", "Brave", {"brave-browser-stable", "brave-browser", "brave"}},
+                            {"vivaldi", "Vivaldi", {"vivaldi-stable", "vivaldi", nullptr}}};
+std::string installed(const Browser& b) {
+  const char* path = getenv("PATH");
+  for (const char* program : b.programs) {
+    std::string dirs = path && *path ? path : "/usr/local/bin:/usr/bin:/bin";
+    for (size_t at = 0; program && at <= dirs.size();) {
+      const size_t end = std::min(dirs.find(':', at), dirs.size());
+      const std::string file = dirs.substr(at, end - at) + "/" + program;
+      at = end + 1;
+      char real[PATH_MAX];
+      if (file[0] != '/' || access(file.c_str(), X_OK) != 0 || !realpath(file.c_str(), real)) continue;
+      if (strncmp(file.c_str(), "/snap/", 6) != 0 && strncmp(real, "/snap/", 6) != 0 && strcmp(real, "/usr/bin/snap") != 0) return file;
+    }
+  }
+  return "";
+}
+// The default browser if it is one of them, else the first installed.
+std::string findBrowser(std::string& name) {
+  std::string def;
+  if (FILE* f = popen("xdg-settings get default-web-browser 2>/dev/null", "r")) { char buf[256]; if (fgets(buf, sizeof buf, f)) def = buf; pclose(f); }
+  for (int pass = 0; pass < 2; pass++)
+    for (const Browser& b : BROWSERS) {
+      if (pass == 0 && def.find(b.id) == std::string::npos) continue;
+      const std::string p = installed(b);
+      if (!p.empty()) { name = b.name; return p; }
+    }
+  return "";
+}
+#endif
+
+#ifdef __APPLE__
 // macOS holds a program responsible for what the programs it starts do: the browser changing its own files (its updates)
 // was then reported as BoxTube changing another app, and blocked. This makes the browser responsible for itself, as when
 // it is opened from the Dock. Not in Apple's headers (browsers and debuggers use it too), so it is looked up. If it
@@ -90,6 +142,9 @@ bool standAlone(posix_spawnattr_t* at) {
   static const Fn disclaim = (Fn)dlsym(RTLD_DEFAULT, "responsibility_spawnattrs_setdisclaim");
   return disclaim && disclaim(at, 1) == 0;
 }
+#else
+bool g_plain = true, g_alone = false;
+#endif
 
 // Starts a program; toChild and fromChild, if given, become its file descriptors 3 and 4. Nothing else of ours is inherited.
 pid_t start(const std::vector<std::string>& args, int toChild = -1, int fromChild = -1) {
@@ -104,6 +159,16 @@ pid_t start(const std::vector<std::string>& args, int toChild = -1, int fromChil
   if (toChild >= 0) { posix_spawn_file_actions_adddup2(&fa, toChild, 3); posix_spawn_file_actions_adddup2(&fa, fromChild, 4); }
   pid_t pid = 0;
   int rc = 0;
+#ifndef __APPLE__
+  posix_spawn_file_actions_addclosefrom_np(&fa, toChild >= 0 ? 5 : 3);
+  posix_spawnattr_t at;
+  posix_spawnattr_init(&at);
+  sigset_t none; sigemptyset(&none);
+  posix_spawnattr_setsigmask(&at, &none); posix_spawnattr_setpgroup(&at, 0);   // a group of its own: stop() reaches what a start script starts
+  posix_spawnattr_setflags(&at, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETPGROUP);
+  rc = posix_spawn(&pid, argv[0], &fa, &at, argv.data(), environ);
+  posix_spawnattr_destroy(&at);
+#else
   for (;;) {
     posix_spawnattr_t at;
     posix_spawnattr_init(&at);
@@ -114,6 +179,7 @@ pid_t start(const std::vector<std::string>& args, int toChild = -1, int fromChil
     if (rc == 0 || !g_alone) break;
     g_plain = true;
   }
+#endif
   posix_spawn_file_actions_destroy(&fa);
   return rc == 0 ? pid : 0;
 }
@@ -123,11 +189,17 @@ bool waitEnd(pid_t pid, int ms) {
   return ended(pid);
 }
 void stop(pid_t pid) {   // asked first, so that it writes its files
+#ifdef __APPLE__
+  const pid_t whom = pid;
+#else
+  const pid_t whom = -pid;
+#endif
   kill(pid, SIGTERM);
   if (waitEnd(pid, 10000)) return;
-  kill(pid, SIGKILL); waitEnd(pid, 5000);
+  kill(whom, SIGKILL); waitEnd(pid, 5000);
 }
 
+#ifdef __APPLE__
 // The browser's windows, also minimized or on another desktop. (Owner, layer and size need no permission.)
 int windowsOf(pid_t pid) {
   CFArrayRef all = CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID);
@@ -144,6 +216,11 @@ int windowsOf(pid_t pid) {
   if (all) CFRelease(all);
   return n;
 }
+ssize_t give(int fd, const char* p, size_t n) { return write(fd, p, n); }
+#else
+int windowsOf(pid_t) { return 1; }   // it runs as long as it has one
+ssize_t give(int fd, const char* p, size_t n) { return send(fd, p, n, MSG_NOSIGNAL); }
+#endif
 
 struct Devtools {
   int to = -1, from = -1, nextId = 1;
@@ -154,7 +231,7 @@ struct Devtools {
     std::string msg = "{\"id\":" + std::to_string(id) + ",\"method\":\"" + method + "\",\"params\":{}}";
     msg.push_back('\0');
     for (size_t at = 0; at < msg.size();) {
-      const ssize_t n = write(to, msg.data() + at, msg.size() - at);
+      const ssize_t n = give(to, msg.data() + at, msg.size() - at);
       if (n < 0 && errno == EINTR) continue;
       if (n <= 0) return "";
       at += (size_t)n;
@@ -212,7 +289,11 @@ bool sessionWritten(const std::string& profile, const std::string& host) {
 // A pipe whose ends are out of the way of the child's 0 to 4.
 bool makePipe(int (&fd)[2]) {
   int p[2];
+#ifdef __APPLE__
   if (pipe(p)) return false;
+#else
+  if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, p)) return false;   // as a pipe, but writing to one that is gone sends no signal (give)
+#endif
   for (int i = 0; i < 2; i++) { fd[i] = fcntl(p[i], F_DUPFD_CLOEXEC, 10); ::close(p[i]); }
   return fd[0] >= 0 && fd[1] >= 0;
 }
@@ -240,7 +321,7 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
   if (stopped()) { err = "cancelled"; return false; }
   std::string name;
   const std::string browser = findBrowser(name);
-  if (browser.empty()) { err = "no Chrome, Edge, Brave or Vivaldi found (the web sign-in needs one of them)"; return false; }
+  if (browser.empty()) { err = "no Chrome, Chromium, Edge, Brave or Vivaldi found (the web sign-in needs one of them" FOUND_NOTE ")"; return false; }
   std::error_code ec;
   const std::string profile = std::filesystem::absolute(profileDir, ec).string();
   std::filesystem::remove_all(profile, ec);   // always an empty profile: nothing of an earlier attempt
@@ -253,7 +334,10 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
       pauseMs(500);
     }
   };
-  const std::vector<std::string> common = {browser, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-sync"};
+  std::vector<std::string> common = {browser, "--user-data-dir=" + profile, "--no-first-run", "--no-default-browser-check", "--disable-sync"};
+#ifndef __APPLE__
+  common.push_back("--password-store=basic");   // the profile lives for minutes: no key in the person's keyring, nor a question for it
+#endif
 
   // 1. The plain window; done when it is closed, or the browser quit.
   std::vector<std::string> args = common;
@@ -302,7 +386,9 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
   for (;;) {
     int in[2] = {-1, -1}, out[2] = {-1, -1};
     if (!makePipe(in) || !makePipe(out)) { for (int f : {in[0], in[1], out[0], out[1]}) if (f >= 0) ::close(f); removeProfile(); err = "no pipe for the browser"; return false; }
+#ifdef __APPLE__
     fcntl(in[1], F_SETNOSIGPIPE, 1);
+#endif
     pid = start(args, in[0], out[1]);
     ::close(in[0]); ::close(out[1]);
     if (pid) {

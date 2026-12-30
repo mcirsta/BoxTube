@@ -22,6 +22,7 @@ const wl_registry_listener kRegistry = {
     const auto bind = [&](auto*& to, const wl_interface& i, uint32_t v) { if (!to && !strcmp(what, i.name)) to = static_cast<std::decay_t<decltype(to)>>(wl_registry_bind(r, name, &i, std::min(version, v))); };
     bind(w.compositor, wl_compositor_interface, 4); bind(w.subcompositor, wl_subcompositor_interface, 1); bind(w.viewporter, wp_viewporter_interface, 1);
     bind(w.pixels, wp_single_pixel_buffer_manager_v1_interface, 1);
+    bind(w.idle, zwp_idle_inhibit_manager_v1_interface, 1);
     if (!w.presentation) { bind(w.presentation, wp_presentation_interface, 1); if (w.presentation) wp_presentation_add_listener(w.presentation, &kPresentation, u); }
     if (!w.colours) { bind(w.colours, wp_color_manager_v1_interface, 1); if (w.colours) wp_color_manager_v1_add_listener(w.colours, &kColours, u); }
   },

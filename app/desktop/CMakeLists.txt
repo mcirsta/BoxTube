@@ -52,15 +52,18 @@ elseif(WIN32)
   target_compile_definitions(boxtube PRIVATE NOMINMAX _CRT_SECURE_NO_WARNINGS)
 else()
   # app/native-linux: the player on Wayland, VA-API and PipeWire
-  find_package(Qt6 6.5 REQUIRED COMPONENTS GuiPrivate DBus Svg)
+  find_package(Qt6 6.5 REQUIRED COMPONENTS GuiPrivate Widgets DBus Svg)
   set(BT_NATIVE ${BT_ROOT}/app/native-linux)
   set(BT_PLAYER ${BT_ROOT}/app/player)
   include(${BT_NATIVE}/protocols.cmake)
   file(GLOB BT_SYMBOLS CONFIGURE_DEPENDS ${BT_ROOT}/app/icons/symbols/*.svg)
   qt_add_resources(boxtube "symbols" PREFIX "/symbols" BASE "${BT_ROOT}/app/icons/symbols" FILES ${BT_SYMBOLS})
-  target_sources(boxtube PRIVATE src/symbols_linux.cpp src/symbols_linux.h src/playeritem_native.cpp src/mediasource.h ${BT_NATIVE}/nativeplayer.cpp ${BT_NATIVE}/nativesurface.cpp ${BT_NATIVE}/glvideo.cpp ${BT_NATIVE}/wayland.cpp ${BT_NATIVE}/screen.cpp ${BT_NATIVE}/sound.cpp ${BT_PLAYER}/log.cpp ${BT_PLAYER}/tempo.cpp ${BT_PLAYER}/videodecoder.cpp)
+  target_sources(boxtube PRIVATE src/symbols_linux.cpp src/symbols_linux.h src/showfile_linux.cpp src/showfile_linux.h src/diagnostics_linux.cpp src/diagnostics.h src/playeritem_native.cpp src/mediasource.h ${BT_NATIVE}/nativeplayer.cpp ${BT_NATIVE}/nativesurface.cpp ${BT_NATIVE}/glvideo.cpp ${BT_NATIVE}/wayland.cpp ${BT_NATIVE}/screen.cpp ${BT_NATIVE}/sound.cpp ${BT_PLAYER}/log.cpp ${BT_PLAYER}/tempo.cpp ${BT_PLAYER}/videodecoder.cpp)
   target_include_directories(boxtube PRIVATE ${BT_NATIVE})
   bt_wayland_protocols(boxtube)
+  target_compile_definitions(boxtube PRIVATE BOXTUBE_VERSION="${PROJECT_VERSION}")
+  target_link_options(boxtube PRIVATE -Wl,--build-id)   # for the log's first line
+  set_target_properties(boxtube PROPERTIES ENABLE_EXPORTS TRUE)   # the names in a crash's stack
 endif()
 # The icon at every size (app/icons, made by scripts/make-icons.py): window and taskbar icon, the header's logo.
 set(BT_ICON_SIZES 16 20 24 32 40 48 64 128 256 512)
@@ -81,13 +84,13 @@ if(APPLE)
 elseif(WIN32)
   target_link_libraries(boxtube PRIVATE Qt6::QuickPrivate Qt6::GuiPrivate ${BT_ROOT}/build/third_party/dav1d-x64/src/libdav1d.a d3d11 dxgi dxguid dcomp d3dcompiler dwmapi avrt ole32)
 else()
-  target_link_libraries(boxtube PRIVATE Qt6::GuiPrivate Qt6::DBus Qt6::Svg)
+  target_link_libraries(boxtube PRIVATE Qt6::GuiPrivate Qt6::Widgets Qt6::DBus Qt6::Svg)
 endif()
 
-# Linux: the scripts and certificates the core reads (main.cpp's findRoot), the menu entry and the icon in the hicolor theme
+# Linux: the scripts the core reads (main.cpp's findRoot), the menu entry and the icon in the hicolor theme
 if(UNIX AND NOT APPLE)
   install(TARGETS boxtube RUNTIME DESTINATION bin)
-  foreach(f core/js/session.js core/js/web.js core/js/tv.js core/js/account.js core/js/pot.js harness/js/shim.js harness/js/driver.js harness/js/dom-data.js harness/js/dom-ifaces.js harness/js/dom.js core/certs/cacert.pem LICENSE)
+  foreach(f core/js/session.js core/js/web.js core/js/tv.js core/js/account.js core/js/pot.js harness/js/shim.js harness/js/driver.js harness/js/dom-data.js harness/js/dom-ifaces.js harness/js/dom.js LICENSE)
     get_filename_component(d ${f} DIRECTORY)
     install(FILES ${BT_ROOT}/${f} DESTINATION share/boxtube/${d})
   endforeach()

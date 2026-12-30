@@ -9,7 +9,7 @@
 bool chrome_signin(const std::string& profileDir, const std::string& startUrl, const std::function<void(const std::string&)>& progress,
                    std::string& cookiesJson, std::string& userAgent, std::string& err);
 
-#ifdef __APPLE__
+#ifndef _WIN32
 // From another thread, for the sign-ins started until now: true, the person says they are signed in, so close the window
 // and read the session; false, give up.
 void chrome_signin_end(bool read);

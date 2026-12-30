@@ -301,7 +301,8 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
 
 - `scripts/fetch-deps-linux.sh` (QuickJS-NG 0.18.0, the only thing not taken from the system), then `scripts/build-desktop-linux.sh`;
   `cmake --install build/desktop-linux --prefix <prefix>` puts the scripts in `share/boxtube`, and an installed app keeps its data in
-  `~/.local/share/BoxTube`. The system's FFmpeg, curl, dav1d, PipeWire, libva, libdrm, Wayland, EGL and Qt (Svg, DBus, private headers).
+  `~/.local/share/BoxTube`. The system's FFmpeg, curl, dav1d, PipeWire, libva, libdrm, Wayland, EGL, SQLite, OpenSSL,
+  libsecret and Qt (Widgets, Svg, DBus, private headers), and its certificates: `cacert.pem` is not used here.
 - No X11 and no mpv: without a Wayland session the app says so and ends.
 - `app/native-linux` has the interface of `app/native-win`. The picture is a `wl_subsurface` under Qt's own surface, which has a hole there;
   it goes on top when it fills the window and nothing covers it. Drawn with OpenGL ES; VA-API pictures are used where they are (DRM PRIME),
@@ -317,4 +318,17 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
   Its `--scale` was not applied here; `kscreen-doctor output.Virtual-0.scale.1.5` in it was. Give each its own `XDG_CACHE_HOME`: several
   starting at once wait for each other's lock on the service cache, seconds during which nothing is shown.
 - Not tried: VP9 and AV1 decoded by the graphics card, a real HDR screen (this PC, an RX 550, has neither), and other desktops than KDE.
-- Missing against Windows and macOS: the web sign-in, "Save logs...", tabs in the title bar, encrypted account files.
+- The package: `packaging/arch/PKGBUILD` (`makepkg -si` there), `boxtube-git` from the main branch, with the system's libraries only:
+  `-DBT_SYSTEM_QUICKJS=ON` takes the installed QuickJS-NG, Arch's being newer (0.19.0) than the version pinned here. Tried with 0.18.0
+  built as a shared library, not yet with Arch's. Qt's private interfaces are used: to be built again after each Qt 6.x.
+- The web sign-in is macOS's (`core/src/bt_chrome_posix.cpp`). Chrome, Chromium, Edge, Brave or Vivaldi, the default one first; not from
+  Flatpak or Snap, which are closed off from the pipes and the profile's folder. A browser ends with its last window here, so its running is
+  watched, not its windows. `--password-store=basic`: no key of the short-lived profile in the person's keyring.
+- Sign-in files can be sealed as on macOS (`bt_seal_linux.cpp`, OpenSSL), with a key in the keyring over `org.freedesktop.secrets`. To try it
+  without one's own wallet: `ksecretd --pam-login <pipe> <socket>` with `PAM_KWALLET5_LOGIN` set, in a D-Bus session and home of its own.
+- Logs, crashes and "Save logs...": `diagnostics_linux.cpp`, in `<data>/logs`. After a crash, the next start puts systemd's report (every
+  thread) beside the log, where `coredumpctl` is there. `BOXTUBE_TEST_CRASH=segv|thread|abort` tries it.
+- The screen stays on while a video plays in sight (`zwp_idle_inhibit_manager_v1`), not while it is paused.
+- File dialogs: Plasma gives its own only to a `QApplication`; GNOME's come from Qt's GTK theme, those of other desktops from the portal.
+  Qt's plain one, otherwise shown, leaves the suggested name out.
+- Tabs in the title bar are on Windows only, as on macOS.

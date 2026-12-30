@@ -54,6 +54,7 @@ class NativePlayer {
   double duration() const;
   bool paused() const;                 // also at the end
   bool waiting() const;                // opening, seeking, or run dry
+  bool moving() const;                 // pictures are being shown one after another: the screen is to stay on
   bool started() const;                // something of this file has been shown
   bool ended() const;
   std::string error() const;

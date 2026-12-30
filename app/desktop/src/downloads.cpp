@@ -1,13 +1,10 @@
 #include "downloads.h"
 #include "playeritem.h"
 #include "videolist.h"
-#include <QClipboard>
 #ifdef Q_OS_LINUX
-#include <QDBusConnection>
-#include <QDBusMessage>
-#include <QDBusPendingCallWatcher>
-#include <QDesktopServices>
+#include "showfile_linux.h"
 #endif
+#include <QClipboard>
 #include <QDir>
 #include <QFileInfo>
 #include <QGuiApplication>
@@ -228,16 +225,7 @@ void Downloads::showFile() {
 #ifdef Q_OS_MACOS
   QProcess::startDetached(QStringLiteral("/usr/bin/open"), QFileInfo(m_file).isDir() ? QStringList{m_file} : QStringList{QStringLiteral("-R"), m_file});   // in Finder
 #elif defined(Q_OS_LINUX)
-  // The file manager shows a file in its folder when asked over D-Bus; without one that can, the folder is opened.
-  const QString file = m_file;
-  if (QFileInfo(file).isDir()) { QDesktopServices::openUrl(QUrl::fromLocalFile(file)); return; }
-  QDBusMessage ask = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("/org/freedesktop/FileManager1"), QStringLiteral("org.freedesktop.FileManager1"), QStringLiteral("ShowItems"));
-  ask << QStringList{QUrl::fromLocalFile(file).toString(QUrl::FullyEncoded)} << QString();
-  auto* answer = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(ask), this);
-  connect(answer, &QDBusPendingCallWatcher::finished, this, [file](QDBusPendingCallWatcher* w) {
-    if (w->isError()) QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(file).absolutePath()));
-    w->deleteLater();
-  });
+  showInFolder(m_file);
 #else
   if (QFileInfo(m_file).isDir()) { QProcess::startDetached(QStringLiteral("explorer.exe"), {QDir::toNativeSeparators(m_file)}); return; }   // a list's folder
   // Explorer reads /select,"<path>" only as one argument with the quotes around the path alone: Qt's own quoting of

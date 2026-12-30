@@ -1,0 +1,37 @@
+# BoxTube for Arch Linux and what is built on it, from the main branch, with the system's libraries only.
+# In this folder: makepkg -si
+# Qt's private interfaces are used (the Wayland window): build it again after Qt goes from one 6.x to the next.
+pkgname=boxtube-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Watch videos from YouTube in a native player (Wayland)'
+arch=(x86_64)
+url='https://github.com/mcirsta/BoxTube'
+license=('GPL-3.0-only AND LGPL-2.1-or-later AND BSD-3-Clause AND ISC')
+depends=(curl dav1d ffmpeg glib2 glibc hicolor-icon-theme libgcc libglvnd libpipewire libsecret libstdc++ libva openssl qt6-base qt6-declarative qt6-svg quickjs-ng sqlite wayland)
+makedepends=(cmake git libdrm ninja wayland-protocols)
+optdepends=('chromium: to sign in in the browser (Chrome, Edge, Brave and Vivaldi do as well)'
+            'org.freedesktop.secrets: to keep the sign-in encrypted (KWallet, GNOME Keyring)'
+            'libva-driver: to decode videos on the graphics card'
+            'xdg-utils: to use the default browser for the sign-in')
+provides=(boxtube)
+conflicts=(boxtube)
+source=("boxtube::git+$url.git")
+sha256sums=(SKIP)
+
+pkgver() {
+  cd boxtube
+  printf '%s.r%s.g%s' "$(sed -n 's/^project(boxtube_desktop VERSION \([0-9.]*\).*/\1/p' app/desktop/CMakeLists.txt)" "$(git rev-list --count HEAD)" "$(git rev-parse --short=7 HEAD)"
+}
+
+build() {
+  cmake -S boxtube/app/desktop -B build -G Ninja -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr -DBT_SYSTEM_QUICKJS=ON -Wno-dev
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+  install -d "$pkgdir/usr/share/licenses"
+  mv "$pkgdir/usr/share/boxtube/licenses" "$pkgdir/usr/share/licenses/$pkgname"
+  mv "$pkgdir/usr/share/boxtube/LICENSE" "$pkgdir/usr/share/licenses/$pkgname/"
+}

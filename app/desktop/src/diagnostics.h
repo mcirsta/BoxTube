@@ -1,4 +1,4 @@
-// macOS and Windows (diagnostics.mm, diagnostics_win.cpp): a log of each run and the stack when the app crashes; on macOS
+// diagnostics.mm, diagnostics_win.cpp, diagnostics_linux.cpp: a log of each run and the stack when the app crashes; on macOS
 // also what the video decoder was doing when it froze.
 #pragma once
 #include <QObject>
@@ -19,7 +19,7 @@ class Logs : public QObject {
  public:
   using QObject::QObject;
   Q_INVOKABLE QUrl suggestedFile() const;
-  Q_INVOKABLE void save(const QUrl& file);   // in the background; then Finder or Explorer shows it
+  Q_INVOKABLE void save(const QUrl& file);   // in the background; then the file manager shows it
  signals:
   void failed(const QString& why);
 };
