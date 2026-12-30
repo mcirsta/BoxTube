@@ -217,7 +217,7 @@ Item {
                     width: parent.width; wrapMode: Text.Wrap; color: Theme.text; font.pixelSize: 15
                     visible: Account.state === "browser"
                     text: "A browser window opened on Google's sign-in page. Sign in there, choose your YouTube profile if Google asks"
-                          + (Qt.platform.os !== "windows" ? ". The window then closes by itself, within about 40 seconds. To go on at once, click \"I'm signed in\" or close it."
+                          + (Qt.platform.os !== "windows" ? ". The window then closes by itself, within about 20 seconds. To go on at once, click \"I'm signed in\" or close it."
                                                       : ", then close that window.")
                 }
                 Label {

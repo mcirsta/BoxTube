@@ -3,8 +3,8 @@
 // On the Mac a browser goes on running after its last window is closed, so here the windows are watched: once there
 // were some and there are none any more, the browser is asked to quit (it then writes its cookies). On Linux it ends with
 // its last window, so there its running is watched.
-// The person need not close it: the browser writes its cookies to a file about every 30 s, with their names in clear, so
-// a finished sign-in is seen there without touching the browser (Google refuses one that is driven). GRACE later, time to
+// The person need not close it: a finished sign-in is seen in the profile's files (finished) without touching the browser
+// (Google refuses one that is driven). GRACE later, time to
 // choose a YouTube profile, it is closed from here. Or at once, when the person says so in BoxTube (chrome_signin_end).
 #include "bt_chrome.h"
 #ifdef __APPLE__
@@ -265,24 +265,28 @@ bool hasCookie(const std::string& json, const char* name, const char* domain) {
   return false;
 }
 
-// Whether the profile's cookie file, of a browser that is running, names a finished YouTube sign-in on that host. Only
-// names are read (the values are encrypted), and without a lock, which could make the browser's own write fail; a read
-// in the middle of a write just finds nothing.
-bool sessionWritten(const std::string& profile, const std::string& host) {
-  for (const char* sub : {"/Default/Cookies", "/Default/Network/Cookies"}) {
-    if (access((profile + sub).c_str(), R_OK) != 0) continue;
-    std::string uri = "file:";
-    for (const char ch : profile + sub) { if (ch == '%' || ch == '?' || ch == '#') { char b[4]; snprintf(b, sizeof b, "%%%02X", ch); uri += b; } else uri += ch; }
-    sqlite3* db = nullptr; sqlite3_stmt* q = nullptr;
-    int names = 0;
-    if (sqlite3_open_v2((uri + "?immutable=1").c_str(), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr) == SQLITE_OK &&
-        sqlite3_prepare_v2(db, "SELECT COUNT(DISTINCT name) FROM cookies WHERE host_key = ? AND name IN ('SAPISID', 'LOGIN_INFO')", -1, &q, nullptr) == SQLITE_OK) {
-      sqlite3_bind_text(q, 1, host.c_str(), -1, SQLITE_TRANSIENT);
-      if (sqlite3_step(q) == SQLITE_ROW) names = sqlite3_column_int(q, 0);
-    }
-    sqlite3_finalize(q); sqlite3_close(db);
-    if (names == 2) return true;
+// A number out of one of the profile's databases, while the browser runs; 0 if it cannot be had. Without a lock, which could
+// make the browser's own write fail; a read in the middle of a write just finds nothing.
+int askProfile(const std::string& file, const char* sql, const std::string& value) {
+  if (access(file.c_str(), R_OK) != 0) return 0;
+  std::string uri = "file:";
+  for (const char ch : file) { if (ch == '%' || ch == '?' || ch == '#') { char b[4]; snprintf(b, sizeof b, "%%%02X", ch); uri += b; } else uri += ch; }
+  sqlite3* db = nullptr; sqlite3_stmt* q = nullptr;
+  int n = 0;
+  if (sqlite3_open_v2((uri + "?immutable=1").c_str(), &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, nullptr) == SQLITE_OK && sqlite3_prepare_v2(db, sql, -1, &q, nullptr) == SQLITE_OK) {
+    sqlite3_bind_text(q, 1, value.c_str(), -1, SQLITE_TRANSIENT);
+    if (sqlite3_step(q) == SQLITE_ROW) n = sqlite3_column_int(q, 0);
   }
+  sqlite3_finalize(q); sqlite3_close(db);
+  return n;
+}
+// Whether the sign-in is finished: the window has been on YouTube's home, where Google leads only then (not signed in, the
+// address in between ends on an error page). The history is written every 10 s. Or the cookie file, written every 30 s, names
+// both of a finished sign-in (only names are read, the values are encrypted); the second was not always seen there.
+bool finished(const std::string& profile, const std::string& home, const std::string& host) {
+  if (askProfile(profile + "/Default/History", "SELECT COUNT(*) FROM visits v JOIN urls u ON u.id = v.url WHERE u.url = ?1 OR substr(u.url, 1, length(?1) + 1) IN (?1 || '?', ?1 || '#')", home) > 0) return true;
+  for (const char* sub : {"/Default/Cookies", "/Default/Network/Cookies"})
+    if (askProfile(profile + sub, "SELECT COUNT(DISTINCT name) FROM cookies WHERE host_key = ? AND name IN ('SAPISID', 'LOGIN_INFO')", host) == 2) return true;
   return false;
 }
 
@@ -318,6 +322,7 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
   if (testCookies && !testSite) { useTestCookies(); return true; }
   const std::string url = testSite ? std::string("http://") + testSite + "/" : startUrl;
   const std::string host = testSite ? std::string(testSite).substr(0, std::string(testSite).find(':')) : ".youtube.com";
+  const std::string home = testSite ? url + "home" : "https://www.youtube.com/";
   if (stopped()) { err = "cancelled"; return false; }
   std::string name;
   const std::string browser = findBrowser(name);
@@ -356,7 +361,7 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
     opened = Clock::now();
     pid = start(args);
   };
-  Clock::time_point seen{}, nextLook{};   // when the finished sign-in was seen in the cookie file
+  Clock::time_point seen{}, nextLook{};   // when the sign-in was seen to be finished
   for (int none = 0; !over && !stopped() && Clock::now() < until; pauseMs(300)) {
     if (!shown && g_alone && Clock::now() > opened + std::chrono::seconds(20) && windowsOf(pid) == 0) { stop(pid); plainly(); }
     else if (ended(pid)) {
@@ -368,7 +373,7 @@ bool chrome_signin(const std::string& profileDir, const std::string& startUrl, c
     if (g_readUpTo >= me) { over = true; break; }
     if (seen == Clock::time_point{} && now >= nextLook) {
       nextLook = now + std::chrono::seconds(1);
-      if (sessionWritten(profile, host)) { seen = now; if (progress) progress("signed in: the window closes in 10 s"); }
+      if (finished(profile, home, host)) { seen = now; if (progress) progress("signed in: the window closes in 10 s"); }
     }
     if (seen != Clock::time_point{} && now >= seen + GRACE) { over = true; break; }
     if (windowsOf(pid) > 0) { shown = true; none = 0; }

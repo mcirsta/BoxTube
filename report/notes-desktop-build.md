@@ -323,7 +323,9 @@ home = FEwhat_to_watch, cookie renewal through accounts.youtube.com RotateCookie
   playback, a live broadcast, PO tokens, search, comments, channels and an MP3 download. Qt's private interfaces are used: to be built again after each Qt 6.x.
 - The web sign-in is macOS's (`core/src/bt_chrome_posix.cpp`). Chrome, Chromium, Edge, Brave or Vivaldi, the default one first; not from
   Flatpak or Snap, which are closed off from the pipes and the profile's folder. A browser ends with its last window here, so its running is
-  watched, not its windows. `--password-store=basic`: no key of the short-lived profile in the person's keyring.
+  watched, not its windows. With a real account the window did not close by itself at first: the cookie file is written only every 30 s, and
+  perhaps never named LOGIN_INFO. Now the history file tells too (every 10 s): YouTube's home is reached only when signed in; without, the
+  address between ends on youtube.com/oops. That is in the shared file, so also on macOS, not tried there. `--password-store=basic`: no key of the short-lived profile in the person's keyring.
 - Sign-in files can be sealed as on macOS (`bt_seal_linux.cpp`, OpenSSL), with a key in the keyring over `org.freedesktop.secrets`. To try it
   without one's own wallet: `ksecretd --pam-login <pipe> <socket>` with `PAM_KWALLET5_LOGIN` set, in a D-Bus session and home of its own.
 - Logs, crashes and "Save logs...": `diagnostics_linux.cpp`, in `<data>/logs`. After a crash, the next start puts systemd's report (every

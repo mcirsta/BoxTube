@@ -317,11 +317,11 @@ int bt_account_has_channel(bt_core* c);
    network port), the browser is closed and its profile removed. The cookies are saved in the data directory
    (encrypted for the user) and the web client's lists (the home page with its chips, search, watch pages) are then
    asked for signed in, as youtube.com asks for them. Blocks until the person closes the browser window (up to 20
-   minutes); progress goes to the log. On macOS the window is also closed from here, some seconds after the browser has
-   written a finished sign-in to its files (which it does about every 30 s), or on bt_web_signin_end.
+   minutes); progress goes to the log. On macOS and Linux the window is also closed from here, some seconds after the browser has
+   written a finished sign-in to its files (which it does every 10 to 30 s), or on bt_web_signin_end.
    0 signed in, 1 failed (bt_last_error). */
 int bt_web_signin(bt_core* c);
-/* From another thread while bt_web_signin blocks (macOS; elsewhere it does nothing): read 1, the person says they are
+/* From another thread while bt_web_signin blocks (macOS and Linux; on Windows it does nothing): read 1, the person says they are
    signed in: close the window and read the session now; read 0, give up: close the window and save nothing. */
 void bt_web_signin_end(bt_core* c, int read);
 /* 1 while the window is closed and the session is being read (macOS; elsewhere always 0). */
