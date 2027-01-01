@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-Stages BoxTube for Windows and builds its per-user Inno Setup installer.
+Stages BoxTube for Windows and builds its 64-bit Inno Setup installer (for one user or for everyone).
 
 .DESCRIPTION
 Stages boxtube.exe, Qt, the core's scripts, the Visual C++ runtime DLLs and
